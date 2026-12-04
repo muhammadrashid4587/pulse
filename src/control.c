@@ -3401,8 +3401,10 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * truncated it mid-field and swallowed the newline, gluing
      * the next event onto the same line. 2048 covers the worst
      * case with room: every field at its widest is still under
-     * 1300. The SNAPSHOT lines above share this buffer; they
-     * are far shorter. */
+     * 1900 now that the source and metadata (0.99.0) add at most
+     * ~530 bytes — eight annotations at their widest. The
+     * SNAPSHOT lines above share this buffer; they are far
+     * shorter. */
     char line[2048];
     for (int i = 0; i < t.count; i++) {
         if (!watch_filter_match_member(&filter, &t.members[i])) continue;
@@ -3695,7 +3697,21 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * under the same gate as the phi_hist summary, so
              * the two always ride together; self and a member
              * with no sampled history carry none, never a
-             * fabricated zero. */
+             * fabricated zero. Member source and metadata
+             * (0.99.0): an event whose member is still in the
+             * table carries where this node learned it from as
+             * a trailing " source=<word>" — "self", "seed",
+             * "peer-file" or "discovered", the same provenance
+             * JSON reports as "source" — after the
+             * phi_hist_list field when it is present, and an
+             * event whose member carries at least one annotation
+             * carries them as a trailing
+             * " meta=<k=v,k=v>" — the same pairs JSON reports
+             * as the "meta" object — after the source when it
+             * is present; a member already gone from the table
+             * carries neither, and a member with no annotations
+             * carries no meta field, never a fabricated empty
+             * one. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3858,6 +3874,22 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 }
                 snprintf(line + used, sizeof line - used, "]");
                 used = strlen(line);
+            }
+            if (ev.source[0] != '\0') {
+                snprintf(line + used, sizeof line - used,
+                         " source=%s", ev.source);
+                used = strlen(line);
+            }
+            if (ev.meta_count > 0) {
+                char meta_buf[PULSE_MAX_META *
+                              (PULSE_META_MAX_LEN + 1)];
+                if (member_meta_format_list(ev.meta, ev.meta_count,
+                                            meta_buf,
+                                            sizeof meta_buf) >= 0) {
+                    snprintf(line + used, sizeof line - used,
+                             " meta=%s", meta_buf);
+                    used = strlen(line);
+                }
             }
             if (used < sizeof line - 1) {
                 line[used++] = '\n';

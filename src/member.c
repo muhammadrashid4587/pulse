@@ -109,17 +109,22 @@ int member_meta_set(member_t *m, const char *key, const char *value) {
     return 0;
 }
 
-int member_meta_format(const member_t *m, char *buf, size_t len) {
+int member_meta_format_list(const meta_kv_t *meta, int meta_count,
+                            char *buf, size_t len) {
     size_t off = 0;
-    for (int i = 0; i < m->meta_count; i++) {
+    for (int i = 0; i < meta_count; i++) {
         int w = snprintf(buf + off, len - off, "%s%s=%s",
-                         i == 0 ? "" : ",", m->meta[i].key,
-                         m->meta[i].value);
+                         i == 0 ? "" : ",", meta[i].key,
+                         meta[i].value);
         if (w < 0 || (size_t)w >= len - off) return -1;
         off += (size_t)w;
     }
     if (len > 0) buf[off] = '\0';
     return (int)off;
+}
+
+int member_meta_format(const member_t *m, char *buf, size_t len) {
+    return member_meta_format_list(m->meta, m->meta_count, buf, len);
 }
 
 int member_meta_parse_list(const char *s, meta_kv_t *out, int max,

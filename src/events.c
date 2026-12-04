@@ -173,7 +173,9 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        const int64_t *traffic_recv_kinds,
                        const int64_t *phi_hist_list_ms,
                        const double *phi_hist_list_phi,
-                       int64_t phi_hist_list_count) {
+                       int64_t phi_hist_list_count,
+                       const char *source,
+                       const meta_kv_t *meta, int meta_count) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -234,6 +236,28 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
             slot->phi_hist_list_count >= 0 ? phi_hist_list_ms[s] : -1;
         slot->phi_hist_list_phi[s] =
             slot->phi_hist_list_count >= 0 ? phi_hist_list_phi[s] : -1;
+    }
+    /* A NULL source is no source: the slot reads "", the same
+     * sentinel the other absent fields use, so a consumer can
+     * tell a recorded event for a member already gone from the
+     * table from one that knows where the member came from. */
+    snprintf(slot->source, sizeof slot->source, "%s",
+             source ? source : "");
+    /* NULL metadata, or a count of 0 or below, is no metadata:
+     * the count reads -1, the same sentinel the other absent
+     * fields use. A count past the table's maximum is clamped,
+     * so no stale or uninitialised pair ever survives into the
+     * ring. */
+    int mc = (meta && meta_count > 0) ? meta_count : -1;
+    if (mc > PULSE_MAX_META) mc = PULSE_MAX_META;
+    slot->meta_count = mc;
+    for (int i = 0; i < PULSE_MAX_META; i++) {
+        if (i < mc) {
+            slot->meta[i] = meta[i];
+        } else {
+            slot->meta[i].key[0] = '\0';
+            slot->meta[i].value[0] = '\0';
+        }
     }
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
@@ -724,7 +748,71 @@ uint64_t pulse_event_record_detect_stats(pulse_event_log_t *log,
                phi_hist_latest, phi_hist_max, phi_hist_samples,
                traffic_sent_kinds, traffic_recv_kinds,
                phi_hist_list_ms, phi_hist_list_phi,
-               phi_hist_list_count);
+               phi_hist_list_count, NULL, NULL, -1);
+    /* A waiter may be waiting for exactly this event; a broadcast
+     * wakes it, and it re-checks under the lock. */
+    pthread_cond_broadcast(&log->cond);
+    pthread_mutex_unlock(&log->lock);
+    return seq;
+}
+
+uint64_t pulse_event_record_source_meta(pulse_event_log_t *log,
+                                        pulse_event_type_t type,
+                                        const char *id,
+                                        uint32_t incarnation,
+                                        int64_t unix_ts, double phi,
+                                        int64_t last_seen_ms,
+                                        int64_t probes_sent,
+                                        int64_t probes_answered,
+                                        double probe_rate,
+                                        int64_t suspect_ms,
+                                        int64_t rtt_mean_ms,
+                                        int64_t flaps_10m,
+                                        int64_t flap_count,
+                                        int64_t traffic_sent,
+                                        int64_t traffic_recv,
+                                        const int64_t *rtt_hist,
+                                        double probe_rate_hist_latest,
+                                        double probe_rate_hist_min,
+                                        int64_t probe_rate_hist_samples,
+                                        int64_t last_gossip_ms,
+                                        int64_t rtt_ms,
+                                        int64_t rtt_max_ms,
+                                        int64_t detect_ms,
+                                        int64_t suspect_dead_ms,
+                                        double phi_hist_latest,
+                                        double phi_hist_max,
+                                        int64_t phi_hist_samples,
+                                        const int64_t *traffic_sent_kinds,
+                                        const int64_t *traffic_recv_kinds,
+                                        const int64_t *phi_hist_list_ms,
+                                        const double *phi_hist_list_phi,
+                                        int64_t phi_hist_list_count,
+                                        int64_t detect_mean_ms,
+                                        int64_t detect_max_ms,
+                                        int64_t detect_samples,
+                                        int64_t suspect_dead_mean_ms,
+                                        int64_t suspect_dead_max_ms,
+                                        int64_t suspect_dead_samples,
+                                        const char *source,
+                                        const meta_kv_t *meta,
+                                        int meta_count) {
+    pthread_mutex_lock(&log->lock);
+    uint64_t seq = log->next_seq++;
+    log_insert(log, seq, type, id, incarnation, unix_ts, phi,
+               last_seen_ms, probes_sent, probes_answered, probe_rate,
+               suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
+               traffic_sent, traffic_recv, rtt_hist,
+               probe_rate_hist_latest, probe_rate_hist_min,
+               probe_rate_hist_samples, last_gossip_ms, rtt_ms,
+               rtt_max_ms, detect_ms, suspect_dead_ms,
+               detect_mean_ms, detect_max_ms, detect_samples,
+               suspect_dead_mean_ms, suspect_dead_max_ms,
+               suspect_dead_samples,
+               phi_hist_latest, phi_hist_max, phi_hist_samples,
+               traffic_sent_kinds, traffic_recv_kinds,
+               phi_hist_list_ms, phi_hist_list_phi,
+               phi_hist_list_count, source, meta, meta_count);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -828,10 +916,19 @@ uint64_t pulse_event_record_detect_stats(pulse_event_log_t *log,
  * over when the event was recorded, the same values JSON
  * reports as "suspect_dead_mean_ms" /
  * "suspect_dead_max_ms" / "suspect_dead_samples" — after the
- * detect_samples when it is present; the loader accepts
- * lines with any of the trailing fields, or none of them. An
- * event with none writes the plain five fields, so existing
- * consumers see byte-identical lines. */
+ * detect_samples when it is present; and an event whose
+ * member is still in the table when the event is recorded
+ * (0.99.0) carries a trailing " source=<word>" — where this
+ * node learned the member from ("self", "seed", "peer-file"
+ * or "discovered"), the same provenance JSON reports as
+ * "source" — after the phi_hist_list when it is present; and
+ * an event whose member carries at least one annotation
+ * (0.99.0) carries a trailing " meta=<k=v,k=v>" — the
+ * member's annotations, the same pairs JSON reports as the
+ * "meta" object — after the source when it is present; the
+ * loader accepts lines with any of the trailing fields, or
+ * none of them. An event with none writes the plain five
+ * fields, so existing consumers see byte-identical lines. */
 
 int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
     /* Snapshot the held events in sequence order under the lock,
@@ -876,8 +973,9 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
          * suspect-to-dead duration, then the detection-latency
          * aggregates and the suspect-to-dead aggregates, then
          * the phi-history summary, then the per-kind traffic
-         * counts, then the full phi-history list — the same
-         * order the WATCH stream writes them. */
+         * counts, then the full phi-history list, then the
+         * member source and metadata — the same order the WATCH
+         * stream writes them. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)held[i].seq,
                 pulse_event_type_name(held[i].type), held[i].id,
@@ -975,6 +1073,15 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
                         held[i].phi_hist_list_phi[s]);
             fputc(']', f);
         }
+        if (held[i].source[0] != '\0')
+            fprintf(f, " source=%s", held[i].source);
+        if (held[i].meta_count > 0) {
+            char meta_buf[PULSE_MAX_META * (PULSE_META_MAX_LEN + 1)];
+            if (member_meta_format_list(held[i].meta,
+                                        held[i].meta_count, meta_buf,
+                                        sizeof meta_buf) >= 0)
+                fprintf(f, " meta=%s", meta_buf);
+        }
         fputc('\n', f);
     }
     free(held);
@@ -991,7 +1098,10 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
      * that answered probes, with every trailing field frozen —
      * runs past 1024 bytes now that the full 16-sample phi
      * history rides at the end; a shorter buffer would split the
-     * line and lose the fields past the cut. */
+     * line and lose the fields past the cut. The source and
+     * metadata (0.99.0) add at most ~530 more bytes — eight
+     * annotations at their widest — so the longest line is still
+     * under 2048. */
     char line[2048];
     int loaded = 0;
     while (fgets(line, sizeof line, f)) {
@@ -1046,7 +1156,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * or without all five (written before 0.60.0/0.61.0/
          * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
          * 0.88.0/0.89.0/0.91.0/0.92.0/0.93.0/0.94.0/0.95.0/
-         * 0.96.0/0.97.0/0.98.0, or an event with nothing measured),
+         * 0.96.0/0.97.0/0.98.0/0.99.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -1422,6 +1532,67 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                 phi_hist_list_count = n;
             }
         }
+        /* An event whose member is still in the table when the
+         * event is recorded carries a trailing
+         * " source=<word>" (0.99.0) — after the full phi history
+         * when it is present: where this node learned the member
+         * from, the same provenance JSON reports as "source" —
+         * and an event whose member carries at least one
+         * annotation carries a trailing " meta=<k=v,k=v>"
+         * (0.99.0) — after the source when it is present: the
+         * member's annotations, the same pairs JSON reports as
+         * the "meta" object. Parsed independently like the
+         * other trailing fields, so a line without them —
+         * written before 0.99.0, or an event whose member had
+         * already left the table or carries no annotations —
+         * loads with an empty source and meta_count -1, and a
+         * line may carry a source with no meta. A source word
+         * outside the four the node knows is dropped, never
+         * kept as a value a consumer cannot interpret, and a
+         * meta list that does not parse cleanly — a truncated
+         * line, a hand-edited one — is dropped whole, like the
+         * phi-history list above: a half-parsed set of
+         * annotations is worse than none. The meta value runs
+         * to the end of the line, so the trailing newline is
+         * stripped before parsing — it is not a token
+         * character. */
+        char event_source[16] = "";
+        const char *source_at = strstr(line, " source=");
+        if (source_at) {
+            char word[16];
+            if (sscanf(source_at + 8, "%15s", word) == 1 &&
+                (strcmp(word, "self") == 0 ||
+                 strcmp(word, "seed") == 0 ||
+                 strcmp(word, "peer-file") == 0 ||
+                 strcmp(word, "discovered") == 0))
+                snprintf(event_source, sizeof event_source, "%s",
+                         word);
+        }
+        meta_kv_t event_meta[PULSE_MAX_META];
+        int event_meta_count = -1;
+        const char *meta_at = strstr(line, " meta=");
+        if (meta_at) {
+            char tmp[PULSE_MAX_META * (PULSE_META_MAX_LEN + 1)];
+            size_t vlen = strlen(meta_at + 6);
+            while (vlen > 0 &&
+                   (meta_at[6 + vlen - 1] == '\n' ||
+                    meta_at[6 + vlen - 1] == '\r' ||
+                    meta_at[6 + vlen - 1] == ' '))
+                vlen--;
+            if (vlen < sizeof tmp) {
+                memcpy(tmp, meta_at + 6, vlen);
+                tmp[vlen] = '\0';
+                meta_kv_t parsed[PULSE_MAX_META];
+                int n = 0;
+                if (member_meta_parse_list(tmp, parsed,
+                                           PULSE_MAX_META,
+                                           &n) == 0 && n > 0) {
+                    for (int i = 0; i < n; i++)
+                        event_meta[i] = parsed[i];
+                    event_meta_count = n;
+                }
+            }
+        }
         if (seq == 0) continue;
         pulse_event_type_t type;
         if (pulse_event_type_parse(type_name, &type) != 0) continue;
@@ -1445,7 +1616,9 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        phi_hist_samples,
                        traffic_sent_kinds, traffic_recv_kinds,
                        phi_hist_list_ms, phi_hist_list_phi,
-                       phi_hist_list_count);
+                       phi_hist_list_count, event_source,
+                       event_meta_count >= 0 ? event_meta : NULL,
+                       event_meta_count);
             log->next_seq = seq + 1;
             loaded++;
         }

@@ -1063,7 +1063,13 @@ static void test_event_log(void) {
      * freezes the aggregates, so a restart restores how long
      * detection usually takes for this peer and how long
      * suspicions usually last, not just how long this one
-     * suspicion took and this one death lasted. */
+     * suspicion took and this one death lasted. The member's
+     * source and metadata at the completion (0.99.0) — learned
+     * from a seed, tagged role=api and zone=us-east-1 —
+     * round-trip with it too: every event for a peer still in
+     * the table freezes where this node found it and what it was
+     * tagged with, so a restart restores the provenance, not
+     * just the measurements. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
         int64_t sent_kinds[6] = {40, 30, 2, 1, 25, 22};
@@ -1072,15 +1078,18 @@ static void test_event_log(void) {
                               1400, 1500, 1600};
         double list_phi[9] = {0.10, 0.25, 0.40, 1.10, 2.30, 4.50,
                               8.10, 6.20, 7.42};
-        pulse_event_record_detect_stats(&saved, PULSE_EVENT_FLAP,
-                                        "127.0.0.1:17904", 1,
-                                        1700000313, -1, 5, 71, 68,
-                                        -1, -1, 0, 2, 3, 120, 118,
-                                        hist, 0.96, 0.80, 6, 875, 1,
-                                        4, 203, 301, 7.42, 8.10, 9,
-                                        sent_kinds, recv_kinds,
-                                        list_ms, list_phi, 9,
-                                        225, 300, 2, 301, 302, 2);
+        meta_kv_t sm_meta[2] = {{"role", "api"},
+                                {"zone", "us-east-1"}};
+        pulse_event_record_source_meta(&saved, PULSE_EVENT_FLAP,
+                                       "127.0.0.1:17904", 1,
+                                       1700000313, -1, 5, 71, 68,
+                                       -1, -1, 0, 2, 3, 120, 118,
+                                       hist, 0.96, 0.80, 6, 875, 1,
+                                       4, 203, 301, 7.42, 8.10, 9,
+                                       sent_kinds, recv_kinds,
+                                       list_ms, list_phi, 9,
+                                       225, 300, 2, 301, 302, 2,
+                                       "seed", sm_meta, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1365,6 +1374,15 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_list_phi[6] == 8.10);
     CHECK(ev.phi_hist_list_ms[8] == 1600);
     CHECK(ev.phi_hist_list_phi[8] == 7.42);
+    /* The source and metadata recorded with the completion come
+     * back with it (0.99.0): learned from a seed, tagged
+     * role=api and zone=us-east-1, in the order recorded. */
+    CHECK(strcmp(ev.source, "seed") == 0);
+    CHECK(ev.meta_count == 2);
+    CHECK(strcmp(ev.meta[0].key, "role") == 0);
+    CHECK(strcmp(ev.meta[0].value, "api") == 0);
+    CHECK(strcmp(ev.meta[1].key, "zone") == 0);
+    CHECK(strcmp(ev.meta[1].value, "us-east-1") == 0);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1753,6 +1771,11 @@ static void test_event_log(void) {
     CHECK(ev.suspect_dead_mean_ms == -1);
     CHECK(ev.suspect_dead_max_ms == -1);
     CHECK(ev.suspect_dead_samples == -1);
+    /* A line without the source and metadata — the pre-0.99.0
+     * format — loads with an empty source and meta_count -1, so
+     * an old log still loads. */
+    CHECK(ev.source[0] == '\0');
+    CHECK(ev.meta_count == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);

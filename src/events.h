@@ -520,6 +520,31 @@ typedef struct {
     int64_t phi_hist_list_ms[PULSE_PHI_HISTORY];
     double phi_hist_list_phi[PULSE_PHI_HISTORY];
     int64_t phi_hist_list_count;
+    /* Member source and metadata at record time (0.99.0): where
+     * this node learned the member from — "self", "seed",
+     * "peer-file" or "discovered", the same provenance JSON
+     * reports as "source" and PEERS prints — and the member's
+     * annotations as "k=v,k=v" pairs, the same pairs JSON reports
+     * as the "meta" object — frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how this node found the peer and what it was
+     * tagged with when the suspicion fired, and a DEAD event
+     * shows the same provenance frozen at the death. Carried on
+     * every event whose member is still in the table when the
+     * event is recorded: source is always known for a member in
+     * the table, so it rides on every such event, while meta
+     * rides only when the member carries at least one annotation
+     * — a member with none carries no meta field. "" for source
+     * and meta_count -1 when the member had already left the
+     * table when the event was recorded (a GC'd DROPPED, a
+     * LEAVE): an absent value, never a fabricated one. A WATCH
+     * consumer reads them as trailing " source=<word>" and
+     * " meta=<k=v,k=v>" on the EVENT line, after the
+     * phi_hist_list field when it is present, and the persisted
+     * log carries the same trailing fields. */
+    char source[16];
+    meta_kv_t meta[PULSE_MAX_META];
+    int meta_count;
 } pulse_event_t;
 
 typedef struct {
@@ -1130,6 +1155,65 @@ uint64_t pulse_event_record_detect_stats(pulse_event_log_t *log,
                                          int64_t suspect_dead_max_ms,
                                          int64_t suspect_dead_samples);
 
+/* The same, carrying the member's source and metadata at record
+ * time (0.99.0) in addition to everything
+ * pulse_event_record_detect_stats carries: the caller passes
+ * where this node learned the member from — "self", "seed",
+ * "peer-file" or "discovered", the same provenance JSON reports
+ * as "source" — or NULL when the member had already left the
+ * table when the event was recorded, and the member's
+ * annotations as meta_kv_t pairs with their count, or NULL and
+ * -1 when the member carries none or had already left the
+ * table. The two are independent: a member in the table always
+ * carries a source, with or without annotations, so a peer with
+ * no meta still freezes its source. Source and meta are frozen
+ * at the event: a replayed SUSPECTED event still shows how this
+ * node found the peer and what it was tagged with when the
+ * suspicion fired, and a DEAD event shows the same provenance
+ * frozen at the death — the live table only says where the peer
+ * came from now, which for a dead peer is nothing at all. */
+uint64_t pulse_event_record_source_meta(pulse_event_log_t *log,
+                                        pulse_event_type_t type,
+                                        const char *id,
+                                        uint32_t incarnation,
+                                        int64_t unix_ts, double phi,
+                                        int64_t last_seen_ms,
+                                        int64_t probes_sent,
+                                        int64_t probes_answered,
+                                        double probe_rate,
+                                        int64_t suspect_ms,
+                                        int64_t rtt_mean_ms,
+                                        int64_t flaps_10m,
+                                        int64_t flap_count,
+                                        int64_t traffic_sent,
+                                        int64_t traffic_recv,
+                                        const int64_t *rtt_hist,
+                                        double probe_rate_hist_latest,
+                                        double probe_rate_hist_min,
+                                        int64_t probe_rate_hist_samples,
+                                        int64_t last_gossip_ms,
+                                        int64_t rtt_ms,
+                                        int64_t rtt_max_ms,
+                                        int64_t detect_ms,
+                                        int64_t suspect_dead_ms,
+                                        double phi_hist_latest,
+                                        double phi_hist_max,
+                                        int64_t phi_hist_samples,
+                                        const int64_t *traffic_sent_kinds,
+                                        const int64_t *traffic_recv_kinds,
+                                        const int64_t *phi_hist_list_ms,
+                                        const double *phi_hist_list_phi,
+                                        int64_t phi_hist_list_count,
+                                        int64_t detect_mean_ms,
+                                        int64_t detect_max_ms,
+                                        int64_t detect_samples,
+                                        int64_t suspect_dead_mean_ms,
+                                        int64_t suspect_dead_max_ms,
+                                        int64_t suspect_dead_samples,
+                                        const char *source,
+                                        const meta_kv_t *meta,
+                                        int meta_count);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -1204,7 +1288,16 @@ uint64_t pulse_event_record_detect_stats(pulse_event_log_t *log,
  * suspect-to-dead duration and how many deaths the mean is
  * over at record time, the same values JSON reports as
  * "suspect_dead_mean_ms" / "suspect_dead_max_ms" /
- * "suspect_dead_samples",
+ * "suspect_dead_samples" — and trailing " source=<word>" on an
+ * event whose member is still in the table when the event is
+ * recorded — 0.99.0, after the phi_hist_list when it is
+ * present: where this node learned the member from ("self",
+ * "seed", "peer-file" or "discovered"), the same provenance
+ * JSON reports as "source" — and trailing
+ * " meta=<k=v,k=v>" on an event whose member carries at least
+ * one annotation — 0.99.0, after the source when it is present:
+ * the member's annotations, the same pairs JSON reports as the
+ * "meta" object,
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -1287,7 +1380,17 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * event whose member has no locally swept death — loads with
  * mean, maximum and samples all -1; the two triples are parsed
  * independently, so a line may carry a detect triple with no
- * suspect-dead triple, like the last values. */
+ * suspect-dead triple, like the last values. A line without the
+ * trailing " source=<word>" — written before 0.99.0, or any
+ * event whose member had already left the table when the event
+ * was recorded — loads with an empty source, and a line without
+ * the trailing " meta=<k=v,k=v>" — written before 0.99.0, or
+ * any event whose member carries no annotations — loads with
+ * meta_count -1; the two are parsed independently, so a line
+ * may carry a source with no meta, and a source word outside
+ * the four the node knows ("self", "seed", "peer-file",
+ * "discovered") loads as no source at all, never a value a
+ * consumer cannot interpret. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

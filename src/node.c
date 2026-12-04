@@ -555,6 +555,26 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         phi_hist_list_ms[s] = -1;
         phi_hist_list_phi[s] = -1;
     }
+    /* Member source and metadata at record time (0.99.0): where
+     * this node learned the member from — "self", "seed",
+     * "peer-file" or "discovered", the same provenance JSON
+     * reports as "source" — and the member's annotations, the
+     * same pairs JSON reports as the "meta" object — frozen at
+     * the event instead of recomputed at replay time, so a
+     * replayed SUSPECTED event still shows how this node found
+     * the peer and what it was tagged with when the suspicion
+     * fired, and a DEAD event shows the same provenance frozen
+     * at the death. Carried on every event whose member is still
+     * in the table when the event is recorded: a member in the
+     * table always has a source, while meta rides only when the
+     * member carries at least one annotation. Self is "self"
+     * with its own annotations. A member already gone from the
+     * table when the event is recorded (a GC'd DROPPED, a
+     * LEAVE) has neither: an empty source and meta_count -1,
+     * never a fabricated value. */
+    char event_source[16] = "";
+    meta_kv_t event_meta[PULSE_MAX_META];
+    int event_meta_count = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -671,6 +691,52 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         pthread_mutex_lock(&g_lock);
         member_t *m = member_find(&g_table, id);
         if (m) {
+            /* Every event (0.99.0): the member's source and
+             * metadata are frozen on the event whatever its
+             * type, so a SUSPECTED, DEAD or JOINED for a peer
+             * this node still holds carries them too. The
+             * source is read off the same seed and peer-file
+             * lists the peer_source hook reads — this block
+             * already holds g_lock, so the lists are checked
+             * inline instead of through the hook, which takes
+             * the lock itself — and the annotations are copied
+             * off the entry before the lock is released, so a
+             * later META change cannot rewrite what the event
+             * saw. */
+            {
+                const char *src = "discovered";
+                for (int i = 0; i < g_cfg.seed_flag_count; i++) {
+                    if (strcmp(g_cfg.seeds[i], id) == 0) {
+                        src = "seed";
+                        break;
+                    }
+                }
+                if (strcmp(src, "discovered") == 0) {
+                    for (int i = 0; i < g_cfg.peer_file_seed_count;
+                         i++) {
+                        if (strcmp(g_cfg.peer_file_seeds[i], id) ==
+                            0) {
+                            src = "peer-file";
+                            break;
+                        }
+                    }
+                }
+                if (strcmp(src, "discovered") == 0) {
+                    for (int i = 0; i < g_cfg.kept_peer_count; i++) {
+                        if (strcmp(g_cfg.kept_peers[i], id) == 0) {
+                            src = "peer-file";
+                            break;
+                        }
+                    }
+                }
+                snprintf(event_source, sizeof event_source, "%s",
+                         src);
+            }
+            if (m->meta_count > 0) {
+                event_meta_count = m->meta_count;
+                for (int i = 0; i < m->meta_count; i++)
+                    event_meta[i] = m->meta[i];
+            }
             last_seen_age = member_last_seen_age_ms(m, now);
             if (m->probes_sent > 0) {
                 probes_sent = m->probes_sent;
@@ -804,7 +870,23 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_detect_stats(
+    if (strcmp(id, g_self_id) == 0) {
+        /* Self (0.99.0): the node itself is "self" with its own
+         * annotations — the same provenance and meta JSON reports
+         * for it — so a REFUTED for this node freezes them too,
+         * instead of carrying none like the probe-derived
+         * values, which self never measures. */
+        snprintf(event_source, sizeof event_source, "self");
+        pthread_mutex_lock(&g_lock);
+        member_t *self = member_find(&g_table, g_self_id);
+        if (self && self->meta_count > 0) {
+            event_meta_count = self->meta_count;
+            for (int i = 0; i < self->meta_count; i++)
+                event_meta[i] = self->meta[i];
+        }
+        pthread_mutex_unlock(&g_lock);
+    }
+    uint64_t seq = pulse_event_record_source_meta(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -816,7 +898,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         traffic_recv_kinds, phi_hist_list_ms, phi_hist_list_phi,
         phi_hist_list_count, detect_mean_ms, detect_max_ms,
         detect_samples, suspect_dead_mean_ms, suspect_dead_max_ms,
-        suspect_dead_samples);
+        suspect_dead_samples,
+        event_source[0] != '\0' ? event_source : NULL,
+        event_meta_count >= 0 ? event_meta : NULL,
+        event_meta_count);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -904,7 +989,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * traffic_recv_kinds when it is present — so every
          * frozen value survives a restart and a replay exactly
          * as the WATCH stream shows them; an event with none
-         * writes the plain five fields. */
+         * writes the plain five fields. An event whose member
+         * is still in the table when the event is recorded
+         * (0.99.0) also carries where this node learned the
+         * member from as trailing " source=<word>" — "self",
+         * "seed", "peer-file" or "discovered", the same
+         * provenance JSON reports as "source" — after the
+         * phi_hist_list when it is present, and an event whose
+         * member carries at least one annotation carries them
+         * as trailing " meta=<k=v,k=v>" — the same pairs JSON
+         * reports as the "meta" object — after the source when
+         * it is present. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)seq,
                 pulse_event_type_name(type), id, incarnation,
@@ -994,6 +1089,15 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                         (long long)phi_hist_list_ms[s],
                         phi_hist_list_phi[s]);
             fputc(']', f);
+        }
+        if (event_source[0] != '\0')
+            fprintf(f, " source=%s", event_source);
+        if (event_meta_count > 0) {
+            char meta_buf[PULSE_MAX_META * (PULSE_META_MAX_LEN + 1)];
+            if (member_meta_format_list(event_meta,
+                                        event_meta_count, meta_buf,
+                                        sizeof meta_buf) >= 0)
+                fprintf(f, " meta=%s", meta_buf);
         }
         fputc('\n', f);
         fclose(f);

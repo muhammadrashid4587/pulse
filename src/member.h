@@ -494,7 +494,10 @@ int member_merge_meta(member_table_t *t, const char *self_id, const char *id,
  * updates one pair on an entry: 0 ok, -1 invalid, -2 full (already
  * PULSE_MAX_META distinct keys). member_meta_format writes the
  * comma-separated "k=v,k=v" list ("" when there are none) and returns
- * the length, or -1 when the buffer is too small. member_meta_parse_list
+ * the length, or -1 when the buffer is too small. member_meta_format_list
+ * is the same write from an explicit array instead of an entry — the
+ * event log formats a frozen copy of a member's annotations, which is
+ * no longer attached to an entry. member_meta_parse_list
  * parses such a list into out (at most max pairs): 0 ok, -1 on any bad
  * item. member_meta_equal is 1 when two entries carry the same set of
  * pairs, regardless of order. member_meta_json writes the JSON object
@@ -504,6 +507,8 @@ int member_meta_parse(const char *s, char *key, size_t klen, char *value,
                       size_t vlen);
 int member_meta_set(member_t *m, const char *key, const char *value);
 int member_meta_format(const member_t *m, char *buf, size_t len);
+int member_meta_format_list(const meta_kv_t *meta, int meta_count,
+                            char *buf, size_t len);
 int member_meta_parse_list(const char *s, meta_kv_t *out, int max,
                            int *out_count);
 int member_meta_equal(const member_t *a, const member_t *b);
