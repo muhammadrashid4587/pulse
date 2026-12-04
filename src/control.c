@@ -486,6 +486,16 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
     used = strlen(line);
     snprintf(line + used, sizeof line - used, " quiet_peers=%d",
              member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now));
+    /* Gossip-stall warning (0.89.0): how many members currently
+     * count as gossip-stalled — ALIVE with a last-gossip age
+     * above the configured threshold. Like quiet_peers, the
+     * count is derived from the table, not a metrics counter,
+     * since stalling is current state, not a transition. */
+    used = strlen(line);
+    snprintf(line + used, sizeof line - used, " gossip_stall_peers=%d",
+             member_count_gossip_stall(&t, hooks->self_id,
+                                       hooks->gossip_stall_threshold_ms,
+                                       now));
     /* Low-probe-rate warning (0.68.0): how many members currently
      * count as low-probe-rate — ALIVE with a recent probe success
      * rate below the configured threshold. Like quiet_peers, the
@@ -1120,6 +1130,29 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                 snprintf(seenbuf, sizeof seenbuf, "%lld",
                          (long long)seen_age);
         }
+        /* Time since last gossip (0.89.0): how long since this
+         * node last received a GOSSIP, SYNC or JOIN datagram
+         * from this member, in ms — now minus its
+         * last_gossip_ms. Null for self (it never gossips to
+         * itself, so the age would be uptime, not a gossip age)
+         * and for a peer never heard gossiping from
+         * (last_gossip_ms 0): an absent value, not a zero — a
+         * zero would claim gossip just now. A live peer's age
+         * stays under a few gossip rounds; a stalled peer's
+         * climbs past the stall threshold while its last_seen_ms
+         * stays fresh — it still answers probes — and a DEAD
+         * member's keeps growing until GC. */
+        char gossipbuf[32];
+        if (strcmp(mem->id, hooks->self_id) == 0)
+            snprintf(gossipbuf, sizeof gossipbuf, "null");
+        else {
+            int64_t gossip_age = member_last_gossip_age_ms(mem, now);
+            if (gossip_age < 0)
+                snprintf(gossipbuf, sizeof gossipbuf, "null");
+            else
+                snprintf(gossipbuf, sizeof gossipbuf, "%lld",
+                         (long long)gossip_age);
+        }
         /* "source" (0.28.0) is where this node got the peer from —
          * "seed", "peer-file", "discovered" or "self" — the same
          * provenance PEERS reports, so a peer-file peer is
@@ -1313,8 +1346,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "%s{\"id\":\"%s\",\"incarnation\":%u,\"state\":\"%s\","
                      "\"phi\":%s,\"phi_history\":%s,\"meta\":%s,\"rtt_ms\":%s,"
                      "\"rtt_mean_ms\":%s,\"rtt_max_ms\":%s,\"rtt_hist\":%s,\"slow\":%s,\"quiet\":%s,"
+                     "\"gossip_stall\":%s,"
                      "\"suspect_ms\":%s,"
-                     "\"last_seen_ms\":%s,"
+                     "\"last_seen_ms\":%s,\"last_gossip_ms\":%s,"
                      "\"source\":\"%s\",\"probes_sent\":%lld,"
                      "\"probes_answered\":%lld,\"low_probe_rate\":%s,"
                      "\"probe_rate\":%s,\"probe_rate_history\":%s,"
@@ -1336,7 +1370,13 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                                       now))
                          ? "true"
                          : "false",
-                     suspectbuf, seenbuf,
+                     (strcmp(mem->id, hooks->self_id) != 0 &&
+                      member_is_gossip_stall(mem,
+                                             hooks->gossip_stall_threshold_ms,
+                                             now))
+                         ? "true"
+                         : "false",
+                     suspectbuf, seenbuf, gossipbuf,
                      peer_source_str(hooks, mem->id),
                      (long long)mem->probes_sent,
                      (long long)mem->probes_answered,
@@ -1489,6 +1529,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_last_rejoin_ms\":%s,\"seed_rejoin_backoff_ms\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"suspect_refuted\":%lld,\"slow_peers\":%d,\"quiet_peers\":%d,"
+        "\"gossip_stall_peers\":%d,"
         "\"low_probe_rate_peers\":%d,\"flap_rate_peers\":%d,"
         "\"detect_latency_ms\":{\"mean\":%s,\"max\":%lld,"
         "\"samples\":%lld,\"hist\":[%s]},\"suspect_to_dead_ms\":{\"mean\":%s,"
@@ -1506,6 +1547,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.suspect_refuted,
         member_count_slow(&t, hooks->slow_rtt_threshold_ms),
         member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now),
+        member_count_gossip_stall(&t, hooks->self_id,
+                                  hooks->gossip_stall_threshold_ms, now),
         member_count_low_probe_rate(&t, hooks->self_id,
                                     hooks->low_probe_rate_frac),
         member_count_flap_rate(&t, hooks->self_id,
@@ -1649,6 +1692,14 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         "# TYPE pulse_quiet_peers gauge\n"
         "pulse_quiet_peers %d\n",
         member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now)) == 0;
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_gossip_stall_peers ALIVE members whose "
+        "last-gossip age is above --gossip-stall-ms.\n"
+        "# TYPE pulse_gossip_stall_peers gauge\n"
+        "pulse_gossip_stall_peers %d\n",
+        member_count_gossip_stall(&t, hooks->self_id,
+                                  hooks->gossip_stall_threshold_ms,
+                                  now)) == 0;
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_low_probe_rate_peers ALIVE members whose "
         "recent probe success rate is below "
@@ -3470,7 +3521,16 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * frozen at the event so a replay still shows how
              * low the rate had ever been — after the rtt_hist
              * field when it is present; a member never probed
-             * carries none. */
+             * carries none. Last-gossip age (0.89.0): a STALL
+             * event carries the ms since this node last received
+             * gossip from the member when the threshold was
+             * crossed, as a trailing " last_gossip_ms=<ms>" —
+             * the same value JSON reports as "last_gossip_ms",
+             * frozen at the event so a replay still shows how
+             * long the peer had been silent — after the
+             * probe_rate_hist field when it is present; a
+             * STALLOK event carries the same field with the age
+             * when gossip resumed; no other event carries one. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3546,6 +3606,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          ev.probe_rate_hist_latest,
                          ev.probe_rate_hist_min,
                          (long long)ev.probe_rate_hist_samples);
+                used = strlen(line);
+            }
+            if (ev.last_gossip_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " last_gossip_ms=%lld",
+                         (long long)ev.last_gossip_ms);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

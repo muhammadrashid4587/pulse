@@ -886,7 +886,7 @@ static void test_event_log(void) {
      * continues the sequence instead of restarting at 1. */
     const char *ev_path = "/tmp/pulse-event-log-test.txt";
     pulse_event_log_t saved;
-    pulse_event_log_init(&saved, 14);
+    pulse_event_log_init(&saved, 16);
     pulse_event_record(&saved, PULSE_EVENT_JOINED, "127.0.0.1:17904", 1,
                        1700000300);
     pulse_event_record(&saved, PULSE_EVENT_SUSPECTED, "127.0.0.1:17904",
@@ -1013,13 +1013,33 @@ static void test_event_log(void) {
                                     -1, 5, 71, 68, -1, -1, -1, 2, 3,
                                     120, 118, hist, 0.96, 0.80, 6);
     }
-    CHECK(pulse_event_log_save(&saved, ev_path) == 14);
+    /* Gossip-stall warning (0.89.0): a STALL event recorded with
+     * the last-gossip age at the crossing — 1250 ms since gossip
+     * arrived from the member, against a 1000 ms threshold — and
+     * the probe counts at the crossing, 81 sent and 80 answered,
+     * round-trips with all of it, so a restart restores how long
+     * the peer had been silent, not just that it had stalled. */
+    pulse_event_record_last_gossip(&saved, PULSE_EVENT_STALL,
+                                   "127.0.0.1:17904", 1, 1700000314,
+                                   -1, 6, 81, 80, -1, -1, -1, -1, -1,
+                                   -1, -1, NULL, -1, -1, -1, 1250);
+    /* Gossip-stall recovery (0.89.0): a STALLOK event recorded
+     * with the last-gossip age at the recovery — 12 ms, gossip
+     * just resumed — and the probe counts at the recovery, 91
+     * sent and 90 answered, round-trips with all of it, so a
+     * restart restores how recently gossip had resumed, not just
+     * that the episode ended. */
+    pulse_event_record_last_gossip(&saved, PULSE_EVENT_STALLOK,
+                                   "127.0.0.1:17904", 1, 1700000315,
+                                   -1, 7, 91, 90, -1, -1, -1, -1, -1,
+                                   -1, -1, NULL, -1, -1, -1, 12);
+    CHECK(pulse_event_log_save(&saved, ev_path) == 16);
     pulse_event_log_free(&saved);
 
     pulse_event_log_t restored;
-    pulse_event_log_init(&restored, 14);
-    CHECK(pulse_event_log_load(&restored, ev_path) == 14);
-    CHECK(pulse_event_latest_seq(&restored) == 14);
+    pulse_event_log_init(&restored, 16);
+    CHECK(pulse_event_log_load(&restored, ev_path) == 16);
+    CHECK(pulse_event_latest_seq(&restored) == 16);
     CHECK(pulse_event_oldest_seq(&restored) == 1);
     CHECK(pulse_event_wait(&restored, 0, &ev, 20) == 1);
     CHECK(ev.seq == 1 && ev.type == PULSE_EVENT_JOINED &&
@@ -1205,14 +1225,50 @@ static void test_event_log(void) {
     CHECK(ev.probe_rate_hist_latest == 0.96);
     CHECK(ev.probe_rate_hist_min == 0.80);
     CHECK(ev.probe_rate_hist_samples == 6);
+    /* The FLAP event was recorded before 0.89.0, so it loads
+     * with no last-gossip age: a line without the field carries
+     * none, never a fabricated zero. */
+    CHECK(ev.last_gossip_ms == -1);
+    CHECK(ev.rtt_mean_ms == -1);
+    CHECK(ev.probe_rate == -1);
+    CHECK(ev.phi == -1);
+    CHECK(ev.suspect_ms == -1);
+    /* The STALL event recorded after it comes back with the
+     * last-gossip age at the crossing (0.89.0): the warning
+     * survives the restart with how long the peer had been
+     * silent, not just that it had stalled. */
+    CHECK(pulse_event_wait(&restored, 14, &ev, 20) == 1);
+    CHECK(ev.seq == 15 && ev.type == PULSE_EVENT_STALL &&
+          strcmp(ev.id, "127.0.0.1:17904") == 0 &&
+          ev.incarnation == 1 && ev.unix_ts == 1700000314);
+    CHECK(ev.last_seen_ms == 6);
+    CHECK(ev.probes_sent == 81);
+    CHECK(ev.probes_answered == 80);
+    CHECK(ev.last_gossip_ms == 1250);
+    CHECK(ev.rtt_mean_ms == -1);
+    CHECK(ev.probe_rate == -1);
+    CHECK(ev.phi == -1);
+    CHECK(ev.suspect_ms == -1);
+    /* The STALLOK event recorded after it comes back with the
+     * last-gossip age at the recovery (0.89.0): the recovery
+     * survives the restart with how recently gossip had resumed,
+     * not just that the episode ended. */
+    CHECK(pulse_event_wait(&restored, 15, &ev, 20) == 1);
+    CHECK(ev.seq == 16 && ev.type == PULSE_EVENT_STALLOK &&
+          strcmp(ev.id, "127.0.0.1:17904") == 0 &&
+          ev.incarnation == 1 && ev.unix_ts == 1700000315);
+    CHECK(ev.last_seen_ms == 7);
+    CHECK(ev.probes_sent == 91);
+    CHECK(ev.probes_answered == 90);
+    CHECK(ev.last_gossip_ms == 12);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
     /* The next record continues the sequence, not restarts it. */
     pulse_event_record(&restored, PULSE_EVENT_REVIVED, "127.0.0.1:17904",
-                       2, 1700000314);
-    CHECK(pulse_event_latest_seq(&restored) == 15);
+                       2, 1700000316);
+    CHECK(pulse_event_latest_seq(&restored) == 17);
     pulse_event_log_free(&restored);
 
     /* The QUIET word (0.62.0) parses back to the QUIET type, so a
@@ -1226,6 +1282,30 @@ static void test_event_log(void) {
     member_state_t qstate;
     CHECK(pulse_event_result_state(PULSE_EVENT_QUIET, &qstate) == 1);
     CHECK(qstate == MEMBER_ALIVE);
+
+    /* The STALL word (0.89.0) parses back to the STALL type, so a
+     * WATCH filter can subscribe to it by name, and it lands on
+     * ALIVE for the state filter — the peer is still alive, it
+     * has just stopped gossiping. */
+    pulse_event_type_t stalltype;
+    CHECK(pulse_event_type_parse("STALL", &stalltype) == 0);
+    CHECK(stalltype == PULSE_EVENT_STALL);
+    CHECK(strcmp(pulse_event_type_name(PULSE_EVENT_STALL), "STALL") == 0);
+    member_state_t stallstate;
+    CHECK(pulse_event_result_state(PULSE_EVENT_STALL, &stallstate) == 1);
+    CHECK(stallstate == MEMBER_ALIVE);
+
+    /* The STALLOK word (0.89.0) parses back to the STALLOK type,
+     * so a WATCH filter can subscribe to it by name, and it lands
+     * on ALIVE for the state filter — the peer is still alive,
+     * it has just started gossiping again after a stall. */
+    pulse_event_type_t soktype;
+    CHECK(pulse_event_type_parse("STALLOK", &soktype) == 0);
+    CHECK(soktype == PULSE_EVENT_STALLOK);
+    CHECK(strcmp(pulse_event_type_name(PULSE_EVENT_STALLOK), "STALLOK") == 0);
+    member_state_t sokstate;
+    CHECK(pulse_event_result_state(PULSE_EVENT_STALLOK, &sokstate) == 1);
+    CHECK(sokstate == MEMBER_ALIVE);
 
     /* The LOWRATE word (0.68.0) parses back to the LOWRATE type,
      * so a WATCH filter can subscribe to it by name, and it lands
@@ -1675,6 +1755,7 @@ int main(void) {
             "samples=0 refute_latency_ms mean=- max=- samples=0 "
             "probe_rtt_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] slow_peers=0 quiet_peers=0 "
+            "gossip_stall_peers=0 "
             "low_probe_rate_peers=0 flap_rate_peers=0 "
             "peer_file=/tmp/peers "
             "last_reload=1700000000 last_mtime=1699999000 "
@@ -2362,6 +2443,9 @@ int main(void) {
         CHECK(strstr(preply, "pulse_members_dead 1\n") != NULL);
         CHECK(strstr(preply, "pulse_members_total 4\n") != NULL);
         CHECK(strstr(preply, "pulse_slow_peers 0\n") != NULL);
+        /* Gossip-stall peers (0.89.0): none stalled in the canned
+         * table, so the gauge reads 0. */
+        CHECK(strstr(preply, "pulse_gossip_stall_peers 0\n") != NULL);
         /* Uptime is timing-dependent: a number, nothing more.
          * The leading newline keeps strstr off the HELP line,
          * which names the metric too. */

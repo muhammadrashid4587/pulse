@@ -106,6 +106,10 @@ typedef struct {
                                   completed at least this many flap
                                   cycles in the last 10 minutes, 0
                                   = disabled (see member.h) */
+    int64_t gossip_stall_ms;   /* gossip-stall warning threshold:
+                                  warn when an ALIVE peer's
+                                  last-gossip age is above this many
+                                  ms, 0 = disabled (see member.h) */
     int event_log_cap;         /* WATCH event ring capacity: how many
                                   membership events the log holds for
                                   replay (0.36.0), 0 = default 128 */
@@ -517,6 +521,21 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     double probe_rate_hist_latest = -1;
     double probe_rate_hist_min = -1;
     int64_t probe_rate_hist_samples = -1;
+    /* Last-gossip age at record time (0.89.0): the ms since this
+     * node last received a GOSSIP, SYNC or JOIN datagram from
+     * the member when the event was recorded — the same value
+     * JSON reports as "last_gossip_ms", frozen at the event
+     * instead of recomputed at replay time, so a replayed STALL
+     * event still shows how long the peer had been silent when
+     * the threshold was crossed, and a replayed STALLOK event
+     * still shows how recently gossip had resumed when the
+     * episode ended. Carried only on a STALL or STALLOK event:
+     * every other event has no gossip silence to report. Self
+     * never gossips to itself and a member never heard
+     * gossiping from, or already gone from the table when the
+     * event is recorded, has none: -1, never a fabricated
+     * zero. */
+    int64_t last_gossip_age = -1;
     if (strcmp(id, g_self_id) != 0) {
         int64_t now = pulse_now_ms();
         pthread_mutex_lock(&g_lock);
@@ -558,10 +577,13 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 flap_count = m->flap_count;
                 flaps_10m = member_flaps_recent(m, now);
             }
+            if (type == PULSE_EVENT_STALL ||
+                type == PULSE_EVENT_STALLOK)
+                last_gossip_age = member_last_gossip_age_ms(m, now);
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_rtt_hist(&g_event_log, type, id,
+    uint64_t seq = pulse_event_record_last_gossip(&g_event_log, type, id,
                                                 incarnation, ts, phi,
                                                 last_seen_age,
                                                 probes_sent,
@@ -576,7 +598,8 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                                                 rtt_hist,
                                                 probe_rate_hist_latest,
                                                 probe_rate_hist_min,
-                                                probe_rate_hist_samples);
+                                                probe_rate_hist_samples,
+                                                last_gossip_age);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -617,7 +640,11 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * had at least one sampled probe rate (0.88.0) carries
          * its probe-rate history summary as trailing
          * " probe_rate_hist=<latest> <min> <samples>", after
-         * the rtt_hist when it is present — so all eleven
+         * the rtt_hist when it is present — and a STALL event
+         * (0.89.0) — or a STALLOK event — carries its
+         * last-gossip age as a trailing
+         * " last_gossip_ms=<ms>", after the probe_rate_hist
+         * when it is present — so all twelve
          * values survive a restart and a replay exactly as the
          * WATCH stream shows them; an event with none writes
          * the plain five fields. */
@@ -658,6 +685,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     probe_rate_hist_latest,
                     probe_rate_hist_min,
                     (long long)probe_rate_hist_samples);
+        if (last_gossip_age >= 0)
+            fprintf(f, " last_gossip_ms=%lld",
+                    (long long)last_gossip_age);
         fputc('\n', f);
         fclose(f);
     }
@@ -1234,6 +1264,22 @@ static void handle_message(const gmsg_t *msg) {
             member_note_traffic(&g_table, msg->from_id, kind, 0);
             pthread_mutex_unlock(&g_lock);
         }
+    }
+    /* Gossip-stall tracking (0.89.0): a GOSSIP, SYNC or JOIN
+     * datagram from a peer is gossip received from it — stamp
+     * its last_gossip_ms, so the probe cycle can tell a peer
+     * that answers probes but stopped gossiping from one that
+     * still gossips. PING, ACK and PING_REQ are direct contact,
+     * not gossip: they move last_seen_ms, never this stamp. The
+     * handler may have just added the sender to the table, so
+     * stamping here catches a first gossip message from a new
+     * member instead of dropping it for arriving before the
+     * entry existed. */
+    if (msg->type == GMSG_GOSSIP || msg->type == GMSG_SYNC ||
+        msg->type == GMSG_JOIN) {
+        pthread_mutex_lock(&g_lock);
+        member_note_gossip(&g_table, msg->from_id, pulse_now_ms());
+        pthread_mutex_unlock(&g_lock);
     }
 }
 
@@ -2027,6 +2073,82 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
             n_quietok++;
         }
     }
+    /* 3a-b2. Gossip-stall warning (0.89.0): an ALIVE peer whose
+     * last-gossip age crossed the configured threshold gets one
+     * STALL log line and one STALL event per episode. The check
+     * runs here, after the suspect-to-dead sweep, so a peer that
+     * just went DEAD this cycle is never warned as stalled —
+     * the DEAD line already says it is gone. The warning is once
+     * per crossing: gossip_stall_warned is set here and cleared
+     * by the STALLOK check below when gossip from the peer
+     * arrives again, so a persistently stalled peer warns once
+     * instead of once per probe cycle, and a peer that gossips
+     * again and goes silent again warns again. A peer never
+     * heard gossiping from has no age (-1), so it never warns:
+     * a seed that never gossiped is not a peer going silent.
+     * The age is captured for the log line; the event
+     * re-measures it at record time (record_event), the same
+     * value within a millisecond. */
+    char stall_ids[8][PULSE_ID_LEN];
+    uint32_t stall_inc[8];
+    int64_t stall_age[8];
+    int n_stall = 0;
+    if (g_cfg.gossip_stall_ms > 0) {
+        for (int i = 0; i < g_table.count && n_stall < 8; i++) {
+            member_t *m = &g_table.members[i];
+            if (strcmp(m->id, g_self_id) == 0) continue;
+            if (m->state != MEMBER_ALIVE) continue;
+            if (m->gossip_stall_warned) continue;
+            int64_t age = member_last_gossip_age_ms(m, now);
+            if (age < 0 || age <= g_cfg.gossip_stall_ms) continue;
+            m->gossip_stall_warned = 1;
+            snprintf(stall_ids[n_stall], PULSE_ID_LEN, "%s", m->id);
+            stall_inc[n_stall] = m->incarnation;
+            stall_age[n_stall] = age;
+            n_stall++;
+        }
+    }
+    /* 3a-b3. Gossip-stall recovery (0.89.0): an ALIVE peer that
+     * was flagged stalled and has gossiped again — its
+     * last-gossip age back at or below the threshold — gets one
+     * STALLOK log line and one STALLOK event per episode. The
+     * check runs here, right after the STALL check, so the two
+     * are decided on the same age in the same cycle: a peer
+     * whose age is still above the threshold stays flagged and
+     * warns nothing, and a peer whose age dropped below it
+     * recovers instead of warning again. The flag is cleared
+     * here, not on gossip receipt (member_note_gossip): clearing
+     * it there would lose the recovery, since the cycle would
+     * never see a flagged peer that gossiped again. A peer that
+     * went SUSPECT while stalled keeps its flag — it is not
+     * ALIVE, so no STALLOK fires for it here — and gets its
+     * STALLOK only once it revives to ALIVE, so the recovery
+     * marks an episode that ended with the peer back, not a
+     * flicker on the way to DEAD. The age is captured for the
+     * log line; the event re-measures it at record time
+     * (record_event), the same value within a millisecond. A
+     * full batch (8) leaves the flag set, so the recovery is
+     * collected on the next cycle instead of lost. */
+    char stallok_ids[8][PULSE_ID_LEN];
+    uint32_t stallok_inc[8];
+    int64_t stallok_age[8];
+    int n_stallok = 0;
+    if (g_cfg.gossip_stall_ms > 0) {
+        for (int i = 0; i < g_table.count && n_stallok < 8; i++) {
+            member_t *m = &g_table.members[i];
+            if (strcmp(m->id, g_self_id) == 0) continue;
+            if (m->state != MEMBER_ALIVE) continue;
+            if (!m->gossip_stall_warned) continue;
+            int64_t age = member_last_gossip_age_ms(m, now);
+            if (age < 0 || age > g_cfg.gossip_stall_ms) continue;
+            m->gossip_stall_warned = 0;
+            snprintf(stallok_ids[n_stallok], PULSE_ID_LEN, "%s",
+                     m->id);
+            stallok_inc[n_stallok] = m->incarnation;
+            stallok_age[n_stallok] = age;
+            n_stallok++;
+        }
+    }
     /* 3a-c. Low-probe-rate warning (0.68.0): an ALIVE peer whose
      * recent probe success rate fell below the configured
      * fraction gets one LOWRATE log line and one LOWRATE event
@@ -2410,6 +2532,35 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
         record_event(PULSE_EVENT_QUIETOK, quietok_ids[i],
                      quietok_inc[i]);
     }
+    /* Gossip-stall warning (0.89.0): the STALL line says how long
+     * it has been since gossip arrived from the peer when the
+     * threshold was crossed, and the STALL event carries the
+     * same age frozen as its last_gossip_ms, so a WATCH replay
+     * shows it too. The peer is still ALIVE at this point —
+     * that is the point of the warning: it answers probes, it
+     * just stopped gossiping, so no suspicion would ever fire
+     * for it. */
+    for (int i = 0; i < n_stall; i++) {
+        log_line("STALL %s age=%lldms threshold=%lldms", stall_ids[i],
+                 (long long)stall_age[i],
+                 (long long)g_cfg.gossip_stall_ms);
+        record_event(PULSE_EVENT_STALL, stall_ids[i], stall_inc[i]);
+    }
+    /* Gossip-stall recovery (0.89.0): the STALLOK line says how
+     * long it had been since gossip arrived from the peer when
+     * gossip resumed — its age back at or below the threshold —
+     * and the STALLOK event carries the same age frozen as its
+     * last_gossip_ms, so a WATCH replay shows it too. The peer
+     * is still ALIVE at this point — that is the point of the
+     * recovery: the flag cleared because the peer is gossiping
+     * again, not because it was suspected. */
+    for (int i = 0; i < n_stallok; i++) {
+        log_line("STALLOK %s age=%lldms threshold=%lldms",
+                 stallok_ids[i], (long long)stallok_age[i],
+                 (long long)g_cfg.gossip_stall_ms);
+        record_event(PULSE_EVENT_STALLOK, stallok_ids[i],
+                     stallok_inc[i]);
+    }
     /* Low-probe-rate warning (0.68.0): the LOWRATE line says how
      * low the peer's recent probe success rate was when the
      * threshold was crossed, and the LOWRATE event carries the
@@ -2789,6 +2940,7 @@ static void usage(const char *prog) {
             "       [--quiet-peer-ms N]\n"
             "       [--low-probe-rate-frac N]\n"
             "       [--flap-rate-threshold N]\n"
+            "       [--gossip-stall-ms N]\n"
             "       [--dead-retention SECONDS]\n"
             "       [--phi-accrual] [--phi-threshold N]\n"
             "       [--sync-interval-ms N]\n"
@@ -2901,6 +3053,29 @@ int main(int argc, char **argv) {
             g_cfg.quiet_peer_ms = atoi(argv[++i]);
             if (g_cfg.quiet_peer_ms < 0) {
                 fprintf(stderr, "--quiet-peer-ms must be 0 (disabled) or a positive number of milliseconds\n");
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--gossip-stall-ms") == 0 && i + 1 < argc) {
+            /* Gossip-stall warning (0.89.0): warn when an ALIVE
+             * peer's last-gossip age crosses this many ms, so a
+             * peer that answers probes but stopped gossiping is
+             * visible before the suspicion fires — or at all,
+             * since a peer that keeps answering never gets
+             * suspected. 0 disables it, like --quiet-peer-ms:
+             * the right threshold depends on the gossip round
+             * and the anti-entropy SYNC — a converged cluster
+             * sends no gossip at all until something changes
+             * (delta encoding), so the only gossip a healthy
+             * peer sends is the periodic SYNC, one random peer
+             * every --sync-interval-ms (10 s by default) — so
+             * the threshold must sit well above that SYNC gap
+             * (tens of seconds, growing with cluster size
+             * since each SYNC goes to one peer) and below
+             * whatever silence the operator considers a stall,
+             * or it fires on healthy clusters. */
+            g_cfg.gossip_stall_ms = atoi(argv[++i]);
+            if (g_cfg.gossip_stall_ms < 0) {
+                fprintf(stderr, "--gossip-stall-ms must be 0 (disabled) or a positive number of milliseconds\n");
                 return 2;
             }
         } else if (strcmp(argv[i], "--low-probe-rate-frac") == 0 &&
@@ -3441,6 +3616,7 @@ int main(int argc, char **argv) {
         g_hooks.peer_source = peer_source_hook;
         g_hooks.slow_rtt_threshold_ms = g_cfg.slow_peer_rtt_ms;
         g_hooks.quiet_threshold_ms = g_cfg.quiet_peer_ms;
+        g_hooks.gossip_stall_threshold_ms = g_cfg.gossip_stall_ms;
         g_hooks.low_probe_rate_frac = g_cfg.low_probe_rate_frac;
         g_hooks.flap_rate_threshold = g_cfg.flap_rate_threshold;
         g_hooks.self_id = g_self_id;

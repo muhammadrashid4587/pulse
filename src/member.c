@@ -304,6 +304,7 @@ member_t *member_add(member_table_t *t, const char *id,
     m->incarnation = incarnation;
     m->state = MEMBER_ALIVE;
     m->last_seen_ms = 0;
+    m->last_gossip_ms = 0;
     m->state_since_ms = 0;
     m->rtt_ms = -1;
     m->rtt_sum_ms = 0;
@@ -864,6 +865,45 @@ int member_count_quiet(const member_table_t *t, const char *self_id,
             n++;
     }
     return n;
+}
+
+int member_is_gossip_stall(const member_t *m,
+                           int64_t gossip_stall_threshold_ms,
+                           int64_t now) {
+    if (!m || gossip_stall_threshold_ms <= 0) return 0;
+    if (m->state != MEMBER_ALIVE) return 0;
+    int64_t age = member_last_gossip_age_ms(m, now);
+    return age >= 0 && age > gossip_stall_threshold_ms;
+}
+
+int member_count_gossip_stall(const member_table_t *t,
+                              const char *self_id,
+                              int64_t gossip_stall_threshold_ms,
+                              int64_t now) {
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        /* Self's last-gossip age is the node's uptime (see
+         * member_is_gossip_stall), so it is excluded here, not
+         * in the predicate: the predicate cannot tell self from
+         * a peer. */
+        if (self_id && strcmp(t->members[i].id, self_id) == 0) continue;
+        if (member_is_gossip_stall(&t->members[i],
+                                   gossip_stall_threshold_ms, now))
+            n++;
+    }
+    return n;
+}
+
+int64_t member_last_gossip_age_ms(const member_t *m, int64_t now) {
+    if (!m || m->last_gossip_ms <= 0) return -1;
+    return now - m->last_gossip_ms;
+}
+
+void member_note_gossip(member_table_t *t, const char *id,
+                        int64_t now) {
+    member_t *m = member_find(t, id);
+    if (!m) return;
+    m->last_gossip_ms = now;
 }
 
 int64_t member_suspect_age_ms(const member_t *m, int64_t now) {

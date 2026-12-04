@@ -906,6 +906,12 @@ typedef struct {
      * above this counts as quiet, and is reported as "quiet" per
      * member in JSON and as quiet_peers in METRICS and JSON. */
     int64_t quiet_threshold_ms;
+    /* Gossip-stall last-gossip threshold in ms (0 = warning
+     * disabled, 0.89.0): an ALIVE peer whose last-gossip age is
+     * above this counts as gossip-stalled, and is reported as
+     * "gossip_stall" per member in JSON and as gossip_stall_peers
+     * in METRICS and JSON. */
+    int64_t gossip_stall_threshold_ms;
     /* Low-probe-rate threshold as a fraction (0 = warning
      * disabled, 0.68.0): an ALIVE peer whose recent probe success
      * rate — answered / sent over the last PULSE_PROBE_WINDOW

@@ -84,6 +84,13 @@ typedef enum {
                                   — ALIVE -> SUSPECT -> ALIVE or
                                   ALIVE -> SUSPECT -> DEAD
                                   (0.79.0) */
+    PULSE_EVENT_STALL,         /* an ALIVE peer's last-gossip age
+                                  crossed the gossip-stall
+                                  threshold (0.89.0) */
+    PULSE_EVENT_STALLOK,       /* an ALIVE peer's last-gossip age
+                                  dropped back to the gossip-stall
+                                  threshold or below after a STALL
+                                  episode (0.89.0) */
 } pulse_event_type_t;
 
 typedef struct {
@@ -286,6 +293,25 @@ typedef struct {
     double probe_rate_hist_latest;
     double probe_rate_hist_min;
     int64_t probe_rate_hist_samples;
+    /* Last-gossip age at record time (0.89.0): the ms since this
+     * node last received a GOSSIP, SYNC or JOIN datagram from
+     * the member when the event was recorded — the same value
+     * JSON reports as "last_gossip_ms", frozen at the event
+     * instead of recomputed at replay time, so a replayed STALL
+     * event still shows how long the peer had been silent
+     * before the threshold was crossed, and a replayed STALLOK
+     * event still shows how recently gossip had resumed when
+     * the episode ended. Carried only on a STALL or STALLOK
+     * event: every other event has no gossip silence to
+     * report. -1 when the member was never heard gossiping
+     * from, for self (it never gossips to itself), or when the
+     * member had already left the table when the event was
+     * recorded: an absent value, never a fabricated zero. A
+     * WATCH consumer reads it as a trailing
+     * " last_gossip_ms=<ms>" on the EVENT line, after the
+     * probe_rate_hist field when it is present, and the
+     * persisted log carries the same trailing field. */
+    int64_t last_gossip_ms;
 } pulse_event_t;
 
 typedef struct {
@@ -310,8 +336,8 @@ int pulse_event_log_cap(pulse_event_log_t *log);
 
 /* "JOINED", "SUSPECTED", "DEAD", "REVIVED", "DROPPED", "REFUTED",
  * "QUIET", "LOWRATE", "RATEOK", "QUIETOK", "SLOW", "SLOWOK",
- * "FLAPRATE", "FLAPOK", "FLAP": the word that rides in the EVENT line for a
- * type. */
+ * "FLAPRATE", "FLAPOK", "FLAP", "STALL", "STALLOK": the word that
+ * rides in the EVENT line for a type. */
 const char *pulse_event_type_name(pulse_event_type_t type);
 
 /* The reverse: the type for a wire word ("JOINED" -> JOINED), or -1
@@ -333,7 +359,9 @@ int pulse_event_type_parse(const char *name, pulse_event_type_t *out);
  * FLAPOK (0.76.0) land on ALIVE too: the peer is still alive,
  * its flap count in the last 10 minutes has just reached the
  * flap-rate threshold, or just fallen back below it after a
- * FLAPRATE episode. FLAP (0.79.0) lands on no state at all, like
+ * FLAPRATE episode. STALL and STALLOK (0.89.0) land on ALIVE
+ * too: the peer is still alive, it has just stopped gossiping,
+ * or just started again. FLAP (0.79.0) lands on no state at all, like
  * DROPPED: a flap completes at the same transition as a REVIVED
  * or DEAD event — ALIVE -> SUSPECT -> ALIVE ends ALIVE,
  * ALIVE -> SUSPECT -> DEAD ends DEAD — so no single state is
@@ -581,6 +609,38 @@ uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
                                        int64_t flaps_10m,
                                        int64_t flap_count);
 
+/* The same, carrying the last-gossip age at record time
+ * (0.89.0) in addition to everything pulse_event_record_rtt_hist
+ * carries: the caller passes the ms since this node last
+ * received a GOSSIP, SYNC or JOIN datagram from the member — the
+ * same value JSON reports as "last_gossip_ms" — or -1 when the
+ * member was never heard gossiping from, is self, or had already
+ * left the table when the event was recorded. It is frozen at
+ * the event: a replayed STALL event still shows how long the
+ * peer had been silent when the threshold was crossed, and a
+ * replayed STALLOK event still shows how recently gossip had
+ * resumed when the episode ended. */
+uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
+                                        pulse_event_type_t type,
+                                        const char *id,
+                                        uint32_t incarnation,
+                                        int64_t unix_ts, double phi,
+                                        int64_t last_seen_ms,
+                                        int64_t probes_sent,
+                                        int64_t probes_answered,
+                                        double probe_rate,
+                                        int64_t suspect_ms,
+                                        int64_t rtt_mean_ms,
+                                        int64_t flaps_10m,
+                                        int64_t flap_count,
+                                        int64_t traffic_sent,
+                                        int64_t traffic_recv,
+                                        const int64_t *rtt_hist,
+                                        double probe_rate_hist_latest,
+                                        double probe_rate_hist_min,
+                                        int64_t probe_rate_hist_samples,
+                                        int64_t last_gossip_ms);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -608,7 +668,9 @@ uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
  * present — and a trailing
  * " probe_rate_hist=<latest> <min> <samples>" on an event whose
  * member had at least one sampled probe rate — 0.88.0, after
- * the rtt_hist when it is present),
+ * the rtt_hist when it is present — and a trailing
+ * " last_gossip_ms=<ms>" on a STALL event — 0.89.0, or a STALLOK
+ * event, after the probe_rate_hist when it is present),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -652,7 +714,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * probe — loads with all five buckets -1; a line without the
  * trailing " probe_rate_hist=<latest> <min> <samples>" —
  * written before 0.88.0, or any event whose member was never
- * probed — loads with latest, minimum and samples all -1; the
+ * probed — loads with latest, minimum and samples all -1; a line
+ * without the trailing " last_gossip_ms=<ms>" — written before
+ * 0.89.0, or any event that is not a STALL or STALLOK event —
+ * loads with last_gossip_ms -1; the
  * trailing fields are
  * parsed independently, so any of them may be present without
  * the others. */

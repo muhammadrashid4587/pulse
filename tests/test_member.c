@@ -557,6 +557,67 @@ int main(void) {
     CHECK(m5->quiet_warned == 1);
     CHECK(member_is_quiet(m5, 499, now + 2600) == 0); /* just heard from */
 
+    /* Gossip-stall warning (0.89.0): a peer is stalled when it is
+     * ALIVE and its last-gossip age is above the threshold; the
+     * threshold is a strict greater-than (age == threshold is not
+     * stalled), 0 disables the warning, a peer never heard
+     * gossiping from has no age and is never stalled, and
+     * SUSPECT/DEAD peers are not stalled — the suspicion already
+     * says they are silent, so the warning is only for a peer
+     * still counted ALIVE. Direct contact alone does not move
+     * the gossip age: a peer that answers probes but stops
+     * gossiping stays stalled, which is the point — only a
+     * GOSSIP, SYNC or JOIN from it stamps last_gossip_ms. */
+    member_table_t t5b;
+    member_table_init(&t5b);
+    member_t *m5b = member_add(&t5b, "127.0.0.1:17115", &a4, 1);
+    CHECK(member_last_gossip_age_ms(m5b, now) == -1); /* never gossiped */
+    CHECK(member_is_gossip_stall(m5b, 300, now) == 0);
+    CHECK(member_count_gossip_stall(&t5b, "127.0.0.1:17101", 300, now) == 0);
+    member_note_gossip(&t5b, "127.0.0.1:17115", now);
+    CHECK(member_last_gossip_age_ms(m5b, now) == 0);
+    CHECK(member_is_gossip_stall(m5b, 300, now) == 0); /* just gossiped */
+    CHECK(member_is_gossip_stall(m5b, 0, now + 1000) == 0); /* disabled */
+    CHECK(member_is_gossip_stall(m5b, 500, now + 500) == 0); /* age == threshold */
+    CHECK(member_is_gossip_stall(m5b, 499, now + 500) == 1); /* age above it */
+    CHECK(member_count_gossip_stall(&t5b, "127.0.0.1:17101", 499, now + 500) == 1);
+    CHECK(member_count_gossip_stall(&t5b, "127.0.0.1:17101", 500, now + 500) == 0);
+    /* Self is never counted as stalled (0.89.0): self never
+     * gossips to itself, so its age is uptime, not a gossip age. */
+    CHECK(member_count_gossip_stall(&t5b, "127.0.0.1:17115", 499, now + 500) == 0);
+    /* Answering probes does not clear a stall: only gossip does. */
+    CHECK(member_mark_alive(&t5b, "127.0.0.1:17115", &a4, 1, now + 600) == 0);
+    CHECK(member_is_gossip_stall(m5b, 499, now + 600) == 1);
+    CHECK(member_last_gossip_age_ms(m5b, now + 600) == 600);
+    /* Gossip again and the age drops to 0 at once. */
+    member_note_gossip(&t5b, "127.0.0.1:17115", now + 600);
+    CHECK(member_is_gossip_stall(m5b, 499, now + 600) == 0);
+    CHECK(member_last_gossip_age_ms(m5b, now + 600) == 0);
+    /* A stale stamp never counts: a peer that gossiped once and
+     * went silent stalls again once the age crosses. */
+    CHECK(member_is_gossip_stall(m5b, 499, now + 1100) == 1);
+    /* SUSPECT and DEAD peers are not stalled, whatever their age. */
+    CHECK(member_mark_suspect(&t5b, "127.0.0.1:17115", now + 1100) == 1);
+    CHECK(member_is_gossip_stall(m5b, 499, now + 2100) == 0);
+    CHECK(member_mark_dead(&t5b, "127.0.0.1:17115", now + 2100) == 1);
+    CHECK(member_is_gossip_stall(m5b, 499, now + 3100) == 0);
+    CHECK(member_is_gossip_stall(NULL, 499, now) == 0);
+    CHECK(member_last_gossip_age_ms(NULL, now) == -1);
+    /* Unknown ids are ignored, and a DEAD member keeps its gossip
+     * age growing until GC, like its last-contact age. */
+    member_note_gossip(&t5b, "127.0.0.1:17999", now);
+    CHECK(member_last_gossip_age_ms(m5b, now + 4100) == 3500);
+    /* Re-arm (0.89.0): gossip receipt does NOT clear
+     * gossip_stall_warned — the probe cycle owns the flag, so a
+     * peer that was stalled and gossips again keeps it set until
+     * the cycle sees its age back below the threshold and clears
+     * it with a STALLOK line and event. Clearing it here would
+     * lose the recovery. */
+    m5b->gossip_stall_warned = 1;
+    member_note_gossip(&t5b, "127.0.0.1:17115", now + 4200);
+    CHECK(m5b->gossip_stall_warned == 1);
+    CHECK(member_is_gossip_stall(m5b, 499, now + 4200) == 0);
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

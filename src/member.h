@@ -110,6 +110,18 @@ typedef struct {
     uint32_t incarnation;
     member_state_t state;
     int64_t last_seen_ms;   /* monotonic ms of last direct contact */
+    /* Monotonic ms of the last GOSSIP, SYNC or JOIN datagram
+     * received from this peer (0.89.0): the last time this node
+     * heard the peer gossip, as opposed to last_seen_ms, which
+     * moves on any direct contact — a probe ACK included. A peer
+     * that answers probes but stops gossiping keeps a fresh
+     * last_seen_ms and a stale last_gossip_ms, which is exactly
+     * what the gossip-stall warning watches. 0 until the first
+     * such datagram arrives: a peer never heard gossiping from
+     * has no gossip age, never a fabricated zero. Local
+     * measurement only — never gossiped, never persisted, and
+     * not a table-version change, like last_seen_ms. */
+    int64_t last_gossip_ms;
     int64_t state_since_ms; /* when the current state started */
     /* Table version at which this entry last changed (added, or a new
      * incarnation or state): a digest to a peer that already knows
@@ -355,6 +367,27 @@ typedef struct {
      * it revives to ALIVE, so its QUIETOK fires only once the
      * recovery stuck. */
     int quiet_warned;
+    /* Gossip-stall warning (0.89.0): whether a STALL log line
+     * and event have already been emitted for the current
+     * gossip-stall episode — an ALIVE peer whose last-gossip
+     * age crossed the configured threshold. Set when the age
+     * first crosses the threshold, cleared by the probe cycle
+     * when gossip from the peer arrives again — its age back at
+     * or below the threshold (see node.c) — so a persistently
+     * stalled peer warns once per episode instead of once per
+     * probe cycle, and a peer that gossips again and goes
+     * silent again warns again. Clearing the flag is the
+     * recovery: the probe cycle logs a STALLOK line and records
+     * a STALLOK event for the peer, so the episode ends in the
+     * log and on the WATCH stream instead of silently — the
+     * mirror of QUIETOK for the quiet-peer warning. Like
+     * quiet_warned it is cleared on contact age, not on a
+     * windowed rate: one gossip datagram drops the age at
+     * once, so the recovery fires on the next probe cycle
+     * after the peer gossips again. A peer that goes SUSPECT
+     * while stalled keeps its flag until it revives to ALIVE,
+     * so its STALLOK fires only once the recovery stuck. */
+    int gossip_stall_warned;
     /* Metadata the member carries about itself (role, zone, version,
      * ...): set at startup with --meta, changeable at runtime with
      * the control plane's META command, gossiped with the membership
@@ -732,6 +765,49 @@ int member_is_quiet(const member_t *m, int64_t quiet_threshold_ms,
  * peer on every node that has been up longer than the threshold. */
 int member_count_quiet(const member_table_t *t, const char *self_id,
                        int64_t quiet_threshold_ms, int64_t now);
+/* 1 when the peer counts as gossip-stalled (0.89.0): the
+ * gossip-stall warning is enabled (threshold > 0), the peer is
+ * ALIVE, and its last-gossip age is above the threshold — this
+ * node has received no GOSSIP, SYNC or JOIN from it for longer
+ * than the configured stall window, even though it may still be
+ * answering probes. A peer never heard gossiping from has no
+ * age (-1), so it is never stalled: a seed that never gossiped
+ * is a different problem, and a zero would claim nothing.
+ * SUSPECT and DEAD peers are not stalled either — a suspicion
+ * already says the peer is silent, so the warning is only for
+ * a peer still counted ALIVE. Self is excluded by the caller:
+ * self never gossips to itself, so its age would be the node's
+ * uptime, not a gossip age (see member_last_gossip_age_ms). */
+int member_is_gossip_stall(const member_t *m,
+                           int64_t gossip_stall_threshold_ms,
+                           int64_t now);
+/* How many members in the table currently count as
+ * gossip-stalled (see member_is_gossip_stall), excluding self
+ * (self_id): self's last-gossip age is the node's uptime, so
+ * counting it would report a stalled peer on every node that
+ * has been up longer than the threshold. */
+int member_count_gossip_stall(const member_table_t *t,
+                              const char *self_id,
+                              int64_t gossip_stall_threshold_ms,
+                              int64_t now);
+/* How long since this node last received gossip from a member,
+ * in ms (0.89.0): now minus the member's last_gossip_ms — the
+ * last GOSSIP, SYNC or JOIN datagram from the peer. -1 when the
+ * member was never heard gossiping from (last_gossip_ms 0): an
+ * absent value, not a zero — a zero would claim gossip just
+ * now. Self is excluded by the caller: self never gossips to
+ * itself, so its last_gossip is just startup time and the age
+ * would be the node's uptime, not a gossip age. A DEAD member
+ * keeps its last gossip time until GC, so its age keeps
+ * growing — how long it has been silent, which is the point. */
+int64_t member_last_gossip_age_ms(const member_t *m, int64_t now);
+/* Record that a GOSSIP, SYNC or JOIN datagram arrived from a
+ * member (0.89.0): stamp its last_gossip_ms with now. The
+ * caller holds the table lock, like member_note_traffic: the
+ * stamp is local measurement, never gossip content, so it does
+ * not bump the table version. Unknown ids are ignored. */
+void member_note_gossip(member_table_t *t, const char *id,
+                        int64_t now);
 /* How long a member has been SUSPECT, in ms (0.58.0): now minus the
  * time its current state started. -1 when the member is not
  * SUSPECT — an ALIVE member has no suspicion to age, and a DEAD
