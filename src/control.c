@@ -3394,16 +3394,16 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
         return;
     }
     int64_t now = pulse_now_ms();
-    /* 1024 bytes (0.92.0): the longest EVENT line — a FLAP for a
+    /* 2048 bytes (0.97.0): the longest EVENT line — a FLAP for a
      * peer that answered probes, with every trailing field frozen
-     * — runs past 256 bytes now that the last and worst probe RTT
-     * ride at the end, and a 256-byte buffer silently truncated
-     * it mid-field and swallowed the newline, gluing the next
-     * event onto the same line. 1024 covers the worst case with
-     * room: every field at its widest is still under 970. The
-     * SNAPSHOT lines above share this buffer; they are far
-     * shorter. */
-    char line[1024];
+     * — runs past 1024 bytes now that the full 16-sample phi
+     * history rides at the end, and a 1024-byte buffer silently
+     * truncated it mid-field and swallowed the newline, gluing
+     * the next event onto the same line. 2048 covers the worst
+     * case with room: every field at its widest is still under
+     * 1300. The SNAPSHOT lines above share this buffer; they
+     * are far shorter. */
+    char line[2048];
     for (int i = 0; i < t.count; i++) {
         if (!watch_filter_match_member(&filter, &t.members[i])) continue;
         format_peer_line(line, sizeof line, "SNAPSHOT", &t.members[i],
@@ -3654,7 +3654,21 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * phi_hist field when it is present, under the same
              * gate as the traffic totals, so the two always ride
              * together; self and a member that never exchanged
-             * any traffic carry none, never a fabricated zero. */
+             * any traffic carry none, never a fabricated zero.
+             * Full phi history (0.97.0): an event whose member
+             * has a sampled phi history carries the member's
+             * whole 16-sample phi history, as a trailing
+             * " phi_hist_list=[[age,phi],[age,phi],...]" — the
+             * same [age_ms, phi] pairs JSON reports as
+             * "phi_history", oldest first, ages in ms since the
+             * node started, frozen at the event so a replay
+             * still shows how phi climbed sample by sample
+             * before the suspicion fired — after the
+             * traffic_recv_kinds field when it is present,
+             * under the same gate as the phi_hist summary, so
+             * the two always ride together; self and a member
+             * with no sampled history carry none, never a
+             * fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3783,6 +3797,20 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          (long long)ev.traffic_recv_kinds[3],
                          (long long)ev.traffic_recv_kinds[4],
                          (long long)ev.traffic_recv_kinds[5]);
+                used = strlen(line);
+            }
+            if (ev.phi_hist_list_count >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_hist_list=[");
+                used = strlen(line);
+                for (int s = 0; s < ev.phi_hist_list_count; s++) {
+                    snprintf(line + used, sizeof line - used,
+                             "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                             (long long)ev.phi_hist_list_ms[s],
+                             ev.phi_hist_list_phi[s]);
+                    used = strlen(line);
+                }
+                snprintf(line + used, sizeof line - used, "]");
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

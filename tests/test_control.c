@@ -1048,18 +1048,30 @@ static void test_event_log(void) {
      * 118 received the totals already carry — round-trip with
      * it too: every event for a peer this node exchanged
      * traffic with freezes which kinds it exchanged, so a
-     * restart restores the mix, not just the totals. */
+     * restart restores the mix, not just the totals. The full
+     * phi history at the completion (0.97.0) — 9 samples, ages
+     * 800-1600 ms since the node started, phis 0.10 up to a
+     * maximum of 8.10 and latest 7.42, matching the summary —
+     * round-trips with it too: every event for a peer with a
+     * sampled phi history freezes the climb sample by sample,
+     * so a restart restores how phi rose, not just how far it
+     * climbed. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
         int64_t sent_kinds[6] = {40, 30, 2, 1, 25, 22};
         int64_t recv_kinds[6] = {38, 28, 1, 1, 24, 26};
-        pulse_event_record_traffic_kinds(&saved, PULSE_EVENT_FLAP,
+        int64_t list_ms[9] = {800, 900, 1000, 1100, 1200, 1300,
+                              1400, 1500, 1600};
+        double list_phi[9] = {0.10, 0.25, 0.40, 1.10, 2.30, 4.50,
+                              8.10, 6.20, 7.42};
+        pulse_event_record_phi_hist_list(&saved, PULSE_EVENT_FLAP,
                                          "127.0.0.1:17904", 1,
                                          1700000313, -1, 5, 71, 68,
                                          -1, -1, 0, 2, 3, 120, 118,
                                          hist, 0.96, 0.80, 6, 875, 1,
                                          4, 203, 301, 7.42, 8.10, 9,
-                                         sent_kinds, recv_kinds);
+                                         sent_kinds, recv_kinds,
+                                         list_ms, list_phi, 9);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1320,6 +1332,18 @@ static void test_event_log(void) {
     CHECK(ev.traffic_recv_kinds[3] == 1);
     CHECK(ev.traffic_recv_kinds[4] == 24);
     CHECK(ev.traffic_recv_kinds[5] == 26);
+    /* The full phi history recorded with the completion comes
+     * back with it (0.97.0): 9 samples, oldest first — the
+     * first at 800 ms with phi 0.10, the climb peaking at
+     * 1400 ms with phi 8.10, the latest at 1600 ms with phi
+     * 7.42 — matching the summary's latest, maximum and count. */
+    CHECK(ev.phi_hist_list_count == 9);
+    CHECK(ev.phi_hist_list_ms[0] == 800);
+    CHECK(ev.phi_hist_list_phi[0] == 0.10);
+    CHECK(ev.phi_hist_list_ms[6] == 1400);
+    CHECK(ev.phi_hist_list_phi[6] == 8.10);
+    CHECK(ev.phi_hist_list_ms[8] == 1600);
+    CHECK(ev.phi_hist_list_phi[8] == 7.42);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1691,6 +1715,14 @@ static void test_event_log(void) {
     CHECK(ev.traffic_recv_kinds[3] == -1);
     CHECK(ev.traffic_recv_kinds[4] == -1);
     CHECK(ev.traffic_recv_kinds[5] == -1);
+    /* A line without the full phi history — the pre-0.97.0
+     * format — loads with the count -1 and every slot -1, so
+     * an old log still loads. */
+    CHECK(ev.phi_hist_list_count == -1);
+    CHECK(ev.phi_hist_list_ms[0] == -1);
+    CHECK(ev.phi_hist_list_phi[0] == -1);
+    CHECK(ev.phi_hist_list_ms[8] == -1);
+    CHECK(ev.phi_hist_list_phi[8] == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);

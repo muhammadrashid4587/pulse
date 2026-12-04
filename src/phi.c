@@ -118,6 +118,19 @@ void phi_history_stats(const phi_accrual_t *p, double *latest, double *max,
     }
 }
 
+int phi_history_copy(const phi_accrual_t *p, int64_t start_ms,
+                     int64_t *ages_ms, double *phis) {
+    /* Oldest first: the same ring walk as phi_history_json. */
+    int start = p->hist_head - p->hist_count;
+    if (start < 0) start += PULSE_PHI_HISTORY;
+    for (int k = 0; k < p->hist_count; k++) {
+        int idx = (start + k) % PULSE_PHI_HISTORY;
+        ages_ms[k] = p->hist_ms[idx] - start_ms;
+        phis[k] = p->hist_phi[idx];
+    }
+    return p->hist_count;
+}
+
 void phi_history_hist(const phi_accrual_t *p, const double *bounds,
                       int n_bounds, int *counts, double *sum, int *count) {
     for (int b = 0; b <= n_bounds; b++) counts[b] = 0;

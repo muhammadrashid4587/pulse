@@ -165,7 +165,10 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        double phi_hist_latest, double phi_hist_max,
                        int64_t phi_hist_samples,
                        const int64_t *traffic_sent_kinds,
-                       const int64_t *traffic_recv_kinds) {
+                       const int64_t *traffic_recv_kinds,
+                       const int64_t *phi_hist_list_ms,
+                       const double *phi_hist_list_phi,
+                       int64_t phi_hist_list_count) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -205,6 +208,21 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
             traffic_sent_kinds ? traffic_sent_kinds[k] : -1;
         slot->traffic_recv_kinds[k] =
             traffic_recv_kinds ? traffic_recv_kinds[k] : -1;
+    }
+    /* NULL history arrays are no history: the count reads -1
+     * and every slot reads -1, the same sentinel the other
+     * absent fields use. The count is the authority: a -1
+     * count means no history even when the caller passed
+     * arrays, so no stale or uninitialised slot ever survives
+     * into the ring. */
+    slot->phi_hist_list_count =
+        (phi_hist_list_ms && phi_hist_list_phi) ? phi_hist_list_count
+                                                : -1;
+    for (int s = 0; s < PULSE_PHI_HISTORY; s++) {
+        slot->phi_hist_list_ms[s] =
+            slot->phi_hist_list_count >= 0 ? phi_hist_list_ms[s] : -1;
+        slot->phi_hist_list_phi[s] =
+            slot->phi_hist_list_count >= 0 ? phi_hist_list_phi[s] : -1;
     }
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
@@ -574,6 +592,61 @@ uint64_t pulse_event_record_traffic_kinds(pulse_event_log_t *log,
                                           int64_t phi_hist_samples,
                                           const int64_t *traffic_sent_kinds,
                                           const int64_t *traffic_recv_kinds) {
+    return pulse_event_record_phi_hist_list(log, type, id,
+                                            incarnation, unix_ts,
+                                            phi, last_seen_ms,
+                                            probes_sent,
+                                            probes_answered,
+                                            probe_rate, suspect_ms,
+                                            rtt_mean_ms, flaps_10m,
+                                            flap_count, traffic_sent,
+                                            traffic_recv, rtt_hist,
+                                            probe_rate_hist_latest,
+                                            probe_rate_hist_min,
+                                            probe_rate_hist_samples,
+                                            last_gossip_ms, rtt_ms,
+                                            rtt_max_ms, detect_ms,
+                                            suspect_dead_ms,
+                                            phi_hist_latest,
+                                            phi_hist_max,
+                                            phi_hist_samples,
+                                            traffic_sent_kinds,
+                                            traffic_recv_kinds, NULL,
+                                            NULL, -1);
+}
+
+uint64_t pulse_event_record_phi_hist_list(pulse_event_log_t *log,
+                                          pulse_event_type_t type,
+                                          const char *id,
+                                          uint32_t incarnation,
+                                          int64_t unix_ts, double phi,
+                                          int64_t last_seen_ms,
+                                          int64_t probes_sent,
+                                          int64_t probes_answered,
+                                          double probe_rate,
+                                          int64_t suspect_ms,
+                                          int64_t rtt_mean_ms,
+                                          int64_t flaps_10m,
+                                          int64_t flap_count,
+                                          int64_t traffic_sent,
+                                          int64_t traffic_recv,
+                                          const int64_t *rtt_hist,
+                                          double probe_rate_hist_latest,
+                                          double probe_rate_hist_min,
+                                          int64_t probe_rate_hist_samples,
+                                          int64_t last_gossip_ms,
+                                          int64_t rtt_ms,
+                                          int64_t rtt_max_ms,
+                                          int64_t detect_ms,
+                                          int64_t suspect_dead_ms,
+                                          double phi_hist_latest,
+                                          double phi_hist_max,
+                                          int64_t phi_hist_samples,
+                                          const int64_t *traffic_sent_kinds,
+                                          const int64_t *traffic_recv_kinds,
+                                          const int64_t *phi_hist_list_ms,
+                                          const double *phi_hist_list_phi,
+                                          int64_t phi_hist_list_count) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -584,7 +657,9 @@ uint64_t pulse_event_record_traffic_kinds(pulse_event_log_t *log,
                probe_rate_hist_samples, last_gossip_ms, rtt_ms,
                rtt_max_ms, detect_ms, suspect_dead_ms,
                phi_hist_latest, phi_hist_max, phi_hist_samples,
-               traffic_sent_kinds, traffic_recv_kinds);
+               traffic_sent_kinds, traffic_recv_kinds,
+               phi_hist_list_ms, phi_hist_list_phi,
+               phi_hist_list_count);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -664,8 +739,14 @@ uint64_t pulse_event_record_traffic_kinds(pulse_event_log_t *log,
  * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]"
  * — how many messages of each kind this node had sent the
  * member and how many it had received from it when the event
- * was recorded — after the phi_hist when it is present; the
- * loader accepts
+ * was recorded — after the phi_hist when it is present; and an
+ * event whose member has a sampled phi history (0.97.0)
+ * carries a trailing
+ * " phi_hist_list=[[age,phi],[age,phi],...]" — the member's
+ * whole 16-sample phi history when the event was recorded,
+ * the same [age_ms, phi] pairs JSON reports as
+ * "phi_history", oldest first — after the
+ * traffic_recv_kinds when it is present; the loader accepts
  * lines with any of the trailing fields, or none of them. An
  * event with none writes the plain five fields, so existing
  * consumers see byte-identical lines. */
@@ -711,8 +792,8 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
          * last-gossip age, then the last and worst probe RTT,
          * then the last detection latency and the last
          * suspect-to-dead duration, then the phi-history
-         * summary, then the per-kind traffic counts — the same
-         * order the WATCH
+         * summary, then the per-kind traffic counts, then the
+         * full phi-history list — the same order the WATCH
          * stream writes them. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)held[i].seq,
@@ -790,6 +871,14 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
                     (long long)held[i].traffic_recv_kinds[4],
                     (long long)held[i].traffic_recv_kinds[5]);
         }
+        if (held[i].phi_hist_list_count >= 0) {
+            fprintf(f, " phi_hist_list=[");
+            for (int s = 0; s < held[i].phi_hist_list_count; s++)
+                fprintf(f, "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                        (long long)held[i].phi_hist_list_ms[s],
+                        held[i].phi_hist_list_phi[s]);
+            fputc(']', f);
+        }
         fputc('\n', f);
     }
     free(held);
@@ -801,13 +890,13 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
 int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return errno == ENOENT ? 0 : -1;
-    /* 1024 bytes (0.92.0): a persisted line is as long as the
+    /* 2048 bytes (0.97.0): a persisted line is as long as the
      * WATCH line it mirrors, and the longest — a FLAP for a peer
      * that answered probes, with every trailing field frozen —
-     * runs past 512 bytes now that the last and worst probe RTT
-     * ride at the end; a shorter buffer would split the line and
-     * lose the fields past the cut. */
-    char line[1024];
+     * runs past 1024 bytes now that the full 16-sample phi
+     * history rides at the end; a shorter buffer would split the
+     * line and lose the fields past the cut. */
+    char line[2048];
     int loaded = 0;
     while (fgets(line, sizeof line, f)) {
         unsigned long long seq;
@@ -861,7 +950,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * or without all five (written before 0.60.0/0.61.0/
          * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
          * 0.88.0/0.89.0/0.91.0/0.92.0/0.93.0/0.94.0/0.95.0/
-         * 0.96.0, or an event with nothing measured),
+         * 0.96.0/0.97.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -1101,6 +1190,74 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                 traffic_recv_kinds[5] = (int64_t)f;
             }
         }
+        /* An event whose member has a sampled phi history
+         * carries a trailing
+         * " phi_hist_list=[[age,phi],[age,phi],...]" (0.97.0)
+         * — after the per-kind traffic counts when they are
+         * present: the member's whole 16-sample phi history
+         * when the event was recorded, the same [age_ms, phi]
+         * pairs JSON reports as "phi_history", oldest first.
+         * Parsed independently like the other trailing fields,
+         * so a line without it — written before 0.97.0, or any
+         * event whose member has no sampled phi history —
+         * loads with the count -1 and every slot -1. A list
+         * that does not parse cleanly — a truncated line, a
+         * hand-edited one — loads the same way: a half-parsed
+         * history is worse than none, so the whole field is
+         * dropped, never partially kept. */
+        int64_t phi_hist_list_ms[PULSE_PHI_HISTORY];
+        double phi_hist_list_phi[PULSE_PHI_HISTORY];
+        int64_t phi_hist_list_count = -1;
+        const char *list_at = strstr(line, " phi_hist_list=[");
+        if (list_at) {
+            const char *p = list_at + 16;
+            int64_t ms[PULSE_PHI_HISTORY];
+            double ph[PULSE_PHI_HISTORY];
+            int n = 0;
+            int ok = 1;
+            if (*p == ']') {
+                p++;
+            } else {
+                for (;;) {
+                    char *end = NULL;
+                    long long age;
+                    double v;
+                    if (*p != '[') { ok = 0; break; }
+                    age = strtoll(p + 1, &end, 10);
+                    if (end == p + 1 || *end != ',') {
+                        ok = 0;
+                        break;
+                    }
+                    {
+                        char *phi_start = end + 1;
+                        v = strtod(phi_start, &end);
+                        if (end == phi_start || *end != ']') {
+                            ok = 0;
+                            break;
+                        }
+                    }
+                    if (n >= PULSE_PHI_HISTORY) {
+                        ok = 0;
+                        break;
+                    }
+                    ms[n] = (int64_t)age;
+                    ph[n] = v;
+                    n++;
+                    p = end + 1;
+                    if (*p == ',') { p++; continue; }
+                    if (*p == ']') { p++; break; }
+                    ok = 0;
+                    break;
+                }
+            }
+            if (ok) {
+                for (int s = 0; s < n; s++) {
+                    phi_hist_list_ms[s] = ms[s];
+                    phi_hist_list_phi[s] = ph[s];
+                }
+                phi_hist_list_count = n;
+            }
+        }
         if (seq == 0) continue;
         pulse_event_type_t type;
         if (pulse_event_type_parse(type_name, &type) != 0) continue;
@@ -1119,7 +1276,9 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        detect_ms, suspect_dead_ms,
                        phi_hist_latest, phi_hist_max,
                        phi_hist_samples,
-                       traffic_sent_kinds, traffic_recv_kinds);
+                       traffic_sent_kinds, traffic_recv_kinds,
+                       phi_hist_list_ms, phi_hist_list_phi,
+                       phi_hist_list_count);
             log->next_seq = seq + 1;
             loaded++;
         }

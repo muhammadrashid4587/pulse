@@ -78,6 +78,17 @@ int phi_history_json(const phi_accrual_t *p, int64_t start_ms, char *buf,
  * went quiet. */
 void phi_history_stats(const phi_accrual_t *p, double *latest, double *max,
                        int *count);
+/* Copy the whole sampled phi history out (0.97.0): the [age_ms,
+ * phi] pairs phi_history_json writes, oldest first — age_ms is
+ * ms since start_ms (the node's start, monotonic ms) — into the
+ * caller's ages_ms and phis arrays, which must hold at least
+ * PULSE_PHI_HISTORY entries each. Returns how many samples the
+ * ring holds (0 when no probe cycle has sampled it yet). The
+ * event log freezes this list on every event line, so a replay
+ * still shows how phi climbed sample by sample instead of only
+ * the latest and maximum the summary carries. */
+int phi_history_copy(const phi_accrual_t *p, int64_t start_ms,
+                     int64_t *ages_ms, double *phis);
 /* Phi-history histogram (0.52.0): bucket bounds for the per-member
  * phi-history histogram in PROMETHEUS — a healthy peer sits near
  * 0 and suspicion fires at the 8.0 threshold, so the buckets split

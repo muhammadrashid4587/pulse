@@ -211,14 +211,14 @@ fi
 # 4. The persisted <data-dir>/events file carries the same DEAD
 # line as the WATCH stream did, and a WATCH FROM 0 replay shows
 # it too, with the same frozen summary.
-if grep -Eq " DEAD 127.0.0.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?\$" "$TMP/n1/events"; then
+if grep -Eq " DEAD 127.0.0.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( phi_hist_list=\[[^ ]+\])?\$" "$TMP/n1/events"; then
     note ok "persisted events file carries the DEAD line with phi_hist $DEAD_LATEST $DEAD_MAX $DEAD_N"
 else
     note fail "persisted events file carries the DEAD line with phi_hist $DEAD_LATEST $DEAD_MAX $DEAD_N"
     grep 'DEAD' "$TMP/n1/events" 2>/dev/null || echo "(no events file)"
 fi
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18983" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( phi_hist_list=\[[^ ]+\])?\$" 10; then
     note ok "replayed WATCH shows the DEAD event with the same frozen phi_hist"
 else
     note fail "replayed WATCH shows the DEAD event with the same frozen phi_hist"

@@ -508,6 +508,26 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     double phi_hist_latest = -1;
     double phi_hist_max = -1;
     int64_t phi_hist_samples = -1;
+    /* Full phi history at record time (0.97.0): the member's
+     * whole 16-sample phi history — the same [age_ms, phi] pairs
+     * JSON reports as "phi_history", oldest first, ages in ms
+     * since the node started — frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how phi climbed sample by sample before the
+     * suspicion fired, and a DEAD event shows the climb frozen
+     * at the death. Carried on every event whose member has a
+     * sampled phi history, under the same gate as the summary
+     * above, so the two always ride together. Self never samples
+     * a phi for itself and a member with no sampled history, or
+     * already gone from the table when the event is recorded,
+     * has none: -1, never a fabricated zero. */
+    int64_t phi_hist_list_ms[PULSE_PHI_HISTORY];
+    double phi_hist_list_phi[PULSE_PHI_HISTORY];
+    int64_t phi_hist_list_count = -1;
+    for (int s = 0; s < PULSE_PHI_HISTORY; s++) {
+        phi_hist_list_ms[s] = -1;
+        phi_hist_list_phi[s] = -1;
+    }
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -715,6 +735,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     phi_hist_latest = latest;
                     phi_hist_max = mx;
                     phi_hist_samples = n;
+                    /* Every event (0.97.0): the full history
+                     * is frozen on the event whatever its type,
+                     * under the same gate as the summary, so a
+                     * SUSPECTED, DEAD or JOINED for a peer with
+                     * a sampled history carries the climb
+                     * sample by sample too. */
+                    phi_hist_list_count =
+                        phi_history_copy(&m->phi, g_start_ms,
+                                         phi_hist_list_ms,
+                                         phi_hist_list_phi);
                 }
             }
             /* Every event (0.91.0): the age is frozen on the
@@ -728,7 +758,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_traffic_kinds(
+    uint64_t seq = pulse_event_record_phi_hist_list(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -737,7 +767,8 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         probe_rate_hist_samples, last_gossip_age, rtt_ms,
         rtt_max_ms, detect_ms, suspect_dead_ms, phi_hist_latest,
         phi_hist_max, phi_hist_samples, traffic_sent_kinds,
-        traffic_recv_kinds);
+        traffic_recv_kinds, phi_hist_list_ms, phi_hist_list_phi,
+        phi_hist_list_count);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -805,7 +836,11 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * whose member had exchanged gossip traffic with this
          * node (0.96.0) carries its per-kind counts as trailing
          * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]",
-         * after the phi_hist when it is present — so every
+         * after the phi_hist when it is present — and an event
+         * whose member has a sampled phi history (0.97.0)
+         * carries its whole 16-sample phi history as trailing
+         * " phi_hist_list=[[age,phi],[age,phi],...]", after the
+         * traffic_recv_kinds when it is present — so every
          * frozen value survives a restart and a replay exactly
          * as the WATCH stream shows them; an event with none
          * writes the plain five fields. */
@@ -877,6 +912,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     (long long)traffic_recv_kinds[3],
                     (long long)traffic_recv_kinds[4],
                     (long long)traffic_recv_kinds[5]);
+        }
+        if (phi_hist_list_count >= 0) {
+            fprintf(f, " phi_hist_list=[");
+            for (int s = 0; s < phi_hist_list_count; s++)
+                fprintf(f, "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                        (long long)phi_hist_list_ms[s],
+                        phi_hist_list_phi[s]);
+            fputc(']', f);
         }
         fputc('\n', f);
         fclose(f);

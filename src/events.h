@@ -448,6 +448,29 @@ typedef struct {
      * trailing fields. */
     int64_t traffic_sent_kinds[PULSE_TRAFFIC_KINDS];
     int64_t traffic_recv_kinds[PULSE_TRAFFIC_KINDS];
+    /* Full phi history at record time (0.97.0): the member's
+     * whole 16-sample phi history — the same [age_ms, phi]
+     * pairs JSON reports as "phi_history", oldest first, ages
+     * in ms since the node started — frozen at the event
+     * instead of recomputed at replay time, so a replayed
+     * SUSPECTED event still shows how phi climbed sample by
+     * sample before the suspicion fired, and a DEAD event
+     * shows the climb frozen at the death. Carried on every
+     * event whose member has a sampled phi history — the same
+     * gate as the phi_hist summary, so the two always ride
+     * together. phi_hist_list_count -1, with every slot -1,
+     * when the member has no sampled history, for self (it
+     * never samples a phi for itself), or when the member had
+     * already left the table when the event was recorded: an
+     * absent value, never a fabricated zero. A WATCH consumer
+     * reads it as a trailing
+     * " phi_hist_list=[[age,phi],[age,phi],...]" on the EVENT
+     * line, after the traffic_recv_kinds field when it is
+     * present, and the persisted log carries the same trailing
+     * field. */
+    int64_t phi_hist_list_ms[PULSE_PHI_HISTORY];
+    double phi_hist_list_phi[PULSE_PHI_HISTORY];
+    int64_t phi_hist_list_count;
 } pulse_event_t;
 
 typedef struct {
@@ -950,6 +973,54 @@ uint64_t pulse_event_record_traffic_kinds(pulse_event_log_t *log,
                                           const int64_t *traffic_sent_kinds,
                                           const int64_t *traffic_recv_kinds);
 
+/* The same, carrying the full phi history at record time
+ * (0.97.0) in addition to everything
+ * pulse_event_record_traffic_kinds carries: the caller passes
+ * the member's whole 16-sample phi history — the [age_ms, phi]
+ * pairs phi_history_copy writes, oldest first, ages in ms
+ * since the node started — and how many samples the window
+ * holds, or NULL for both arrays and -1 for the count when the
+ * member has no sampled history (phi-accrual off, fewer than
+ * PULSE_PHI_MIN_SAMPLES heartbeat intervals, or no sample
+ * taken yet), is self, or had already left the table when the
+ * event was recorded. The list is frozen at the event: a
+ * replayed SUSPECTED event still shows how phi climbed sample
+ * by sample before the suspicion fired, and a DEAD event shows
+ * the climb frozen at the death — the summary the 0.95.0
+ * function carries says only how far it climbed. */
+uint64_t pulse_event_record_phi_hist_list(pulse_event_log_t *log,
+                                          pulse_event_type_t type,
+                                          const char *id,
+                                          uint32_t incarnation,
+                                          int64_t unix_ts, double phi,
+                                          int64_t last_seen_ms,
+                                          int64_t probes_sent,
+                                          int64_t probes_answered,
+                                          double probe_rate,
+                                          int64_t suspect_ms,
+                                          int64_t rtt_mean_ms,
+                                          int64_t flaps_10m,
+                                          int64_t flap_count,
+                                          int64_t traffic_sent,
+                                          int64_t traffic_recv,
+                                          const int64_t *rtt_hist,
+                                          double probe_rate_hist_latest,
+                                          double probe_rate_hist_min,
+                                          int64_t probe_rate_hist_samples,
+                                          int64_t last_gossip_ms,
+                                          int64_t rtt_ms,
+                                          int64_t rtt_max_ms,
+                                          int64_t detect_ms,
+                                          int64_t suspect_dead_ms,
+                                          double phi_hist_latest,
+                                          double phi_hist_max,
+                                          int64_t phi_hist_samples,
+                                          const int64_t *traffic_sent_kinds,
+                                          const int64_t *traffic_recv_kinds,
+                                          const int64_t *phi_hist_list_ms,
+                                          const double *phi_hist_list_phi,
+                                          int64_t phi_hist_list_count);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -1003,7 +1074,12 @@ uint64_t pulse_event_record_traffic_kinds(pulse_event_log_t *log,
  * this node — 0.96.0, after the phi_hist when it is present:
  * how many messages of each kind this node had sent the member
  * and how many it had received from it at record time, the same
- * per-kind counts JSON reports as the "traffic" object),
+ * per-kind counts JSON reports as the "traffic" object — and a
+ * trailing " phi_hist_list=[[age,phi],[age,phi],...]" on an
+ * event whose member has a sampled phi history — 0.97.0, after
+ * the traffic_recv_kinds when it is present: the member's whole
+ * 16-sample phi history at record time, the same [age_ms, phi]
+ * pairs JSON reports as "phi_history", oldest first),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -1072,7 +1148,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]"
  * — written before 0.96.0, or any event whose member never
  * exchanged gossip traffic with this node — loads with all
- * twelve counts -1. */
+ * twelve counts -1. A line without the trailing
+ * " phi_hist_list=[[age,phi],[age,phi],...]" — written before
+ * 0.97.0, or any event whose member has no sampled phi history
+ * — loads with the count -1 and every slot -1. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is
