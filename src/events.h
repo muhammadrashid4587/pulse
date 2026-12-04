@@ -394,6 +394,33 @@ typedef struct {
      * EVENT line, after the detect_ms field when it is present,
      * and the persisted log carries the same trailing field. */
     int64_t suspect_dead_ms;
+    /* Phi-history summary at record time (0.95.0): the latest
+     * and maximum sampled phi in the member's 16-sample phi
+     * history and how many samples the window holds when the
+     * event was recorded — the same summary METRICS reports as
+     * a PHIHIST line and PROMETHEUS as the
+     * pulse_member_phi_history_latest / _max / _samples gauges
+     * (the full history stays in JSON as "phi_history"), frozen
+     * at the event instead of recomputed at replay time, so a
+     * replayed SUSPECTED event still shows how far the peer's
+     * phi had climbed before the suspicion fired, and a DEAD
+     * event shows the same summary frozen at the death.
+     * Carried on every event whose member has a sampled phi
+     * history: phi-accrual mode on, heartbeat history with at
+     * least PULSE_PHI_MIN_SAMPLES intervals, at least one
+     * sample taken — the same rule as the PHIHIST line, so a
+     * node without --phi-accrual carries none. -1 when the
+     * member has no sampled history, for self (it never
+     * samples a phi for itself), or when the member had
+     * already left the table when the event was recorded: an
+     * absent value, never a fabricated zero. A WATCH consumer
+     * reads it as a trailing
+     * " phi_hist=<latest> <max> <samples>" on the EVENT line,
+     * after the suspect_dead_ms field when it is present, and
+     * the persisted log carries the same trailing field. */
+    double phi_hist_latest;
+    double phi_hist_max;
+    int64_t phi_hist_samples;
 } pulse_event_t;
 
 typedef struct {
@@ -812,6 +839,47 @@ uint64_t pulse_event_record_detect(pulse_event_log_t *log,
                                    int64_t detect_ms,
                                    int64_t suspect_dead_ms);
 
+/* The same, carrying the phi-history summary at record time
+ * (0.95.0) in addition to everything pulse_event_record_detect
+ * carries: the caller passes the latest and maximum sampled phi
+ * in the member's phi history and how many samples the window
+ * holds — the same summary METRICS reports as a PHIHIST line —
+ * or -1 for all three when the member has no sampled history
+ * (phi-accrual off, fewer than PULSE_PHI_MIN_SAMPLES heartbeat
+ * intervals, or no sample taken yet), is self, or had already
+ * left the table when the event was recorded. The summary is
+ * frozen at the event: a replayed SUSPECTED event still shows
+ * how far the peer's phi had climbed before the suspicion
+ * fired, and a DEAD event shows the same summary frozen at the
+ * death. */
+uint64_t pulse_event_record_phi_hist(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -853,7 +921,12 @@ uint64_t pulse_event_record_detect(pulse_event_log_t *log,
  * swept death — 0.94.0, after the rtt_max_ms when it is
  * present: the last detection latency and the last
  * suspect-to-dead duration at record time, the same values
- * JSON reports as "detect_ms" / "suspect_dead_ms"),
+ * JSON reports as "detect_ms" / "suspect_dead_ms" — and a
+ * trailing " phi_hist=<latest> <max> <samples>" on an event
+ * whose member has a sampled phi history — 0.95.0, after the
+ * suspect_dead_ms when it is present: the latest and maximum
+ * sampled phi and how many samples the window holds at record
+ * time, the same summary METRICS reports as a PHIHIST line),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -914,7 +987,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * detection latency or locally swept death — loads with both
  * -1; the two are parsed independently too, so a line may
  * carry a detect_ms with no suspect_dead_ms (a peer suspected
- * but not yet swept dead) or the reverse. */
+ * but not yet swept dead) or the reverse. A line without the
+ * trailing " phi_hist=<latest> <max> <samples>" — written
+ * before 0.95.0, or any event whose member has no sampled phi
+ * history — loads with latest, maximum and samples all -1. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

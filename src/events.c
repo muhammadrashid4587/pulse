@@ -161,7 +161,9 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t probe_rate_hist_samples,
                        int64_t last_gossip_ms, int64_t rtt_ms,
                        int64_t rtt_max_ms, int64_t detect_ms,
-                       int64_t suspect_dead_ms) {
+                       int64_t suspect_dead_ms,
+                       double phi_hist_latest, double phi_hist_max,
+                       int64_t phi_hist_samples) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -191,6 +193,9 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->rtt_max_ms = rtt_max_ms;
     slot->detect_ms = detect_ms;
     slot->suspect_dead_ms = suspect_dead_ms;
+    slot->phi_hist_latest = phi_hist_latest;
+    slot->phi_hist_max = phi_hist_max;
+    slot->phi_hist_samples = phi_hist_samples;
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
 }
@@ -467,6 +472,48 @@ uint64_t pulse_event_record_detect(pulse_event_log_t *log,
                                    int64_t rtt_max_ms,
                                    int64_t detect_ms,
                                    int64_t suspect_dead_ms) {
+    return pulse_event_record_phi_hist(log, type, id, incarnation,
+                                       unix_ts, phi, last_seen_ms,
+                                       probes_sent, probes_answered,
+                                       probe_rate, suspect_ms,
+                                       rtt_mean_ms, flaps_10m,
+                                       flap_count, traffic_sent,
+                                       traffic_recv, rtt_hist,
+                                       probe_rate_hist_latest,
+                                       probe_rate_hist_min,
+                                       probe_rate_hist_samples,
+                                       last_gossip_ms, rtt_ms,
+                                       rtt_max_ms, detect_ms,
+                                       suspect_dead_ms, -1, -1, -1);
+}
+
+uint64_t pulse_event_record_phi_hist(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -475,7 +522,8 @@ uint64_t pulse_event_record_detect(pulse_event_log_t *log,
                traffic_sent, traffic_recv, rtt_hist,
                probe_rate_hist_latest, probe_rate_hist_min,
                probe_rate_hist_samples, last_gossip_ms, rtt_ms,
-               rtt_max_ms, detect_ms, suspect_dead_ms);
+               rtt_max_ms, detect_ms, suspect_dead_ms,
+               phi_hist_latest, phi_hist_max, phi_hist_samples);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -545,6 +593,11 @@ uint64_t pulse_event_record_detect(pulse_event_log_t *log,
  * carries trailing " detect_ms=<ms> suspect_dead_ms=<ms>" —
  * the last detection latency and the last suspect-to-dead
  * duration when the event was recorded — after the rtt_max_ms
+ * when it is present; and an event whose member has a sampled
+ * phi history (0.95.0) carries a trailing
+ * " phi_hist=<latest> <max> <samples>" — the latest and
+ * maximum sampled phi and how many samples the window holds
+ * when the event was recorded — after the suspect_dead_ms
  * when it is present; the loader accepts
  * lines with any of the trailing fields, or none of them. An
  * event with none writes the plain five fields, so existing
@@ -590,7 +643,8 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
          * buckets, then the probe-rate history summary, then the
          * last-gossip age, then the last and worst probe RTT,
          * then the last detection latency and the last
-         * suspect-to-dead duration — the same order the WATCH
+         * suspect-to-dead duration, then the phi-history
+         * summary — the same order the WATCH
          * stream writes them. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)held[i].seq,
@@ -647,6 +701,11 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
         if (held[i].suspect_dead_ms >= 0)
             fprintf(f, " suspect_dead_ms=%lld",
                     (long long)held[i].suspect_dead_ms);
+        if (held[i].phi_hist_samples >= 0)
+            fprintf(f, " phi_hist=%.2f %.2f %lld",
+                    held[i].phi_hist_latest,
+                    held[i].phi_hist_max,
+                    (long long)held[i].phi_hist_samples);
         fputc('\n', f);
     }
     free(held);
@@ -717,7 +776,8 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * be present without the others — so a line without one,
          * or without all five (written before 0.60.0/0.61.0/
          * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
-         * 0.88.0/0.89.0/0.91.0/0.92.0/0.93.0/0.94.0, or an event with nothing measured),
+         * 0.88.0/0.89.0/0.91.0/0.92.0/0.93.0/0.94.0/0.95.0, or
+         * an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -886,6 +946,31 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             if (sscanf(suspect_dead_at + 17, "%lld", &v) == 1)
                 suspect_dead_ms = (int64_t)v;
         }
+        /* An event whose member has a sampled phi history
+         * carries a trailing
+         * " phi_hist=<latest> <max> <samples>" (0.95.0) —
+         * after the suspect-to-dead duration when it is
+         * present: the latest and maximum sampled phi and how
+         * many samples the window holds when the event was
+         * recorded. Parsed independently like the other
+         * trailing fields, so a line without it — written
+         * before 0.95.0, or any event whose member has no
+         * sampled phi history — loads with latest, maximum
+         * and samples all -1. */
+        double phi_hist_latest = -1;
+        double phi_hist_max = -1;
+        int64_t phi_hist_samples = -1;
+        const char *phi_hist_at = strstr(line, " phi_hist=");
+        if (phi_hist_at) {
+            double latest, mx;
+            long long n;
+            if (sscanf(phi_hist_at + 10, "%lf %lf %lld", &latest,
+                       &mx, &n) == 3) {
+                phi_hist_latest = latest;
+                phi_hist_max = mx;
+                phi_hist_samples = (int64_t)n;
+            }
+        }
         if (seq == 0) continue;
         pulse_event_type_t type;
         if (pulse_event_type_parse(type_name, &type) != 0) continue;
@@ -901,7 +986,9 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        rtt_hist, probe_rate_hist_latest,
                        probe_rate_hist_min, probe_rate_hist_samples,
                        last_gossip_ms, rtt_ms, rtt_max_ms,
-                       detect_ms, suspect_dead_ms);
+                       detect_ms, suspect_dead_ms,
+                       phi_hist_latest, phi_hist_max,
+                       phi_hist_samples);
             log->next_seq = seq + 1;
             loaded++;
         }

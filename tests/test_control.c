@@ -1036,14 +1036,21 @@ static void test_event_log(void) {
      * DEAD — round-trip with it too: every event for a peer
      * this node measured freezes its latencies, so a restart
      * restores how long detection took and how long the
-     * suspicion lasted, not just that the peer died. */
+     * suspicion lasted, not just that the peer died. The
+     * phi-history summary at the completion (0.95.0) — latest
+     * sampled phi 7.42, maximum 8.10 over 9 samples —
+     * round-trips with it too: every event for a peer with a
+     * sampled phi history freezes the summary, so a restart
+     * restores how far the peer's phi had climbed, not just
+     * that it crossed. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
-        pulse_event_record_detect(&saved, PULSE_EVENT_FLAP,
-                                  "127.0.0.1:17904", 1, 1700000313,
-                                  -1, 5, 71, 68, -1, -1, 0, 2, 3,
-                                  120, 118, hist, 0.96, 0.80, 6,
-                                  875, 1, 4, 203, 301);
+        pulse_event_record_phi_hist(&saved, PULSE_EVENT_FLAP,
+                                    "127.0.0.1:17904", 1, 1700000313,
+                                    -1, 5, 71, 68, -1, -1, 0, 2, 3,
+                                    120, 118, hist, 0.96, 0.80, 6,
+                                    875, 1, 4, 203, 301, 7.42, 8.10,
+                                    9);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1283,6 +1290,12 @@ static void test_event_log(void) {
      * before the death. */
     CHECK(ev.detect_ms == 203);
     CHECK(ev.suspect_dead_ms == 301);
+    /* The phi-history summary recorded with the completion
+     * comes back with it (0.95.0): latest sampled phi 7.42,
+     * maximum 8.10, 9 samples in the window. */
+    CHECK(ev.phi_hist_latest == 7.42);
+    CHECK(ev.phi_hist_max == 8.10);
+    CHECK(ev.phi_hist_samples == 9);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1633,6 +1646,12 @@ static void test_event_log(void) {
      * still loads. */
     CHECK(ev.detect_ms == -1);
     CHECK(ev.suspect_dead_ms == -1);
+    /* A line without the phi-history summary — the pre-0.95.0
+     * format — loads with latest, maximum and samples all -1,
+     * so an old log still loads. */
+    CHECK(ev.phi_hist_latest == -1);
+    CHECK(ev.phi_hist_max == -1);
+    CHECK(ev.phi_hist_samples == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);

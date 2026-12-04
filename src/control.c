@@ -3400,7 +3400,7 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * ride at the end, and a 256-byte buffer silently truncated
      * it mid-field and swallowed the newline, gluing the next
      * event onto the same line. 1024 covers the worst case with
-     * room: every field at its widest is still under 650. The
+     * room: every field at its widest is still under 680. The
      * SNAPSHOT lines above share this buffer; they are far
      * shorter. */
     char line[1024];
@@ -3627,7 +3627,18 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * when it is present; the two are independent, so a
              * peer suspected but not yet swept dead carries a
              * detect_ms and no suspect_dead_ms. A member with no
-             * sample carries neither, never a fabricated zero. */
+             * sample carries neither, never a fabricated zero.
+             * Phi-history summary (0.95.0): an event whose member
+             * has a sampled phi history carries the latest and
+             * maximum sampled phi and how many samples the window
+             * holds, as a trailing
+             * " phi_hist=<latest> <max> <samples>" — the same
+             * summary METRICS reports as a PHIHIST line, frozen
+             * at the event so a replay still shows how far the
+             * peer's phi had climbed before the suspicion fired
+             * — after the suspect_dead_ms field when it is
+             * present; a node without --phi-accrual carries
+             * none, never a fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3728,6 +3739,14 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " suspect_dead_ms=%lld",
                          (long long)ev.suspect_dead_ms);
+                used = strlen(line);
+            }
+            if (ev.phi_hist_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_hist=%.2f %.2f %lld",
+                         ev.phi_hist_latest,
+                         ev.phi_hist_max,
+                         (long long)ev.phi_hist_samples);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

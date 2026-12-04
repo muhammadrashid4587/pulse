@@ -488,6 +488,26 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * carries a detect_ms and no suspect_dead_ms. */
     int64_t detect_ms = -1;
     int64_t suspect_dead_ms = -1;
+    /* Phi-history summary at record time (0.95.0): the latest
+     * and maximum sampled phi in the member's 16-sample phi
+     * history and how many samples the window holds when the
+     * event was recorded — the same summary METRICS reports as
+     * a PHIHIST line, frozen at the event instead of recomputed
+     * at replay time, so a replayed SUSPECTED event still shows
+     * how far the peer's phi had climbed before the suspicion
+     * fired, and a DEAD event shows the same summary frozen at
+     * the death. Carried on every event whose member has a
+     * sampled phi history: phi-accrual mode on, heartbeat
+     * history with at least PULSE_PHI_MIN_SAMPLES intervals,
+     * at least one sample taken — the same rule as the PHIHIST
+     * line, so a node without --phi-accrual carries none.
+     * Self never samples a phi for itself and a member with no
+     * sampled history, or already gone from the table when the
+     * event is recorded, has none: -1, never a fabricated
+     * zero. */
+    double phi_hist_latest = -1;
+    double phi_hist_max = -1;
+    int64_t phi_hist_samples = -1;
     /* Flap counts at record time (0.76.0, every event since
      * 0.93.0): how many of the member's completed flap cycles
      * fall inside the recent window and how many it has completed
@@ -639,6 +659,29 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 detect_ms = m->detect_last_ms;
             if (m->suspect_dead_last_ms >= 0)
                 suspect_dead_ms = m->suspect_dead_last_ms;
+            /* Every event (0.95.0): the phi-history summary is
+             * frozen on the event whatever its type, so a
+             * SUSPECTED, DEAD or JOINED for a peer with a
+             * sampled history carries it too. The gate is the
+             * same as the PHIHIST line's: phi-accrual mode on,
+             * heartbeat history with at least
+             * PULSE_PHI_MIN_SAMPLES intervals, at least one
+             * sample taken — a member with a history of
+             * pre-threshold 0.0 samples (fewer than
+             * PULSE_PHI_MIN_SAMPLES heartbeat intervals, so
+             * phi_value has never returned a real value) still
+             * yields -1, never a fabricated zero. */
+            if (m->phi.have_last &&
+                m->phi.count >= PULSE_PHI_MIN_SAMPLES) {
+                double latest, mx;
+                int n;
+                phi_history_stats(&m->phi, &latest, &mx, &n);
+                if (n > 0) {
+                    phi_hist_latest = latest;
+                    phi_hist_max = mx;
+                    phi_hist_samples = n;
+                }
+            }
             /* Every event (0.91.0): the age is frozen on the
              * event whatever its type, so a SUSPECTED, DEAD or
              * JOINED for a heard-gossiping-from peer carries it
@@ -650,27 +693,30 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_detect(&g_event_log, type, id,
-                                             incarnation, ts, phi,
-                                             last_seen_age,
-                                             probes_sent,
-                                             probes_answered,
-                                             probe_rate,
-                                             suspect_ms,
-                                             rtt_mean_ms,
-                                             flaps_10m,
-                                             flap_count,
-                                             traffic_sent,
-                                             traffic_recv,
-                                             rtt_hist,
-                                             probe_rate_hist_latest,
-                                             probe_rate_hist_min,
-                                             probe_rate_hist_samples,
-                                             last_gossip_age,
-                                             rtt_ms,
-                                             rtt_max_ms,
-                                             detect_ms,
-                                             suspect_dead_ms);
+    uint64_t seq = pulse_event_record_phi_hist(&g_event_log, type, id,
+                                               incarnation, ts, phi,
+                                               last_seen_age,
+                                               probes_sent,
+                                               probes_answered,
+                                               probe_rate,
+                                               suspect_ms,
+                                               rtt_mean_ms,
+                                               flaps_10m,
+                                               flap_count,
+                                               traffic_sent,
+                                               traffic_recv,
+                                               rtt_hist,
+                                               probe_rate_hist_latest,
+                                               probe_rate_hist_min,
+                                               probe_rate_hist_samples,
+                                               last_gossip_age,
+                                               rtt_ms,
+                                               rtt_max_ms,
+                                               detect_ms,
+                                               suspect_dead_ms,
+                                               phi_hist_latest,
+                                               phi_hist_max,
+                                               phi_hist_samples);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -729,7 +775,12 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * swept death (0.94.0) carries its last detection
          * latency and its last suspect-to-dead duration as
          * trailing " detect_ms=<ms> suspect_dead_ms=<ms>",
-         * after the rtt_max_ms when it is present — so every
+         * after the rtt_max_ms when it is present — and an
+         * event whose member has a sampled phi history
+         * (0.95.0) carries its latest and maximum sampled phi
+         * and its sample count as trailing
+         * " phi_hist=<latest> <max> <samples>", after the
+         * suspect_dead_ms when it is present — so every
          * frozen value survives a restart and a replay exactly
          * as the WATCH stream shows them; an event with none
          * writes the plain five fields. */
@@ -782,6 +833,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (suspect_dead_ms >= 0)
             fprintf(f, " suspect_dead_ms=%lld",
                     (long long)suspect_dead_ms);
+        if (phi_hist_samples >= 0)
+            fprintf(f, " phi_hist=%.2f %.2f %lld",
+                    phi_hist_latest, phi_hist_max,
+                    (long long)phi_hist_samples);
         fputc('\n', f);
         fclose(f);
     }
