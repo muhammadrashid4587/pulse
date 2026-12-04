@@ -388,14 +388,14 @@ fi
 # 4. The persisted <data-dir>/events file carries the same
 # FLAPRATE line as the WATCH stream did, and a WATCH FROM 0
 # replay shows it too.
-if grep -Eq " FLAPRATE 127.0.0.1:17974 [0-9]+ [0-9]+ .* flaps_10m=$EVENT_FLAPS( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" "$TMP/n1/events"; then
+if grep -Eq " FLAPRATE 127.0.0.1:17974 [0-9]+ [0-9]+ .* flaps_10m=$EVENT_FLAPS( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" "$TMP/n1/events"; then
     note ok "persisted events file carries the FLAPRATE line with flaps_10m $EVENT_FLAPS"
 else
     note fail "persisted events file carries the FLAPRATE line with flaps_10m $EVENT_FLAPS"
     grep 'FLAPRATE' "$TMP/n1/events" 2>/dev/null || echo "(no events file)"
 fi
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18973" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ FLAPRATE 127\\.0\\.0\\.1:17974 [0-9]+ [0-9]+ .* flaps_10m=$EVENT_FLAPS( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ FLAPRATE 127\\.0\\.0\\.1:17974 [0-9]+ [0-9]+ .* flaps_10m=$EVENT_FLAPS( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the FLAPRATE event with the same flaps_10m"
 else
     note fail "replayed WATCH shows the FLAPRATE event with the same flaps_10m"

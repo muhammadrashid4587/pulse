@@ -185,18 +185,18 @@ typedef struct {
      * recorded — the same value JSON reports as "rtt_mean_ms"
      * and METRICS as the mean on an RTT line, frozen at the
      * event instead of recomputed at replay time, so a replayed
-     * SLOW event still shows how slow the peer was when the
-     * threshold was crossed, and a replayed SLOWOK event still
-     * shows how far the mean had recovered when the episode
-     * ended. Carried only on a SLOW or SLOWOK event: every other
-     * event has no mean to report. -1 when the member never
-     * answered a probe, for self (it never probes itself), or
-     * when the member had already left the table when the event
-     * was recorded: an absent value, never a fabricated zero. A
-     * WATCH consumer reads it as a trailing " rtt_mean_ms=<ms>"
-     * on the EVENT line, after the suspicion duration when it is
-     * present, and the persisted log carries the same trailing
-     * field. */
+     * Carried on a SLOW or SLOWOK event before 0.92.0 — only the
+     * slow episode had a mean to report — and on every event
+     * whose member answered a probe since 0.92.0: a SUSPECTED
+     * now shows how slow the peer was before it went quiet, and
+     * a DEAD shows the same mean frozen at the death. -1 when
+     * the member never answered a probe, for self (it never
+     * probes itself), or when the member had already left the
+     * table when the event was recorded: an absent value, never
+     * a fabricated zero. A WATCH consumer reads it as a trailing
+     * " rtt_mean_ms=<ms>" on the EVENT line, after the suspicion
+     * duration when it is present, and the persisted log carries
+     * the same trailing field. */
     int64_t rtt_mean_ms;
     /* Flap count at record time (0.76.0): how many of the
      * member's completed flap cycles fall inside the recent
@@ -315,6 +315,41 @@ typedef struct {
      * probe_rate_hist field when it is present, and the
      * persisted log carries the same trailing field. */
     int64_t last_gossip_ms;
+    /* Last probe RTT at record time (0.92.0): the round-trip
+     * time of the member's most recent answered direct probe
+     * in ms when the event was recorded — the same value JSON
+     * reports as "rtt_ms", frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how slow the peer's last answer was before
+     * it went quiet, and a DEAD event shows the same last RTT
+     * frozen at the death. Carried on every event whose member
+     * answered a probe. -1 when the member never answered a
+     * probe, for self (it never probes itself), or when the
+     * member had already left the table when the event was
+     * recorded: an absent value, never a fabricated zero. A
+     * WATCH consumer reads it as a trailing " rtt_ms=<ms>" on
+     * the EVENT line, after the last_gossip_ms field when it is
+     * present, and the persisted log carries the same trailing
+     * field. */
+    int64_t rtt_ms;
+    /* Worst probe RTT at record time (0.92.0): the largest
+     * single direct-probe round trip for the member over all
+     * answered probes when the event was recorded — the same
+     * value JSON reports as "rtt_max_ms", frozen at the event
+     * instead of recomputed at replay time, so a replayed
+     * SUSPECTED event still shows the worst probe the peer
+     * ever answered before it went quiet — the one slow probe
+     * the mean hides — and a DEAD event shows the same worst
+     * RTT frozen at the death. Carried on every event whose
+     * member answered a probe, next to the last RTT above. -1
+     * when the member never answered a probe, for self (it
+     * never probes itself), or when the member had already
+     * left the table when the event was recorded: an absent
+     * value, never a fabricated zero. A WATCH consumer reads
+     * it as a trailing " rtt_max_ms=<ms>" on the EVENT line,
+     * after the rtt_ms field when it is present, and the
+     * persisted log carries the same trailing field. */
+    int64_t rtt_max_ms;
 } pulse_event_t;
 
 typedef struct {
@@ -476,8 +511,12 @@ uint64_t pulse_event_record_suspect_ms(pulse_event_log_t *log,
  * record time (0.73.0): the caller passes the peer's mean
  * direct-probe round-trip time in ms when the event was recorded
  * — the same value JSON reports as "rtt_mean_ms" — or -1 when
- * the event is not a SLOW or SLOWOK event (which are the only
- * events a mean is measured for). The mean is frozen at the
+ * the event is not a SLOW or SLOWOK event before 0.92.0 (which
+ * were the only events a mean was measured for), or when the
+ * member never answered a probe. Since 0.92.0 the mean is
+ * measured for every event whose member answered a probe — see
+ * pulse_event_record_rtt — and this older entry point stays for
+ * callers that only carry a mean. The mean is frozen at the
  * event: a replayed SLOW event still shows how slow the peer
  * was when the threshold was crossed, and a replayed SLOWOK
  * event still shows how far the mean had recovered when the
@@ -647,6 +686,43 @@ uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
                                         int64_t probe_rate_hist_samples,
                                         int64_t last_gossip_ms);
 
+/* The same, carrying the last and worst probe RTT at record time
+ * (0.92.0) in addition to everything pulse_event_record_last_gossip
+ * carries: the caller passes the round-trip time of the member's
+ * most recent answered direct probe in ms — the same value JSON
+ * reports as "rtt_ms" — and the largest single direct-probe round
+ * trip over all answered probes — the same value JSON reports as
+ * "rtt_max_ms" — or -1 for both when the member never answered a
+ * probe, is self, or had already left the table when the event was
+ * recorded. Both are frozen at the event: a replayed SUSPECTED
+ * event still shows how slow the peer's last answer was and the
+ * worst probe it ever answered before it went quiet, and a DEAD
+ * event shows the same values frozen at the death. The mean probe
+ * RTT this function also carries has been on every event since
+ * 0.92.0, not just on a SLOW or SLOWOK event. */
+uint64_t pulse_event_record_rtt(pulse_event_log_t *log,
+                                pulse_event_type_t type,
+                                const char *id,
+                                uint32_t incarnation,
+                                int64_t unix_ts, double phi,
+                                int64_t last_seen_ms,
+                                int64_t probes_sent,
+                                int64_t probes_answered,
+                                double probe_rate,
+                                int64_t suspect_ms,
+                                int64_t rtt_mean_ms,
+                                int64_t flaps_10m,
+                                int64_t flap_count,
+                                int64_t traffic_sent,
+                                int64_t traffic_recv,
+                                const int64_t *rtt_hist,
+                                double probe_rate_hist_latest,
+                                double probe_rate_hist_min,
+                                int64_t probe_rate_hist_samples,
+                                int64_t last_gossip_ms,
+                                int64_t rtt_ms,
+                                int64_t rtt_max_ms);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -678,7 +754,11 @@ uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
  * " last_gossip_ms=<ms>" on an event whose member was heard
  * gossiping from — 0.89.0 for a STALL or STALLOK event, every
  * event since 0.91.0, after the probe_rate_hist when it is
- * present),
+ * present — and a trailing " rtt_ms=<ms> rtt_max_ms=<ms>" on
+ * an event whose member answered a probe — 0.92.0, after the
+ * last_gossip_ms when it is present: the last and worst probe
+ * RTT at record time, the same values JSON reports as
+ * "rtt_ms" / "rtt_max_ms"),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -707,9 +787,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * trailing " suspect_ms=<ms>" — written before 0.70.0, or any
  * event that is not a REVIVED for a peer that was SUSPECT —
  * loads with suspect_ms -1; a line without the trailing
- * " rtt_mean_ms=<ms>" — written before 0.73.0, or any event
- * that is not a SLOW or SLOWOK event — loads with rtt_mean_ms
- * -1; a line without the trailing " flaps_10m=<n>" — written
+ * " rtt_mean_ms=<ms>" — written before 0.73.0, or before
+ * 0.92.0 for an event that is not a SLOW or SLOWOK event, or
+ * any event whose member never answered a probe — loads with
+ * rtt_mean_ms -1; a line without the trailing " flaps_10m=<n>" — written
  * before 0.76.0, or any event that is not a FLAPRATE or FLAPOK
  * event — loads with flaps_10m -1; a line without the trailing
  * " flap_count=<n>" — written before 0.79.0, or any event that
@@ -726,7 +807,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * without the trailing " last_gossip_ms=<ms>" — written before
  * 0.89.0, or before 0.91.0 for an event that is not a STALL or
  * STALLOK event, or any event whose member was never heard
- * gossiping from — loads with last_gossip_ms -1; the
+ * gossiping from — loads with last_gossip_ms -1; a line without
+ * the trailing " rtt_ms=<ms> rtt_max_ms=<ms>" — written before
+ * 0.92.0, or any event whose member never answered a probe —
+ * loads with both -1; the
  * trailing fields are
  * parsed independently, so any of them may be present without
  * the others. */

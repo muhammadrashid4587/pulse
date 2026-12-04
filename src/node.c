@@ -435,19 +435,39 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * when the event is recorded (a GC'd DROPPED, a LEAVE), has
      * none: -1, never a fabricated zero. */
     double probe_rate = -1;
-    /* Mean probe RTT (0.73.0): the peer's mean direct-probe
-     * round-trip time in ms when the event was recorded — the
-     * same value JSON reports as "rtt_mean_ms", frozen at the
-     * event instead of recomputed at replay time, so a replayed
-     * SLOW event still shows how slow the peer was when the
-     * threshold was crossed, and a replayed SLOWOK event still
-     * shows how far the mean had recovered when the episode
-     * ended. Carried only on a SLOW or SLOWOK event: every other
-     * event has no mean to report. Self never probes itself
-     * and a member never answered a probe, or already gone from
-     * the table when the event was recorded, has none: -1, never
-     * a fabricated zero. */
+    /* Mean probe RTT (0.73.0, every event since 0.92.0): the
+     * peer's mean direct-probe round-trip time in ms when the
+     * event was recorded — the same value JSON reports as
+     * "rtt_mean_ms", frozen at the event instead of recomputed
+     * at replay time, so a replayed SLOW event still shows how
+     * slow the peer was when the threshold was crossed, and a
+     * replayed SLOWOK event still shows how far the mean had
+     * recovered when the episode ended — and a replayed
+     * SUSPECTED event now shows how slow the peer was before
+     * it went quiet too. Carried only on a SLOW or SLOWOK
+     * event before 0.92.0: every other event had no mean to
+     * report. Self never probes itself and a member never
+     * answered a probe, or already gone from the table when the
+     * event is recorded, has none: -1, never a fabricated
+     * zero. */
     int64_t rtt_mean_ms = -1;
+    /* Last and worst probe RTT (0.92.0): the round-trip time of
+     * the member's most recent answered direct probe, and the
+     * largest single direct-probe round trip over all answered
+     * probes, in ms when the event was recorded — the same
+     * values JSON reports as "rtt_ms" / "rtt_max_ms", frozen at
+     * the event instead of recomputed at replay time, so a
+     * replayed SUSPECTED event still shows how slow the peer's
+     * last answer was and the worst probe it ever answered
+     * before it went quiet — the one slow probe the mean
+     * hides — and a DEAD event shows the same values frozen at
+     * the death. Carried on every event whose member answered
+     * a probe, next to the mean above. Self never probes itself
+     * and a member never answered a probe, or already gone from
+     * the table when the event is recorded, has none: -1, never
+     * a fabricated zero. */
+    int64_t rtt_ms = -1;
+    int64_t rtt_max_ms = -1;
     /* Flap count at record time (0.76.0): how many of the
      * member's completed flap cycles fall inside the recent
      * window when the event was recorded — the same value JSON
@@ -556,6 +576,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 traffic_recv = member_traffic_recv_total(m);
             }
             if (m->probes_answered > 0) {
+                /* Every event (0.92.0): the last, mean and worst
+                 * probe RTT are frozen on the event whatever its
+                 * type, so a SUSPECTED, DEAD or JOINED for a peer
+                 * that answered a probe carries them too — the
+                 * SLOW/SLOWOK-only gate from 0.73.0 is gone for
+                 * the mean, and the last and worst are new. A
+                 * member that never answered a probe still
+                 * yields -1, never a fabricated zero. */
+                rtt_ms = m->rtt_ms;
+                rtt_mean_ms = member_rtt_mean_ms(m);
+                rtt_max_ms = member_rtt_max_ms(m);
                 for (int b = 0; b < PULSE_MEMBER_RTT_HIST_BUCKETS; b++)
                     rtt_hist[b] = m->rtt_hist[b];
             }
@@ -572,9 +603,6 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             if (type == PULSE_EVENT_LOWRATE ||
                 type == PULSE_EVENT_RATEOK)
                 probe_rate = member_probe_rate(m);
-            if (type == PULSE_EVENT_SLOW ||
-                type == PULSE_EVENT_SLOWOK)
-                rtt_mean_ms = member_rtt_mean_ms(m);
             if (type == PULSE_EVENT_FLAPRATE ||
                 type == PULSE_EVENT_FLAPOK)
                 flaps_10m = member_flaps_recent(m, now);
@@ -593,23 +621,25 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_last_gossip(&g_event_log, type, id,
-                                                incarnation, ts, phi,
-                                                last_seen_age,
-                                                probes_sent,
-                                                probes_answered,
-                                                probe_rate,
-                                                suspect_ms,
-                                                rtt_mean_ms,
-                                                flaps_10m,
-                                                flap_count,
-                                                traffic_sent,
-                                                traffic_recv,
-                                                rtt_hist,
-                                                probe_rate_hist_latest,
-                                                probe_rate_hist_min,
-                                                probe_rate_hist_samples,
-                                                last_gossip_age);
+    uint64_t seq = pulse_event_record_rtt(&g_event_log, type, id,
+                                          incarnation, ts, phi,
+                                          last_seen_age,
+                                          probes_sent,
+                                          probes_answered,
+                                          probe_rate,
+                                          suspect_ms,
+                                          rtt_mean_ms,
+                                          flaps_10m,
+                                          flap_count,
+                                          traffic_sent,
+                                          traffic_recv,
+                                          rtt_hist,
+                                          probe_rate_hist_latest,
+                                          probe_rate_hist_min,
+                                          probe_rate_hist_samples,
+                                          last_gossip_age,
+                                          rtt_ms,
+                                          rtt_max_ms);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -655,7 +685,13 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * last-gossip age as a trailing
          * " last_gossip_ms=<ms>", after the probe_rate_hist
          * when it is present — a STALL or STALLOK was the only
-         * carrier before 0.91.0 — so all twelve
+         * carrier before 0.91.0 — and an event whose member had
+         * answered a probe (0.92.0) carries its last and worst
+         * probe RTT as trailing
+         * " rtt_ms=<ms> rtt_max_ms=<ms>", after the
+         * last_gossip_ms when it is present — the mean probe
+         * RTT already rides in the middle since 0.73.0, on
+         * every event since 0.92.0 — so all thirteen
          * values survive a restart and a replay exactly as the
          * WATCH stream shows them; an event with none writes
          * the plain five fields. */
@@ -699,6 +735,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (last_gossip_age >= 0)
             fprintf(f, " last_gossip_ms=%lld",
                     (long long)last_gossip_age);
+        if (rtt_ms >= 0)
+            fprintf(f, " rtt_ms=%lld rtt_max_ms=%lld",
+                    (long long)rtt_ms,
+                    (long long)rtt_max_ms);
         fputc('\n', f);
         fclose(f);
     }

@@ -3394,7 +3394,16 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
         return;
     }
     int64_t now = pulse_now_ms();
-    char line[256];
+    /* 1024 bytes (0.92.0): the longest EVENT line — a FLAP for a
+     * peer that answered probes, with every trailing field frozen
+     * — runs past 256 bytes now that the last and worst probe RTT
+     * ride at the end, and a 256-byte buffer silently truncated
+     * it mid-field and swallowed the newline, gluing the next
+     * event onto the same line. 1024 covers the worst case with
+     * room: every field at its widest is still under 650. The
+     * SNAPSHOT lines above share this buffer; they are far
+     * shorter. */
+    char line[1024];
     for (int i = 0; i < t.count; i++) {
         if (!watch_filter_match_member(&filter, &t.members[i])) continue;
         format_peer_line(line, sizeof line, "SNAPSHOT", &t.members[i],
@@ -3522,16 +3531,29 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * shows how long the false suspicion lasted — after
              * the probe rate when it is present; a REVIVED for a
              * DEAD peer (a restart) and every other event carry
-             * no field. Mean probe RTT (0.73.0): a SLOW event
-             * carries the peer's mean probe RTT when the
-             * threshold was crossed, as a trailing
-             * " rtt_mean_ms=<ms>" — the same value JSON reports
-             * as "rtt_mean_ms", frozen at the event so a replay
-             * still shows how slow the peer was — after the
-             * suspicion duration when it is present; a SLOWOK
-             * event carries the same field with the mean when it
-             * recovered to the threshold or below; no other event
-             * carries one. Flap count (0.76.0): a FLAPRATE event
+             * no field. Mean probe RTT (0.73.0, every event
+             * since 0.92.0): a SLOW event carries the peer's mean
+             * probe RTT when the threshold was crossed, as a
+             * trailing " rtt_mean_ms=<ms>" — the same value
+             * JSON reports as "rtt_mean_ms", frozen at the event
+             * so a replay still shows how slow the peer was —
+             * after the suspicion duration when it is present; a
+             * SLOWOK event carries the same field with the mean
+             * when it recovered to the threshold or below; no
+             * other event carried one before 0.92.0, when the mean
+             * joined every event whose member answered a probe.
+             * Last and worst probe RTT (0.92.0): an event whose
+             * member had answered a probe carries the round-trip
+             * time of its most recent answered direct probe and
+             * the largest single direct-probe round trip over all
+             * answered probes, as trailing " rtt_ms=<ms>
+             * rtt_max_ms=<ms>" — the same values JSON reports
+             * as "rtt_ms" / "rtt_max_ms", frozen at the event so
+             * a replay still shows how slow the peer's last answer
+             * was and the worst probe it ever answered — after
+             * the last_gossip_ms field when it is present; a member
+             * that never answered a probe carries neither. Flap
+             * count (0.76.0): a FLAPRATE event
              * carries how many of the peer's flap cycles fall
              * inside the recent window when the threshold was
              * crossed, as a trailing " flaps_10m=<n>" — the same
@@ -3593,7 +3615,9 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * resumed, but a SUSPECTED or DEAD carries it too —
              * a STALL or STALLOK was the only carrier before
              * 0.91.0. Self and a member never heard gossiping
-             * from carry none, never a fabricated zero. */
+             * from carry none, never a fabricated zero. The last
+             * and worst probe RTT (0.92.0) ride after it when the
+             * member answered a probe — see above. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3675,6 +3699,13 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " last_gossip_ms=%lld",
                          (long long)ev.last_gossip_ms);
+                used = strlen(line);
+            }
+            if (ev.rtt_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " rtt_ms=%lld rtt_max_ms=%lld",
+                         (long long)ev.rtt_ms,
+                         (long long)ev.rtt_max_ms);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

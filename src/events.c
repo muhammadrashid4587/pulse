@@ -159,7 +159,8 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        double probe_rate_hist_latest,
                        double probe_rate_hist_min,
                        int64_t probe_rate_hist_samples,
-                       int64_t last_gossip_ms) {
+                       int64_t last_gossip_ms, int64_t rtt_ms,
+                       int64_t rtt_max_ms) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -185,6 +186,8 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->probe_rate_hist_min = probe_rate_hist_min;
     slot->probe_rate_hist_samples = probe_rate_hist_samples;
     slot->last_gossip_ms = last_gossip_ms;
+    slot->rtt_ms = rtt_ms;
+    slot->rtt_max_ms = rtt_max_ms;
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
 }
@@ -388,6 +391,41 @@ uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
                                         double probe_rate_hist_min,
                                         int64_t probe_rate_hist_samples,
                                         int64_t last_gossip_ms) {
+    return pulse_event_record_rtt(log, type, id, incarnation,
+                                  unix_ts, phi, last_seen_ms,
+                                  probes_sent, probes_answered,
+                                  probe_rate, suspect_ms,
+                                  rtt_mean_ms, flaps_10m,
+                                  flap_count, traffic_sent,
+                                  traffic_recv, rtt_hist,
+                                  probe_rate_hist_latest,
+                                  probe_rate_hist_min,
+                                  probe_rate_hist_samples,
+                                  last_gossip_ms, -1, -1);
+}
+
+uint64_t pulse_event_record_rtt(pulse_event_log_t *log,
+                                pulse_event_type_t type,
+                                const char *id,
+                                uint32_t incarnation,
+                                int64_t unix_ts, double phi,
+                                int64_t last_seen_ms,
+                                int64_t probes_sent,
+                                int64_t probes_answered,
+                                double probe_rate,
+                                int64_t suspect_ms,
+                                int64_t rtt_mean_ms,
+                                int64_t flaps_10m,
+                                int64_t flap_count,
+                                int64_t traffic_sent,
+                                int64_t traffic_recv,
+                                const int64_t *rtt_hist,
+                                double probe_rate_hist_latest,
+                                double probe_rate_hist_min,
+                                int64_t probe_rate_hist_samples,
+                                int64_t last_gossip_ms,
+                                int64_t rtt_ms,
+                                int64_t rtt_max_ms) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -395,7 +433,8 @@ uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
                suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
                traffic_sent, traffic_recv, rtt_hist,
                probe_rate_hist_latest, probe_rate_hist_min,
-               probe_rate_hist_samples, last_gossip_ms);
+               probe_rate_hist_samples, last_gossip_ms, rtt_ms,
+               rtt_max_ms);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -456,7 +495,11 @@ uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
  * STALLOK event, every event since 0.91.0) carries a trailing
  * " last_gossip_ms=<ms>" — the ms since this node last received
  * gossip from the member when the event was recorded — after
- * the probe_rate_hist when it is present; the loader accepts
+ * the probe_rate_hist when it is present; and an event whose
+ * member had answered a probe (0.92.0) carries trailing
+ * " rtt_ms=<ms> rtt_max_ms=<ms>" — the last and worst probe
+ * RTT when the event was recorded — after the last_gossip_ms
+ * when it is present; the loader accepts
  * lines with any of the trailing fields, or none of them. An
  * event with none writes the plain five fields, so existing
  * consumers see byte-identical lines. */
@@ -498,8 +541,9 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
          * probe counts, then the probe rate, then the suspicion
          * duration, then the mean probe RTT, then the flap
          * counts, then the traffic totals, then the RTT histogram
-         * buckets, then the probe-rate history summary — the same
-         * order the WATCH stream writes them. */
+         * buckets, then the probe-rate history summary, then the
+         * last-gossip age, then the last and worst probe RTT —
+         * the same order the WATCH stream writes them. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)held[i].seq,
                 pulse_event_type_name(held[i].type), held[i].id,
@@ -545,6 +589,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
         if (held[i].last_gossip_ms >= 0)
             fprintf(f, " last_gossip_ms=%lld",
                     (long long)held[i].last_gossip_ms);
+        if (held[i].rtt_ms >= 0)
+            fprintf(f, " rtt_ms=%lld rtt_max_ms=%lld",
+                    (long long)held[i].rtt_ms,
+                    (long long)held[i].rtt_max_ms);
         fputc('\n', f);
     }
     free(held);
@@ -556,7 +604,13 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
 int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return errno == ENOENT ? 0 : -1;
-    char line[512];
+    /* 1024 bytes (0.92.0): a persisted line is as long as the
+     * WATCH line it mirrors, and the longest — a FLAP for a peer
+     * that answered probes, with every trailing field frozen —
+     * runs past 512 bytes now that the last and worst probe RTT
+     * ride at the end; a shorter buffer would split the line and
+     * lose the fields past the cut. */
+    char line[1024];
     int loaded = 0;
     while (fgets(line, sizeof line, f)) {
         unsigned long long seq;
@@ -601,12 +655,15 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * carries a trailing " last_gossip_ms=<ms>"
          * (0.89.0 for a STALL or STALLOK event, every event
          * since 0.91.0) — after the probe-rate history summary
-         * when it is present.
+         * when it is present, and an event whose member had
+         * answered a probe carries trailing
+         * " rtt_ms=<ms> rtt_max_ms=<ms>" (0.92.0) — after the
+         * last-gossip age when it is present.
          * The fields are parsed independently — any of them may
          * be present without the others — so a line without one,
          * or without all five (written before 0.60.0/0.61.0/
          * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
-         * 0.88.0/0.89.0/0.91.0, or an event with nothing measured),
+         * 0.88.0/0.89.0/0.91.0/0.92.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -726,6 +783,28 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             if (sscanf(gossip_at + 16, "%lld", &v) == 1)
                 last_gossip_ms = (int64_t)v;
         }
+        /* An event whose member had answered a probe carries
+         * trailing " rtt_ms=<ms> rtt_max_ms=<ms>" (0.92.0) —
+         * after the last-gossip age when it is present: the
+         * last and worst probe RTT when the event was recorded.
+         * Parsed independently like the other trailing fields,
+         * so a line without them — written before 0.92.0, or
+         * any event whose member never answered a probe —
+         * loads with both -1. */
+        int64_t rtt_ms = -1;
+        int64_t rtt_max_ms = -1;
+        const char *rtt_at = strstr(line, " rtt_ms=");
+        if (rtt_at) {
+            long long v;
+            if (sscanf(rtt_at + 8, "%lld", &v) == 1)
+                rtt_ms = (int64_t)v;
+        }
+        const char *rtt_max_at = strstr(line, " rtt_max_ms=");
+        if (rtt_max_at) {
+            long long v;
+            if (sscanf(rtt_max_at + 12, "%lld", &v) == 1)
+                rtt_max_ms = (int64_t)v;
+        }
         if (seq == 0) continue;
         pulse_event_type_t type;
         if (pulse_event_type_parse(type_name, &type) != 0) continue;
@@ -740,7 +819,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        flap_count, traffic_sent, traffic_recv,
                        rtt_hist, probe_rate_hist_latest,
                        probe_rate_hist_min, probe_rate_hist_samples,
-                       last_gossip_ms);
+                       last_gossip_ms, rtt_ms, rtt_max_ms);
             log->next_seq = seq + 1;
             loaded++;
         }

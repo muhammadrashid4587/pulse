@@ -1024,14 +1024,19 @@ static void test_event_log(void) {
      * age at the completion (0.91.0) — 875 ms since gossip
      * arrived from the member — round-trips with it too: a
      * FLAP is no longer a STALL-only carrier, every event for
-     * a heard-gossiping-from member freezes the age. */
+     * a heard-gossiping-from member freezes the age. The last,
+     * mean and worst probe RTT at the completion (0.92.0) —
+     * last 1 ms, mean 0 ms, worst 4 ms over the 68 answered
+     * probes — round-trip with it too: every event for a
+     * peer that answered a probe freezes its RTTs, not just a
+     * SLOW or SLOWOK. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
-        pulse_event_record_last_gossip(&saved, PULSE_EVENT_FLAP,
-                                       "127.0.0.1:17904", 1, 1700000313,
-                                       -1, 5, 71, 68, -1, -1, -1, 2, 3,
-                                       120, 118, hist, 0.96, 0.80, 6,
-                                       875);
+        pulse_event_record_rtt(&saved, PULSE_EVENT_FLAP,
+                               "127.0.0.1:17904", 1, 1700000313,
+                               -1, 5, 71, 68, -1, -1, 0, 2, 3,
+                               120, 118, hist, 0.96, 0.80, 6,
+                               875, 1, 4);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1070,6 +1075,9 @@ static void test_event_log(void) {
      * with no last-gossip age: a line without the field carries
      * none, never a fabricated zero. */
     CHECK(ev.last_gossip_ms == -1);
+    CHECK(ev.rtt_ms == -1);
+    CHECK(ev.rtt_mean_ms == -1);
+    CHECK(ev.rtt_max_ms == -1);
     CHECK(pulse_event_wait(&restored, 1, &ev, 20) == 1);
     CHECK(ev.seq == 2 && ev.type == PULSE_EVENT_SUSPECTED);
     CHECK(pulse_event_wait(&restored, 2, &ev, 20) == 1);
@@ -1256,7 +1264,12 @@ static void test_event_log(void) {
      * other event now does — 875 ms since gossip arrived —
      * not just a STALL or STALLOK. */
     CHECK(ev.last_gossip_ms == 875);
-    CHECK(ev.rtt_mean_ms == -1);
+    /* The last, mean and worst probe RTT recorded with
+     * the completion come back with it (0.92.0): last 1 ms,
+     * mean 0 ms, worst 4 ms over the 68 answered probes. */
+    CHECK(ev.rtt_ms == 1);
+    CHECK(ev.rtt_mean_ms == 0);
+    CHECK(ev.rtt_max_ms == 4);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1273,6 +1286,8 @@ static void test_event_log(void) {
     CHECK(ev.probes_answered == 80);
     CHECK(ev.last_gossip_ms == 1250);
     CHECK(ev.rtt_mean_ms == -1);
+    CHECK(ev.rtt_ms == -1);
+    CHECK(ev.rtt_max_ms == -1);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1289,6 +1304,8 @@ static void test_event_log(void) {
     CHECK(ev.probes_answered == 90);
     CHECK(ev.last_gossip_ms == 12);
     CHECK(ev.rtt_mean_ms == -1);
+    CHECK(ev.rtt_ms == -1);
+    CHECK(ev.rtt_max_ms == -1);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);

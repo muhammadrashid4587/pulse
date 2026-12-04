@@ -220,7 +220,7 @@ else
     tail -5 "$TMP/n1.log"
 fi
 
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SLOW 127\.0\.0\.1:17346 [0-9]+ [0-9]+ .*rtt_mean_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SLOW 127\.0\.0\.1:17346 [0-9]+ [0-9]+ .*rtt_mean_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams a SLOW event with a rtt_mean_ms"
 else
     note fail "WATCH streams a SLOW event with a rtt_mean_ms"
@@ -272,7 +272,7 @@ else
     tail -5 "$TMP/n1.log"
 fi
 
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SLOWOK 127\.0\.0\.1:17346 [0-9]+ [0-9]+ .*rtt_mean_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SLOWOK 127\.0\.0\.1:17346 [0-9]+ [0-9]+ .*rtt_mean_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams a SLOWOK event with a rtt_mean_ms"
 else
     note fail "WATCH streams a SLOWOK event with a rtt_mean_ms"
@@ -329,14 +329,14 @@ fi
 # The persisted event log carries the same SLOW and SLOWOK lines
 # as the WATCH stream did: the warning and the recovery survive a
 # restart and a replay.
-if wait_for "$TMP/n1/events" "^[0-9]+ SLOW 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOW_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "^[0-9]+ SLOW 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOW_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same SLOW line ($SLOW_MEAN ms)"
 else
     note fail "persisted events file carries the same SLOW line ($SLOW_MEAN ms)"
     cat "$TMP/n1/events" 2>/dev/null
 fi
 
-if wait_for "$TMP/n1/events" "^[0-9]+ SLOWOK 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOWOK_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "^[0-9]+ SLOWOK 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOWOK_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same SLOWOK line ($SLOWOK_MEAN ms)"
 else
     note fail "persisted events file carries the same SLOWOK line ($SLOWOK_MEAN ms)"
@@ -345,14 +345,14 @@ fi
 
 # A replay from the start shows the SLOW and SLOWOK events too.
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18345" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ SLOW 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOW_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ SLOW 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOW_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the SLOW event with the same mean"
 else
     note fail "replayed WATCH shows the SLOW event with the same mean"
     grep '^EVENT' "$TMP/watch2.out" 2>/dev/null
 fi
 
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ SLOWOK 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOWOK_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ SLOWOK 127\\.0\\.0\\.1:17346 [0-9]+ [0-9]+ .* rtt_mean_ms=$SLOWOK_MEAN( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the SLOWOK event with the same mean"
 else
     note fail "replayed WATCH shows the SLOWOK event with the same mean"

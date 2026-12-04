@@ -328,6 +328,21 @@ building block, not a production service mesh.
   a probe carries no `rtt_hist`, a member never probed carries no
   `probe_rate_hist`, and self carries neither. See "RTT histogram
   and probe-rate history in the event log" below.
+- Probe RTT in the event log: every `WATCH` `EVENT` line for a
+  member this node has probed carries trailing ` rtt_ms=<ms>
+  rtt_max_ms=<ms>` — the last and worst direct-probe round-trip
+  time when the event was recorded, the same values `JSON` reports
+  as `rtt_ms` / `rtt_max_ms` — after the ` last_gossip_ms` field
+  when it is present, and the mean probe RTT that rode only on
+  `SLOW`/`SLOWOK` events since 0.73.0 now rides on every event
+  whose member answered a probe, as ` rtt_mean_ms=<ms>` after the
+  suspicion duration when it is present — all three frozen at the
+  event instead of recomputed at replay time, so a replayed
+  SUSPECTED event still shows how slow the peer's last answer was
+  and the worst probe it ever answered before it went quiet — the
+  one slow probe the mean hides. A member that never answered a
+  probe carries none of the three, and self carries none. See
+  "Probe RTT in the event log" below.
 - Slow-peer warning: when a peer's mean probe RTT rises above a
   configurable threshold (`--slow-peer-rtt-ms`), the node logs a
   `SLOW` line once per episode, records a `SLOW` event on the
@@ -3534,6 +3549,36 @@ and for old-format lines loading with no age, and by the extended
 age, no line for self carries a field, and the never-started
 peer's `DEAD` carries none.
 
+## Probe RTT in the event log
+
+Since 0.92.0 the last, mean and worst probe RTT are also frozen
+onto every `WATCH` `EVENT` line — trailing ` rtt_ms=<ms>
+rtt_max_ms=<ms>` after the ` last_gossip_ms` field when it is
+present, and ` rtt_mean_ms=<ms>` in its long-standing place after
+the suspicion duration when it is present — and into the persisted
+`<data-dir>/events` file, for every event whose member answered a
+probe: a replayed `SUSPECTED` still shows how slow the peer's last
+answer was and the worst probe it ever answered before it went
+quiet — the one slow probe the mean hides — and a `DEAD` shows the
+same three values frozen at the death, since no new probe can be
+answered after the peer dies. The mean rode only on `SLOW`/`SLOWOK`
+events before 0.92.0; the last and worst are new. Self and a member
+that never answered a probe carry none of the three, never a
+fabricated zero, and a member already gone from the table when the
+event is recorded carries none either — a `DROPPED` writes the plain
+five fields. Old lines without the fields still load with no RTTs. The WATCH line buffer grew from 256 to 1024 bytes with it, and the persisted-log read buffer from 512 to 1024: the longest line — a FLAP for a peer that answered probes, with every trailing field frozen — runs past 256 bytes now, and the old buffer silently truncated it mid-field and swallowed the newline, gluing the next event onto the same line — caught by `tests/test_watch.sh`, whose DROPPED-on-LEAVE check failed on the glued line.
+Adding the trailing fields to every event line meant widening the
+`$`-anchored `EVENT`-line regexes in the shell tests to tolerate
+the optional new pair, as in 0.88.0 and 0.91.0. Covered by unit
+tests for the three values round-tripping on a `FLAP` event (last
+1 ms, mean 0 ms, worst 4 ms) through save/load and for old-format
+lines loading with no RTTs, and by `tests/test_rtt_watch.sh`, which
+checks the live `WATCH` `SUSPECTED` carries sane values (0 <= mean
+<= max and 0 <= last <= max), the `DEAD` carries the same three
+values frozen, the persisted file and a `WATCH FROM 0` replay carry
+the same values, no line for self carries a field, and the
+never-started peer's `SUSPECTED` carries none.
+
 ## Seed-rejoin count
 
 The seed-rejoin retry is silent unless you read the log: a node
@@ -4574,3 +4619,4 @@ Done in 0.50.0.
 - ~~Gossip-stall alert: when an ALIVE member's last-gossip age — how long since this node last received a GOSSIP, SYNC or JOIN datagram from it — rises above a configurable threshold (`--gossip-stall-ms`, 0 disables it), the node logs one `STALL <id> age=<n>ms threshold=<t>ms` line per stall episode, records one `STALL` event on the `WATCH` stream (carrying the age as a trailing ` last_gossip_ms=<ms>`, frozen at the crossing, persisted in `<data-dir>/events` and replayable), and reports the peer as `"gossip_stall":true` in `JSON` with a `gossip_stall_peers` count in `METRICS` and `JSON` and a `pulse_gossip_stall_peers` gauge in `PROMETHEUS` — so a peer that answers probes but stopped gossiping is visible while it is still ALIVE, instead of only when it is suspected (which never happens for a peer that keeps answering); each member also carries `"last_gossip_ms"` in `JSON` (how long since gossip arrived from it, `null` for self and for a peer never heard gossiping from), and when gossip from the peer arrives again the node logs one `STALLOK <id> age=<n>ms threshold=<t>ms` line and records one `STALLOK` event carrying the age when gossip resumed, so the recovery is visible too instead of the flag silently clearing; the threshold is a strict greater-than, only ALIVE peers count, self and a peer never heard gossiping from are never stalled, SUSPECT/DEAD peers are not stalled but keep their age, and the warning re-arms only when gossip arrives again; the STALL event carries the new field only on STALL/STALLOK lines, so no existing event-line regex needed widening; covered by unit tests for the predicate (threshold edge, disabled, never gossiped, SUSPECT/DEAD not stalled, direct contact not clearing the age, the count excluding self) and the `STALL`/`STALLOK` word parse and ALIVE state and the age round-trip through save/load, and an integration test that drives a Python stand-in peer through a quiet-then-gossiping cycle twice and checks the single log line and event, the flag and age while ALIVE, the counts and gauges, the clearing on recovery, and the persisted file and replay.~~ Done in 0.89.0.
 - ~~Time since last gossip per member: the age `JSON` already reports as `last_gossip_ms` (0.89.0) now also rides in the text protocol — one `LASTGOSSIP <id> <ms>` line per member heard gossiping from in `METRICS`, after the `LASTSEEN` lines — and in `PROMETHEUS` as a `pulse_member_last_gossip_ms` gauge sample per member heard gossiping from, under the same rule as the last-seen line and gauge — self and a peer never heard gossiping from have no line or sample, a value of 0 is never fabricated, and a DEAD member keeps its line and gauge sample until GC, the age growing — so a text-protocol consumer or a scraper can see a peer that stopped gossiping while it still answers probes, before the STALL warning fires, instead of only the `gossip_stall_peers` count; covered by unit tests for the exact canned lines in `METRICS` and `PROMETHEUS` (the two heard-gossiping-from peers, self and the never-heard-gossiping-from peer absent, and the 64th member rendering in the growth test) and an integration test that checks all three surfaces for a live peer, self, and a never-started peer, that the `LASTGOSSIP` lines ride after the `LASTSEEN` lines and before the `RTT` lines, and that the age grows while a crashed peer sits SUSPECT.~~ Done in 0.90.0.
 - ~~Last-gossip age in the event log: the age `JSON` already reports as `last_gossip_ms` (0.89.0) and `METRICS` / `PROMETHEUS` already carry per member (0.90.0) is now also frozen onto every `WATCH` `EVENT` line — a trailing ` last_gossip_ms=<ms>` after the ` probe_rate_hist` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member was heard gossiping from, not just a `STALL` or `STALLOK` event — so a replayed `SUSPECTED` still shows how gossip-quiet the peer was when it was suspected and a `DEAD` shows a larger age than the `SUSPECTED` before it; self, a member never heard gossiping from, and a member already gone from the table carry no field, never a fabricated zero, and old-format lines without the field still load with no age; adding the trailing field to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new field, as in 0.88.0; covered by unit tests for the age round-trip on a `FLAP` event through save/load and for old-format lines loading with no age, and an integration test that checks the live `WATCH` `SUSPECTED` carries a frozen age, the persisted file and a `WATCH FROM 0` replay carry the same event with the same frozen age, no line for self carries a field, and the never-started peer's `DEAD` carries none.~~ Done in 0.91.0.
+- ~~Probe RTT in the event log: the last, mean and worst probe RTT `JSON` already reports as `rtt_ms` / `rtt_mean_ms` / `rtt_max_ms` (0.21.0/0.63.0/0.65.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` rtt_ms=<ms> rtt_max_ms=<ms>` after the ` last_gossip_ms` field when it is present, and ` rtt_mean_ms=<ms>` in its long-standing place after the suspicion duration — and into the persisted `<data-dir>/events` file, for every event whose member answered a probe, not just a `SLOW` or `SLOWOK` event for the mean — so a replayed `SUSPECTED` still shows how slow the peer's last answer was and the worst probe it ever answered before it went quiet, the one slow probe the mean hides, and a `DEAD` shows the same three values frozen at the death; self, a member that never answered a probe, and a member already gone from the table carry none of the three, never a fabricated zero, and old-format lines without the fields still load with no RTTs; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0 and 0.91.0; covered by unit tests for the three values round-tripping on a `FLAP` event (last 1 ms, mean 0 ms, worst 4 ms) through save/load and for old-format lines loading with no RTTs, and an integration test that checks the live `WATCH` `SUSPECTED` carries sane values, the `DEAD` carries the same three values frozen, the persisted file and a `WATCH FROM 0` replay carry the same values, no line for self carries a field, and the never-started peer's `SUSPECTED` carries none; the WATCH line buffer grew from 256 to 1024 bytes with it, and the persisted-log read buffer from 512 to 1024, since the longest line — a FLAP with every field frozen — runs past 256 now and the old buffer silently truncated it mid-field and swallowed the newline, caught by `tests/test_watch.sh`.~~ Done in 0.92.0.
