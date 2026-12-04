@@ -274,7 +274,7 @@ fi
 # on it: below the 0.5 threshold — the window had slid that far
 # when the threshold was crossed — and the probe counts show how
 # many probes went unanswered.
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ LOWRATE 127\.0\.0\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=0\.[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ LOWRATE 127\.0\.0\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=0\.[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams a LOWRATE event with a probe_rate"
 else
     note fail "WATCH streams a LOWRATE event with a probe_rate"
@@ -376,7 +376,7 @@ fi
 
 # 4. The persisted event log carries the same LOWRATE line as the
 # WATCH stream did: the warning survives a restart and a replay.
-if wait_for "$TMP/n1/events" "LOWRATE 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$LOWRATE_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "LOWRATE 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$LOWRATE_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same LOWRATE line ($LOWRATE_RATE)"
 else
     note fail "persisted events file carries the same LOWRATE line ($LOWRATE_RATE)"
@@ -385,7 +385,7 @@ fi
 
 # A replay from the start shows the LOWRATE event too.
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18351" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ LOWRATE 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$LOWRATE_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ LOWRATE 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$LOWRATE_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the LOWRATE event with the same rate"
 else
     note fail "replayed WATCH shows the LOWRATE event with the same rate"
@@ -417,7 +417,7 @@ fi
 # rate frozen on it: at or above the 0.5 threshold — the window
 # had climbed that far when the episode ended — and the probe
 # counts show how many probes were answered again.
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ RATEOK 127\.0\.0\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=[0-9.]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?$' 15; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ RATEOK 127\.0\.0\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=[0-9.]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?$' 15; then
     note ok "WATCH streams a RATEOK event with a probe_rate"
 else
     note fail "WATCH streams a RATEOK event with a probe_rate"
@@ -473,7 +473,7 @@ fi
 
 # The persisted event log carries the same RATEOK line as the
 # WATCH stream did: the recovery survives a restart and a replay.
-if wait_for "$TMP/n1/events" "RATEOK 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$RATEOK_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "RATEOK 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$RATEOK_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same RATEOK line ($RATEOK_RATE)"
 else
     note fail "persisted events file carries the same RATEOK line ($RATEOK_RATE)"
@@ -482,7 +482,7 @@ fi
 
 # A replay from the start shows the RATEOK event too.
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18351" WATCH FROM 0 > "$TMP/watch3.out" 2>&1 & echo $! > "$TMP/watch3.pid")
-if wait_for "$TMP/watch3.out" "^EVENT [0-9]+ RATEOK 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$RATEOK_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?\$" 10; then
+if wait_for "$TMP/watch3.out" "^EVENT [0-9]+ RATEOK 127\\.0\\.0\\.1:17352 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=$RATEOK_RATE( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the RATEOK event with the same rate"
 else
     note fail "replayed WATCH shows the RATEOK event with the same rate"

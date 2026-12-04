@@ -10,6 +10,13 @@
 # it still answers probes — before the STALL warning even fires.
 # The values are read off the live control-plane replies and parsed,
 # not grepped from source.
+# Since 0.91.0 the same age is also frozen onto every WATCH EVENT
+# line — a trailing " last_gossip_ms=<ms>" after the
+# probe_rate_hist field when it is present — and into the persisted
+# <data-dir>/events file, for every event whose member was heard
+# gossiping from; self and a peer never heard gossiping from carry
+# no field, never a fabricated zero, and a replay shows the frozen
+# age, not a recomputed one.
 #  1. Two nodes start from one shared --peer-file (which also lists
 #     a third peer that never starts) and converge on alive=2, with
 #     a 10 s suspect timeout so the peer stays SUSPECT long enough
@@ -25,6 +32,11 @@
 #     last_gossip_ms keeps growing between two reads a second apart
 #     — the silence clock, not a frozen value — while the
 #     LASTGOSSIP line and the gauge sample stay present.
+#  4. The WATCH stream carries the SUSPECTED event for the crashed
+#     peer with a frozen last_gossip_ms, the persisted events file
+#     and a WATCH FROM 0 replay carry the same event with the same
+#     frozen age, no line for self carries a field, and the
+#     never-started peer's DEAD carries none.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,6 +50,8 @@ cleanup() {
     for f in "$TMP"/*.pid; do
         [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
     done
+    [ -f "$TMP/watch.pid" ] && kill "$(cat "$TMP/watch.pid")" 2>/dev/null
+    [ -f "$TMP/watch2.pid" ] && kill "$(cat "$TMP/watch2.pid")" 2>/dev/null
     sleep 0.2
     rm -rf "$TMP"
 }
@@ -78,6 +92,12 @@ for m in obj['members']:
 "
 }
 
+# event_gossip_age <file> <pattern>: print the last_gossip_ms of
+# the first EVENT line matching the pattern, or nothing.
+event_gossip_age() {
+    grep -E "$2" "$1" | head -n 1 | grep -o 'last_gossip_ms=[0-9]*' | cut -d= -f2
+}
+
 mkdir -p "$TMP/n1" "$TMP/n2"
 
 # Ports 17951-17952 (gossip) and 18951-18952 (control) so this test
@@ -89,7 +109,7 @@ cat > "$TMP/peers" <<'EOF'
 127.0.0.1:17959
 EOF
 
-(cd "$TMP/n1" && exec "$BIN" --port 17951 --peer-file "$TMP/peers" --control-port 18951 --suspect-timeout-ms 10000 --dead-retention 120 > "$TMP/n1.log" 2>&1 & echo $! > "$TMP/n1.pid")
+(cd "$TMP/n1" && exec "$BIN" --port 17951 --peer-file "$TMP/peers" --control-port 18951 --suspect-timeout-ms 10000 --dead-retention 120 --data-dir "$TMP/n1" > "$TMP/n1.log" 2>&1 & echo $! > "$TMP/n1.pid")
 (cd "$TMP/n2" && exec "$BIN" --port 17952 --peer-file "$TMP/peers" --control-port 18952 --suspect-timeout-ms 10000 --dead-retention 120 > "$TMP/n2.log" 2>&1 & echo $! > "$TMP/n2.pid")
 
 # 1. Both nodes converge from the peer file.
@@ -166,6 +186,16 @@ else
     ctl 18951 PROMETHEUS
 fi
 
+# Open the WATCH on node 1 in the background, before the kill:
+# the SUSPECTED for the crashed peer must arrive live (0.91.0).
+(timeout 120 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18951" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch.pid")
+if wait_for "$TMP/watch1.out" '^END$' 10; then
+    note ok "WATCH opens with snapshot and END"
+else
+    note fail "WATCH opens with snapshot and END"
+    cat "$TMP/watch1.out" 2>/dev/null
+fi
+
 # 3. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so
 # it sends no graceful-leave announcement and node 1 has to detect
 # the death through probing.
@@ -197,6 +227,69 @@ if [ -n "$METRICS_SUSPECT" ] && [ -n "$PROM_SUSPECT" ]; then
     note ok "METRICS and PROMETHEUS still carry the crashed peer's LASTGOSSIP line/sample while SUSPECT"
 else
     note fail "METRICS and PROMETHEUS still carry the crashed peer's LASTGOSSIP line/sample while SUSPECT (metrics '$METRICS_SUSPECT', prom '$PROM_SUSPECT')"
+fi
+
+# 4. The WATCH stream (0.91.0): every EVENT line for a member
+# heard gossiping from carries the frozen last-gossip age.
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17952 [0-9]+ [0-9]+ .* last_gossip_ms=[0-9]+$' 10; then
+    note ok "WATCH streams the SUSPECTED event with a frozen last_gossip_ms"
+else
+    note fail "WATCH streams the SUSPECTED event with a frozen last_gossip_ms"
+    grep '^EVENT' "$TMP/watch1.out" 2>/dev/null
+fi
+WATCH_AGE="$(event_gossip_age "$TMP/watch1.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17952 ')"
+
+# The persisted events file carries the same SUSPECTED line with
+# the same frozen age — the value survives a restart exactly as
+# the WATCH stream showed it.
+if wait_for "$TMP/n1/events" "^[0-9]+ SUSPECTED 127\.0\.0\.1:17952 [0-9]+ [0-9]+ .* last_gossip_ms=$WATCH_AGE\$" 10; then
+    note ok "persisted events file carries the SUSPECTED line with the same frozen last_gossip_ms ($WATCH_AGE ms)"
+else
+    note fail "persisted events file carries the SUSPECTED line with the same frozen last_gossip_ms (WATCH age '$WATCH_AGE')"
+    grep 'SUSPECTED 127.0.0.1:17952' "$TMP/n1/events" 2>/dev/null
+fi
+
+# A WATCH FROM 0 replay carries the same SUSPECTED line with the
+# same frozen age — a replay shows the age at the event, not a
+# recomputed one.
+(timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18951" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17952 [0-9]+ [0-9]+ .* last_gossip_ms=$WATCH_AGE\$" 10; then
+    note ok "WATCH FROM 0 replay carries the SUSPECTED line with the same frozen last_gossip_ms ($WATCH_AGE ms)"
+else
+    note fail "WATCH FROM 0 replay carries the SUSPECTED line with the same frozen last_gossip_ms (WATCH age '$WATCH_AGE')"
+    grep '^EVENT.*SUSPECTED 127.0.0.1:17952' "$TMP/watch2.out" 2>/dev/null
+fi
+
+# Self carries no field: no EVENT line for self in the replay or
+# the persisted file carries a last_gossip_ms — self never
+# gossips to itself, never a fabricated zero. (Self has no
+# JOINED event of its own: the peer-file add records JOINED for
+# the peers, not for self, so this is a guard over whatever self
+# lines exist rather than a count of them.)
+SELF_REPLAY_GOSSIP="$(grep '^EVENT [0-9]* .* 127\.0\.0\.1:17951 ' "$TMP/watch2.out" 2>/dev/null | grep -c 'last_gossip_ms=' || true)"
+SELF_FILE_GOSSIP="$(grep ' 127\.0\.0\.1:17951 ' "$TMP/n1/events" 2>/dev/null | grep -c 'last_gossip_ms=' || true)"
+if [ "$SELF_REPLAY_GOSSIP" = "0" ] && [ "$SELF_FILE_GOSSIP" = "0" ]; then
+    note ok "no EVENT line for self carries a last_gossip_ms, in the replay or the persisted file"
+else
+    note fail "no EVENT line for self carries a last_gossip_ms (replay '$SELF_REPLAY_GOSSIP', file '$SELF_FILE_GOSSIP')"
+    grep '^EVENT.*17951' "$TMP/watch2.out" 2>/dev/null; grep ' 127.0.0.1:17951 ' "$TMP/n1/events" 2>/dev/null
+fi
+
+# The never-started peer carries no field either: its DEAD event
+# — it is swept to DEAD on the probe timeout with nothing ever
+# heard gossiping from — has no last_gossip_ms, never a
+# fabricated zero.
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ DEAD 127\.0\.0\.1:17959 ' 20; then
+    NEVER_GOSSIP="$(grep '^EVENT [0-9]* DEAD 127\.0\.0\.1:17959 ' "$TMP/watch1.out" 2>/dev/null | grep -c 'last_gossip_ms=' || true)"
+    if [ "$NEVER_GOSSIP" = "0" ]; then
+        note ok "DEAD for the never-started peer carries no last_gossip_ms"
+    else
+        note fail "DEAD for the never-started peer carries no last_gossip_ms (found '$NEVER_GOSSIP' line(s) with a field)"
+        grep '^EVENT.*DEAD 127.0.0.1:17959' "$TMP/watch1.out" 2>/dev/null
+    fi
+else
+    note fail "DEAD for the never-started peer arrives on the WATCH stream"
+    grep '^EVENT' "$TMP/watch1.out" 2>/dev/null
 fi
 
 echo "test_last_gossip: $PASS passed, $FAIL failed"

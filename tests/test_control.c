@@ -1020,13 +1020,18 @@ static void test_event_log(void) {
      * the completion — latest 0.96, minimum 0.80 over 6
      * samples — round-trip with it too, so a restart restores
      * whether the peer's tail was slow and how low its rate
-     * had ever been when the cycle completed. */
+     * had ever been when the cycle completed. The last-gossip
+     * age at the completion (0.91.0) — 875 ms since gossip
+     * arrived from the member — round-trips with it too: a
+     * FLAP is no longer a STALL-only carrier, every event for
+     * a heard-gossiping-from member freezes the age. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
-        pulse_event_record_rtt_hist(&saved, PULSE_EVENT_FLAP,
-                                    "127.0.0.1:17904", 1, 1700000313,
-                                    -1, 5, 71, 68, -1, -1, -1, 2, 3,
-                                    120, 118, hist, 0.96, 0.80, 6);
+        pulse_event_record_last_gossip(&saved, PULSE_EVENT_FLAP,
+                                       "127.0.0.1:17904", 1, 1700000313,
+                                       -1, 5, 71, 68, -1, -1, -1, 2, 3,
+                                       120, 118, hist, 0.96, 0.80, 6,
+                                       875);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1060,6 +1065,11 @@ static void test_event_log(void) {
     CHECK(ev.seq == 1 && ev.type == PULSE_EVENT_JOINED &&
           strcmp(ev.id, "127.0.0.1:17904") == 0 &&
           ev.incarnation == 1 && ev.unix_ts == 1700000300);
+    /* The JOINED event was recorded with the plain five fields,
+     * before 0.91.0 froze the age onto every event, so it loads
+     * with no last-gossip age: a line without the field carries
+     * none, never a fabricated zero. */
+    CHECK(ev.last_gossip_ms == -1);
     CHECK(pulse_event_wait(&restored, 1, &ev, 20) == 1);
     CHECK(ev.seq == 2 && ev.type == PULSE_EVENT_SUSPECTED);
     CHECK(pulse_event_wait(&restored, 2, &ev, 20) == 1);
@@ -1240,10 +1250,12 @@ static void test_event_log(void) {
     CHECK(ev.probe_rate_hist_latest == 0.96);
     CHECK(ev.probe_rate_hist_min == 0.80);
     CHECK(ev.probe_rate_hist_samples == 6);
-    /* The FLAP event was recorded before 0.89.0, so it loads
-     * with no last-gossip age: a line without the field carries
-     * none, never a fabricated zero. */
-    CHECK(ev.last_gossip_ms == -1);
+    /* The FLAP event recorded after it comes back with the
+     * last-gossip age at the completion (0.91.0): a FLAP for a
+     * heard-gossiping-from member freezes the age like every
+     * other event now does — 875 ms since gossip arrived —
+     * not just a STALL or STALLOK. */
+    CHECK(ev.last_gossip_ms == 875);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);

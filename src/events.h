@@ -293,17 +293,20 @@ typedef struct {
     double probe_rate_hist_latest;
     double probe_rate_hist_min;
     int64_t probe_rate_hist_samples;
-    /* Last-gossip age at record time (0.89.0): the ms since this
-     * node last received a GOSSIP, SYNC or JOIN datagram from
-     * the member when the event was recorded — the same value
-     * JSON reports as "last_gossip_ms", frozen at the event
-     * instead of recomputed at replay time, so a replayed STALL
-     * event still shows how long the peer had been silent
-     * before the threshold was crossed, and a replayed STALLOK
-     * event still shows how recently gossip had resumed when
-     * the episode ended. Carried only on a STALL or STALLOK
-     * event: every other event has no gossip silence to
-     * report. -1 when the member was never heard gossiping
+    /* Last-gossip age at record time (0.89.0, every event
+     * since 0.91.0): the ms since this node last received a
+     * GOSSIP, SYNC or JOIN datagram from the member when the
+     * event was recorded — the same value JSON reports as
+     * "last_gossip_ms", frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how long the peer had been gossip-quiet when
+     * it was suspected, a replayed STALL event still shows how
+     * long the peer had been silent before the threshold was
+     * crossed, and a replayed STALLOK event still shows how
+     * recently gossip had resumed when the episode ended.
+     * Carried on every event whose member was heard gossiping
+     * from; a STALL or STALLOK was the only carrier before
+     * 0.91.0. -1 when the member was never heard gossiping
      * from, for self (it never gossips to itself), or when the
      * member had already left the table when the event was
      * recorded: an absent value, never a fabricated zero. A
@@ -616,10 +619,13 @@ uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
  * same value JSON reports as "last_gossip_ms" — or -1 when the
  * member was never heard gossiping from, is self, or had already
  * left the table when the event was recorded. It is frozen at
- * the event: a replayed STALL event still shows how long the
- * peer had been silent when the threshold was crossed, and a
- * replayed STALLOK event still shows how recently gossip had
- * resumed when the episode ended. */
+ * the event: a replayed SUSPECTED event still shows how long
+ * the peer had been gossip-quiet when it was suspected, a
+ * replayed STALL event still shows how long the peer had been
+ * silent when the threshold was crossed, and a replayed STALLOK
+ * event still shows how recently gossip had resumed when the
+ * episode ended. Before 0.91.0 only a STALL or STALLOK event
+ * carried one. */
 uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
                                         pulse_event_type_t type,
                                         const char *id,
@@ -669,8 +675,10 @@ uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
  * " probe_rate_hist=<latest> <min> <samples>" on an event whose
  * member had at least one sampled probe rate — 0.88.0, after
  * the rtt_hist when it is present — and a trailing
- * " last_gossip_ms=<ms>" on a STALL event — 0.89.0, or a STALLOK
- * event, after the probe_rate_hist when it is present),
+ * " last_gossip_ms=<ms>" on an event whose member was heard
+ * gossiping from — 0.89.0 for a STALL or STALLOK event, every
+ * event since 0.91.0, after the probe_rate_hist when it is
+ * present),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -716,8 +724,9 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * written before 0.88.0, or any event whose member was never
  * probed — loads with latest, minimum and samples all -1; a line
  * without the trailing " last_gossip_ms=<ms>" — written before
- * 0.89.0, or any event that is not a STALL or STALLOK event —
- * loads with last_gossip_ms -1; the
+ * 0.89.0, or before 0.91.0 for an event that is not a STALL or
+ * STALLOK event, or any event whose member was never heard
+ * gossiping from — loads with last_gossip_ms -1; the
  * trailing fields are
  * parsed independently, so any of them may be present without
  * the others. */

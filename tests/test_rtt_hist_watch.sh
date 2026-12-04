@@ -126,7 +126,7 @@ fi
 # away, never SUSPECTing it, so no RTT history would accumulate
 # on the SUSPECTED event.
 kill -9 "$(cat "$TMP/n2.pid")"
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17367 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9,]+\] probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17367 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9,]+\] probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+( last_gossip_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams SUSPECTED with rtt_hist and probe_rate_hist"
 else
     note fail "WATCH streams SUSPECTED with rtt_hist and probe_rate_hist"
@@ -158,7 +158,7 @@ fi
 # 16-sample window, so an old low sample ages out and the minimum
 # can rise again — the summary is frozen at each event, but the
 # window behind it keeps sliding.
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ DEAD 127\.0\.0\.1:17367 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9,]+\] probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ DEAD 127\.0\.0\.1:17367 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9,]+\] probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+( last_gossip_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams DEAD with rtt_hist and probe_rate_hist"
 else
     note fail "WATCH streams DEAD with rtt_hist and probe_rate_hist"

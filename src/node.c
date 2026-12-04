@@ -521,20 +521,25 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     double probe_rate_hist_latest = -1;
     double probe_rate_hist_min = -1;
     int64_t probe_rate_hist_samples = -1;
-    /* Last-gossip age at record time (0.89.0): the ms since this
-     * node last received a GOSSIP, SYNC or JOIN datagram from
-     * the member when the event was recorded — the same value
-     * JSON reports as "last_gossip_ms", frozen at the event
-     * instead of recomputed at replay time, so a replayed STALL
-     * event still shows how long the peer had been silent when
-     * the threshold was crossed, and a replayed STALLOK event
-     * still shows how recently gossip had resumed when the
-     * episode ended. Carried only on a STALL or STALLOK event:
-     * every other event has no gossip silence to report. Self
-     * never gossips to itself and a member never heard
-     * gossiping from, or already gone from the table when the
-     * event is recorded, has none: -1, never a fabricated
-     * zero. */
+    /* Last-gossip age at record time (0.89.0, every event
+     * since 0.91.0): the ms since this node last received a
+     * GOSSIP, SYNC or JOIN datagram from the member when the
+     * event was recorded — the same value JSON reports as
+     * "last_gossip_ms", frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how long the peer had been gossip-quiet when
+     * it was suspected, and a replayed STALL event still shows
+     * how long the peer had been silent when the threshold was
+     * crossed, and a replayed STALLOK event still shows how
+     * recently gossip had resumed when the episode ended.
+     * Carried on every event whose member was heard gossiping
+     * from: a STALL or STALLOK was the only carrier before
+     * 0.91.0 because only the stall episode had a silence to
+     * report, but any event is worth dating against the last
+     * gossip heard. Self never gossips to itself and a member
+     * never heard gossiping from, or already gone from the
+     * table when the event is recorded, has none: -1, never a
+     * fabricated zero. */
     int64_t last_gossip_age = -1;
     if (strcmp(id, g_self_id) != 0) {
         int64_t now = pulse_now_ms();
@@ -577,9 +582,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 flap_count = m->flap_count;
                 flaps_10m = member_flaps_recent(m, now);
             }
-            if (type == PULSE_EVENT_STALL ||
-                type == PULSE_EVENT_STALLOK)
-                last_gossip_age = member_last_gossip_age_ms(m, now);
+            /* Every event (0.91.0): the age is frozen on the
+             * event whatever its type, so a SUSPECTED, DEAD or
+             * JOINED for a heard-gossiping-from peer carries it
+             * too — the STALL/STALLOK-only gate from 0.89.0 is
+             * gone. A member never heard gossiping from still
+             * yields -1 from member_last_gossip_age_ms, never a
+             * fabricated zero. */
+            last_gossip_age = member_last_gossip_age_ms(m, now);
         }
         pthread_mutex_unlock(&g_lock);
     }
@@ -640,11 +650,12 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * had at least one sampled probe rate (0.88.0) carries
          * its probe-rate history summary as trailing
          * " probe_rate_hist=<latest> <min> <samples>", after
-         * the rtt_hist when it is present — and a STALL event
-         * (0.89.0) — or a STALLOK event — carries its
+         * the rtt_hist when it is present — and an event whose
+         * member was heard gossiping from (0.91.0) carries its
          * last-gossip age as a trailing
          * " last_gossip_ms=<ms>", after the probe_rate_hist
-         * when it is present — so all twelve
+         * when it is present — a STALL or STALLOK was the only
+         * carrier before 0.91.0 — so all twelve
          * values survive a restart and a replay exactly as the
          * WATCH stream shows them; an event with none writes
          * the plain five fields. */

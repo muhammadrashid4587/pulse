@@ -3579,16 +3579,21 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * frozen at the event so a replay still shows how
              * low the rate had ever been — after the rtt_hist
              * field when it is present; a member never probed
-             * carries none. Last-gossip age (0.89.0): a STALL
-             * event carries the ms since this node last received
-             * gossip from the member when the threshold was
-             * crossed, as a trailing " last_gossip_ms=<ms>" —
+             * carries none. Last-gossip age (0.89.0, every event
+             * since 0.91.0): an event whose member was heard
+             * gossiping from carries the ms since this node last
+             * received gossip from the member when the event was
+             * recorded, as a trailing " last_gossip_ms=<ms>" —
              * the same value JSON reports as "last_gossip_ms",
              * frozen at the event so a replay still shows how
              * long the peer had been silent — after the
-             * probe_rate_hist field when it is present; a
-             * STALLOK event carries the same field with the age
-             * when gossip resumed; no other event carries one. */
+             * probe_rate_hist field when it is present; a STALL
+             * event carries the age when the threshold was
+             * crossed and a STALLOK event the age when gossip
+             * resumed, but a SUSPECTED or DEAD carries it too —
+             * a STALL or STALLOK was the only carrier before
+             * 0.91.0. Self and a member never heard gossiping
+             * from carry none, never a fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,

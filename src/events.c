@@ -451,15 +451,15 @@ uint64_t pulse_event_record_last_gossip(pulse_event_log_t *log,
  * " probe_rate_hist=<latest> <min> <samples>" — the latest and
  * minimum sampled windowed probe success rates and how many
  * samples the window holds, when the event was recorded —
- * after the rtt_hist when it is present; and a STALL event
- * (0.89.0) — or a STALLOK event — carries a trailing
+ * after the rtt_hist when it is present; and an event whose
+ * member was heard gossiping from (0.89.0 for a STALL or
+ * STALLOK event, every event since 0.91.0) carries a trailing
  * " last_gossip_ms=<ms>" — the ms since this node last received
- * gossip from the member when the threshold was crossed, or
- * when gossip resumed — after the probe_rate_hist when it is
- * present; the loader accepts lines
- * with any of the trailing fields, or none of them. An event
- * with none writes the plain five fields, so existing consumers
- * see byte-identical lines. */
+ * gossip from the member when the event was recorded — after
+ * the probe_rate_hist when it is present; the loader accepts
+ * lines with any of the trailing fields, or none of them. An
+ * event with none writes the plain five fields, so existing
+ * consumers see byte-identical lines. */
 
 int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
     /* Snapshot the held events in sequence order under the lock,
@@ -597,14 +597,16 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * member had at least one sampled probe rate carries a
          * trailing " probe_rate_hist=<latest> <min> <samples>"
          * (0.88.0) — after the rtt_hist when it is present, and
-         * a STALL event carries a trailing " last_gossip_ms=<ms>"
-         * (0.89.0) — or a STALLOK event — after the probe-rate
-         * history summary when it is present.
+         * an event whose member was heard gossiping from
+         * carries a trailing " last_gossip_ms=<ms>"
+         * (0.89.0 for a STALL or STALLOK event, every event
+         * since 0.91.0) — after the probe-rate history summary
+         * when it is present.
          * The fields are parsed independently — any of them may
          * be present without the others — so a line without one,
          * or without all five (written before 0.60.0/0.61.0/
          * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
-         * 0.88.0/0.89.0, or an event with nothing measured),
+         * 0.88.0/0.89.0/0.91.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -706,15 +708,17 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                 probe_rate_hist_samples = (int64_t)n;
             }
         }
-        /* A STALL event carries a trailing
-         * " last_gossip_ms=<ms>" (0.89.0) — or a STALLOK event —
-         * after the probe-rate history summary when it is
-         * present: the ms since this node last received gossip
-         * from the member when the threshold was crossed, or
-         * when gossip resumed. Parsed independently like the
-         * other trailing fields, so a line without one — written
-         * before 0.89.0, or any event that is not a STALL or
-         * STALLOK event — loads with last_gossip_ms -1. */
+        /* An event whose member was heard gossiping from
+         * carries a trailing " last_gossip_ms=<ms>" (0.89.0
+         * for a STALL or STALLOK event, every event since
+         * 0.91.0) — after the probe-rate history summary when
+         * it is present: the ms since this node last received
+         * gossip from the member when the event was recorded.
+         * Parsed independently like the other trailing fields,
+         * so a line without one — written before 0.89.0, or
+         * before 0.91.0 for an event that is not a STALL or
+         * STALLOK event, or any event whose member was never
+         * heard gossiping from — loads with last_gossip_ms -1. */
         int64_t last_gossip_ms = -1;
         const char *gossip_at = strstr(line, " last_gossip_ms=");
         if (gossip_at) {

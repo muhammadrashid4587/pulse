@@ -150,13 +150,13 @@ else
     note fail "node 1 logs ALIVE with the suspicion duration"
     grep ' ALIVE ' "$TMP/n1.log" 2>/dev/null
 fi
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams a REVIVED event with suspect_ms"
 else
     note fail "WATCH streams a REVIVED event with suspect_ms"
     grep '^EVENT' "$TMP/watch1.out" 2>/dev/null
 fi
-if wait_for "$TMP/n1/events" 'REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?$' 10; then
+if wait_for "$TMP/n1/events" 'REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?$' 10; then
     note ok "persisted events file carries the same REVIVED line"
 else
     note fail "persisted events file carries the same REVIVED line"
