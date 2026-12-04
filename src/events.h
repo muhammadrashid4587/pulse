@@ -198,34 +198,40 @@ typedef struct {
      * duration when it is present, and the persisted log carries
      * the same trailing field. */
     int64_t rtt_mean_ms;
-    /* Flap count at record time (0.76.0): how many of the
-     * member's completed flap cycles fall inside the recent
-     * window when the event was recorded — the same value JSON
-     * reports as "flaps_10m" and METRICS as the recent number
-     * on a FLAP line, frozen at the event instead of recomputed
-     * at replay time, so a replayed FLAPRATE event still shows
-     * how fast the peer was flapping when the threshold was
-     * crossed, and a replayed FLAPOK event still shows how far
-     * the count had fallen when the episode ended. Carried
-     * only on a FLAPRATE or FLAPOK event: every other event has
-     * no flap count to report. -1 when the member never
-     * flapped, for self (it never suspects itself), or when
-     * the member had already left the table when the event was
-     * recorded: an absent value, never a fabricated zero. A
-     * WATCH consumer reads it as a trailing " flaps_10m=<n>"
-     * on the EVENT line, after the mean probe RTT when it is
-     * present, and the persisted log carries the same trailing
-     * field. */
+    /* Flap count at record time (0.76.0, every event since
+     * 0.93.0): how many of the member's completed flap cycles
+     * fall inside the recent window when the event was recorded
+     * — the same value JSON reports as "flaps_10m" and METRICS
+     * as the recent number on a FLAP line, frozen at the event
+     * instead of recomputed at replay time, so a replayed
+     * FLAPRATE event still shows how fast the peer was flapping
+     * when the threshold was crossed, a replayed FLAPOK event
+     * still shows how far the count had fallen when the episode
+     * ended, and a replayed SUSPECTED, DEAD or REVIVED still
+     * shows how often the peer had flapped when the transition
+     * happened. Carried on every event whose member has flapped
+     * at least once: only a FLAPRATE or FLAPOK event carried
+     * one before 0.93.0. -1 when the member never flapped, for
+     * self (it never suspects itself), or when the member had
+     * already left the table when the event was recorded: an
+     * absent value, never a fabricated zero. A WATCH consumer
+     * reads it as a trailing " flaps_10m=<n>" on the EVENT line,
+     * after the mean probe RTT when it is present, and the
+     * persisted log carries the same trailing field. */
     int64_t flaps_10m;
-    /* Lifetime flap count at record time (0.79.0): how many flap
-     * cycles the member has completed in total when the event was
-     * recorded — the same value JSON reports as "flap_count" and
-     * METRICS as the lifetime number on a FLAP line, frozen at
-     * the event instead of recomputed at replay time, so a
-     * replayed FLAP event still shows which flap this was — the
-     * first, the third — instead of only that one happened.
-     * Carried only on a FLAP event: every other event has no
-     * completed cycle to count. -1 when the member never
+    /* Lifetime flap count at record time (0.79.0, every event
+     * since 0.93.0): how many flap cycles the member has
+     * completed in total when the event was recorded — the same
+     * value JSON reports as "flap_count" and METRICS as the
+     * lifetime number on a FLAP line, frozen at the event
+     * instead of recomputed at replay time, so a replayed FLAP
+     * event still shows which flap this was — the first, the
+     * third — instead of only that one happened, and a replayed
+     * SUSPECTED, DEAD or REVIVED still shows how many flaps the
+     * peer had completed when the transition happened. Carried
+     * on every event whose member has flapped at least once,
+     * next to the recent count above: only a FLAP event
+     * carried one before 0.93.0. -1 when the member never
      * flapped, for self (it never suspects itself), or when the
      * member had already left the table when the event was
      * recorded: an absent value, never a fabricated zero. A
@@ -541,14 +547,17 @@ uint64_t pulse_event_record_rtt_mean_ms(pulse_event_log_t *log,
  * record time (0.76.0): the caller passes how many of the
  * member's completed flap cycles fall inside the last 10
  * minutes when the event was recorded — the same value JSON
- * reports as "flaps_10m" — or -1 when the event is not a
- * FLAPRATE or FLAPOK event (which are the only events a flap
- * count is measured for). The count is frozen at the event: a
- * replayed FLAPRATE event still shows how fast the peer was
- * flapping when the threshold was crossed, and a replayed
- * FLAPOK event still shows how far the count had fallen when
- * the episode ended. The lifetime flap count is -1: no
- * lifetime count was measured for this event. */
+ * reports as "flaps_10m" — or -1 when the member never
+ * flapped, is self, or had already left the table when the
+ * event was recorded. Since 0.93.0 the count is measured for
+ * every event whose member has flapped at least once, not just
+ * for a FLAPRATE or FLAPOK event — a SUSPECTED, DEAD or REVIVED
+ * for a peer that has flapped carries it too. The count is
+ * frozen at the event: a replayed FLAPRATE event still shows
+ * how fast the peer was flapping when the threshold was
+ * crossed, and a replayed FLAPOK event still shows how far the
+ * count had fallen when the episode ended. The lifetime flap
+ * count is -1: no lifetime count was measured for this event. */
 uint64_t pulse_event_record_flap_rate(pulse_event_log_t *log,
                                       pulse_event_type_t type,
                                       const char *id,
@@ -579,7 +588,10 @@ uint64_t pulse_event_record_flap_rate(pulse_event_log_t *log,
  * event: a replayed SUSPECTED event still shows how much traffic
  * the pair had exchanged before the peer went quiet, and a DEAD
  * event shows totals that kept climbing while the peer sat
- * SUSPECT. */
+ * SUSPECT. (The flap counts this function also carries ride on
+ * every event whose member has flapped at least once since
+ * 0.93.0, not just on a FLAPRATE, FLAPOK or FLAP event — see
+ * pulse_event_record_flap_rate.) */
 uint64_t pulse_event_record_traffic(pulse_event_log_t *log,
                                     pulse_event_type_t type,
                                     const char *id,
@@ -738,10 +750,10 @@ uint64_t pulse_event_record_rtt(pulse_event_log_t *log,
  * probe rate when it is present — and a trailing
  * " rtt_mean_ms=<ms>" on a SLOW event — 0.73.0, or a SLOWOK event,
  * after the suspicion duration when it is present — and a trailing
- * " flaps_10m=<n>" on a FLAPRATE event — 0.76.0, or a FLAPOK event,
- * after the mean probe RTT when it is present — and a trailing
- * " flap_count=<n>" on a FLAP event — 0.79.0, after the
- * flaps_10m when it is present — and a trailing
+ * " flaps_10m=<n> flap_count=<n>" on an event whose member had
+ * flapped at least once — 0.76.0 for a FLAPRATE event, 0.79.0
+ * for a FLAP event, every event since 0.93.0, after the mean
+ * probe RTT when it is present — and a trailing
  * " traffic_sent=<n> traffic_recv=<n>" on an event whose member
  * had exchanged gossip traffic with this node — 0.87.0, after
  * the flap_count when it is present — and a trailing
@@ -790,11 +802,11 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * " rtt_mean_ms=<ms>" — written before 0.73.0, or before
  * 0.92.0 for an event that is not a SLOW or SLOWOK event, or
  * any event whose member never answered a probe — loads with
- * rtt_mean_ms -1; a line without the trailing " flaps_10m=<n>" — written
- * before 0.76.0, or any event that is not a FLAPRATE or FLAPOK
- * event — loads with flaps_10m -1; a line without the trailing
- * " flap_count=<n>" — written before 0.79.0, or any event that
- * is not a FLAP event — loads with flap_count -1; a line without
+ * rtt_mean_ms -1; a line without the trailing " flaps_10m=<n>"
+ * or " flap_count=<n>" — written before 0.76.0, or before
+ * 0.93.0 for an event that is not a FLAPRATE, FLAPOK or FLAP
+ * event, or any event whose member never flapped — loads with
+ * both -1; a line without
  * the trailing " traffic_sent=<n> traffic_recv=<n>" — written
  * before 0.87.0, or any event whose member never exchanged
  * gossip traffic with this node — loads with both totals -1; a

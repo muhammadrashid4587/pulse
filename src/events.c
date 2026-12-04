@@ -467,15 +467,15 @@ uint64_t pulse_event_record_rtt(pulse_event_log_t *log,
  * — or a SLOWOK event — carries a trailing " rtt_mean_ms=<ms>"
  * — the peer's mean probe RTT when the threshold was crossed,
  * or when the mean recovered to it — after the suspicion
- * duration when it is present; and a FLAPRATE event (0.76.0)
- * — or a FLAPOK event — carries a trailing " flaps_10m=<n>"
- * — how many of the peer's flap cycles fall inside the recent
- * window when the threshold was crossed, or when the count
- * fell back below it — after the mean probe RTT when it is
- * present; and a FLAP event (0.79.0) carries a trailing
- * " flap_count=<n>" — how many flap cycles the peer has
- * completed in total when the cycle completed — after the
- * flaps_10m when it is present; and an event whose member had
+ * duration when it is present; and an event whose member had
+ * flapped at least once (0.93.0) carries trailing
+ * " flaps_10m=<n> flap_count=<n>" — how many of the peer's flap
+ * cycles fall inside the recent window and how many it has
+ * completed in total when the event was recorded — after the mean
+ * probe RTT when it is present: a FLAPRATE event (0.76.0) — or a
+ * FLAPOK event — carried only the recent count, and a FLAP event
+ * (0.79.0) carried both, before 0.93.0, when the counts joined
+ * every event whose member has flapped; and an event whose member had
  * exchanged gossip traffic with this node (0.87.0) carries a
  * trailing " traffic_sent=<n> traffic_recv=<n>" — how many
  * gossip-protocol messages this node had sent the member and
@@ -636,12 +636,12 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * when it is present, and a SLOW event carries a
          * trailing " rtt_mean_ms=<ms>" (0.73.0) — or a SLOWOK
          * event — after the suspicion duration when it is
-         * present, and a FLAPRATE event carries a trailing
-         * " flaps_10m=<n>" (0.76.0) — or a FLAPOK event —
-         * after the mean probe RTT when it is present, and a
-         * FLAP event carries a trailing " flap_count=<n>"
-         * (0.79.0) — after the flaps_10m when it is present, and
-         * an event whose member had exchanged gossip traffic
+         * present, and an event whose member had flapped at
+         * least once carries trailing
+         * " flaps_10m=<n> flap_count=<n>" (0.76.0 for a FLAPRATE
+         * event, 0.79.0 for a FLAP event, every event since
+         * 0.93.0) — after the mean probe RTT when it is present,
+         * and an event whose member had exchanged gossip traffic
          * with this node carries a trailing
          * " traffic_sent=<n> traffic_recv=<n>" (0.87.0) —
          * after the flap_count when it is present, and an event
@@ -663,7 +663,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * be present without the others — so a line without one,
          * or without all five (written before 0.60.0/0.61.0/
          * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
-         * 0.88.0/0.89.0/0.91.0/0.92.0, or an event with nothing measured),
+         * 0.88.0/0.89.0/0.91.0/0.92.0/0.93.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;

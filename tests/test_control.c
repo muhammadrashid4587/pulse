@@ -1504,11 +1504,13 @@ static void test_event_log(void) {
                 "last_seen_ms=1 probes_sent=41 probes_answered=40 "
                 "rtt_mean_ms=4\n");
         /* A FLAPRATE event line (0.76.0) loads as FLAPRATE with
-         * its flap count and probe counts and no phi. */
+         * its flap count and probe counts and no phi — and since
+         * 0.93.0 it carries the lifetime count too, like every
+         * event for a member that has flapped. */
         fprintf(mf,
                 "16 FLAPRATE 127.0.0.1:17905 2 1700000409 "
                 "last_seen_ms=3 probes_sent=51 probes_answered=44 "
-                "flaps_10m=5\n");
+                "flaps_10m=5 flap_count=7\n");
         /* A FLAP event line (0.79.0) loads as FLAP with its
          * lifetime and recent flap counts and probe counts and
          * no phi. */
@@ -1596,9 +1598,10 @@ static void test_event_log(void) {
     CHECK(ev.probes_answered == 44);
     CHECK(ev.flaps_10m == 5);
     CHECK(ev.rtt_mean_ms == -1);
-    /* A FLAPRATE event carries no lifetime count (0.79.0): only
-     * a FLAP event does. */
-    CHECK(ev.flap_count == -1);
+    /* Since 0.93.0 a FLAPRATE event carries the lifetime count
+     * too: every event for a member that has flapped does, not
+     * just a FLAP event. */
+    CHECK(ev.flap_count == 7);
     /* The FLAP event recorded after it comes back with the
      * lifetime and recent counts at the completion and the probe
      * counts (0.79.0): the completion survives the load with

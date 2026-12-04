@@ -468,31 +468,25 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * a fabricated zero. */
     int64_t rtt_ms = -1;
     int64_t rtt_max_ms = -1;
-    /* Flap count at record time (0.76.0): how many of the
-     * member's completed flap cycles fall inside the recent
-     * window when the event was recorded — the same value JSON
-     * reports as "flaps_10m", frozen at the event instead of
-     * recomputed at replay time, so a replayed FLAPRATE event
-     * still shows how fast the peer was flapping when the
-     * threshold was crossed, and a replayed FLAPOK event still
-     * shows how far the count had fallen when the episode
-     * ended. Carried only on a FLAPRATE or FLAPOK event: every
-     * other event has no flap count to report. Self never
-     * suspects itself and a member never flapped, or already
-     * gone from the table when the event was recorded, has
-     * none: -1, never a fabricated zero. */
+    /* Flap counts at record time (0.76.0, every event since
+     * 0.93.0): how many of the member's completed flap cycles
+     * fall inside the recent window and how many it has completed
+     * in total when the event was recorded — the same values JSON
+     * reports as "flaps_10m" / "flap_count", frozen at the event
+     * instead of recomputed at replay time, so a replayed
+     * SUSPECTED event still shows how often the peer had flapped
+     * before it went quiet, a replayed DEAD event still shows
+     * which flap the death completed, and a replayed REVIVED
+     * still shows which flap the revival completed. Carried on
+     * every event whose member has flapped at least once: a
+     * FLAPRATE or FLAPOK was the only carrier before 0.93.0
+     * because only the flap-rate episode had a count to report,
+     * and a FLAP carried the lifetime count only — but any event
+     * is worth dating against how often the peer has flapped.
+     * Self never suspects itself and a member never flapped, or
+     * already gone from the table when the event is recorded,
+     * has none: -1, never a fabricated zero. */
     int64_t flaps_10m = -1;
-    /* Lifetime flap count at record time (0.79.0): how many flap
-     * cycles the member has completed in total when the event
-     * was recorded — the same value JSON reports as
-     * "flap_count", frozen at the event instead of recomputed
-     * at replay time, so a replayed FLAP event still shows
-     * which flap this was instead of only that one happened.
-     * Carried only on a FLAP event, with the recent count
-     * above: every other event has no completed cycle to
-     * count. Self never suspects itself and a member never
-     * flapped, or already gone from the table when the event
-     * was recorded, has none: -1, never a fabricated zero. */
     int64_t flap_count = -1;
     /* Gossip traffic totals at record time (0.87.0): how many
      * gossip-protocol messages this node had sent the member
@@ -603,10 +597,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             if (type == PULSE_EVENT_LOWRATE ||
                 type == PULSE_EVENT_RATEOK)
                 probe_rate = member_probe_rate(m);
-            if (type == PULSE_EVENT_FLAPRATE ||
-                type == PULSE_EVENT_FLAPOK)
-                flaps_10m = member_flaps_recent(m, now);
-            if (type == PULSE_EVENT_FLAP) {
+            /* Every event (0.93.0): the flap counts are frozen
+             * on the event whatever its type, so a SUSPECTED,
+             * DEAD or REVIVED for a peer that has flapped
+             * carries them too — the FLAPRATE/FLAPOK-only gate
+             * from 0.76.0 and the FLAP-only gate from 0.79.0 are
+             * gone. A member that never flapped still yields
+             * -1, never a fabricated zero. */
+            if (m->flap_count > 0) {
                 flap_count = m->flap_count;
                 flaps_10m = member_flaps_recent(m, now);
             }
@@ -662,15 +660,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * probe rate when it is present, and a SLOW event
          * (0.73.0) — or a SLOWOK event — carries its mean probe
          * RTT as a trailing " rtt_mean_ms=<ms>", after the
-         * suspicion duration when it is present, and a FLAPRATE
-         * event (0.76.0) — or a FLAPOK event — carries its flap
-         * count in the recent window as a trailing
-         * " flaps_10m=<n>", after the mean probe RTT when it is
-         * present — and a FLAP event (0.79.0) carries its
-         * lifetime flap count as a trailing " flap_count=<n>",
-         * after the flaps_10m when it is present — and an event
-         * whose member had exchanged gossip traffic with this
-         * node (0.87.0) carries its traffic totals as trailing
+         * suspicion duration when it is present, and an event
+         * whose member had flapped at least once (0.93.0)
+         * carries its flap counts as trailing
+         * " flaps_10m=<n> flap_count=<n>", after the mean probe
+         * RTT when it is present — a FLAPRATE event (0.76.0)
+         * — or a FLAPOK event — carried only the recent count,
+         * and a FLAP event (0.79.0) carried both, before
+         * 0.93.0, when the counts joined every event whose
+         * member has flapped — and an event whose member had
+         * exchanged gossip traffic with this node (0.87.0)
+         * carries its traffic totals as trailing
          * " traffic_sent=<n> traffic_recv=<n>", after the
          * flap_count when it is present — and an event whose
          * member had answered a probe (0.88.0) carries its

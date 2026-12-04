@@ -3553,23 +3553,20 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * was and the worst probe it ever answered — after
              * the last_gossip_ms field when it is present; a member
              * that never answered a probe carries neither. Flap
-             * count (0.76.0): a FLAPRATE event
-             * carries how many of the peer's flap cycles fall
-             * inside the recent window when the threshold was
-             * crossed, as a trailing " flaps_10m=<n>" — the same
-             * value JSON reports as "flaps_10m", frozen at the
-             * event so a replay still shows how fast the peer
-             * was flapping — after the mean probe RTT when it is
-             * present; a FLAPOK event carries the same field
-             * with the count when it fell back below the
-             * threshold; no other event carries one. Flap count
-             * (0.79.0): a FLAP event carries how many flap
-             * cycles the peer has completed in total when the
-             * cycle completed, as a trailing " flap_count=<n>"
-             * — the same value JSON reports as "flap_count",
-             * frozen at the event so a replay still shows which
-             * flap this was — after the flaps_10m field when it
-             * is present; no other event carries one. Traffic
+             * counts (0.76.0, every event since 0.93.0): an event
+             * whose member had flapped at least once carries how
+             * many of the peer's flap cycles fall inside the
+             * recent window and how many it has completed in
+             * total when the event was recorded, as trailing
+             * " flaps_10m=<n> flap_count=<n>" — the same values
+             * JSON reports as "flaps_10m" / "flap_count", frozen
+             * at the event so a replay still shows how often the
+             * peer had flapped when the transition happened —
+             * after the mean probe RTT when it is present; a
+             * FLAPRATE event was the only carrier of the recent
+             * count before 0.93.0, and a FLAP event the only
+             * carrier of the lifetime count, since only those
+             * events had a count to report then. Traffic
              * totals (0.87.0): an event whose member had
              * exchanged gossip traffic with this node carries
              * how many messages this node had sent the member
