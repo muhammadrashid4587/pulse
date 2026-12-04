@@ -421,6 +421,33 @@ typedef struct {
     double phi_hist_latest;
     double phi_hist_max;
     int64_t phi_hist_samples;
+    /* Per-kind gossip traffic counts at record time (0.96.0):
+     * how many messages of each kind — PING, ACK, PING_REQ,
+     * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
+     * node had sent the member and how many it had received
+     * from it when the event was recorded — the same per-kind
+     * counts JSON reports as the "traffic" object and METRICS
+     * as a TRAFFIC line, frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows which kinds of traffic the pair had
+     * exchanged before the peer went quiet, and a DEAD event
+     * shows the kinds that kept climbing while the peer sat
+     * SUSPECT. Carried on every event whose member had
+     * exchanged any gossip traffic with this node — the same
+     * gate as the traffic totals, so the two always ride
+     * together. -1 in every slot when the member never
+     * exchanged any traffic, for self (its traffic with
+     * itself is only its own JOIN and SYNC reply, not a
+     * conversation), or when the member had already left the
+     * table when the event was recorded: an absent value,
+     * never a fabricated zero. A WATCH consumer reads them
+     * as trailing
+     * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]"
+     * on the EVENT line, after the phi_hist field when it is
+     * present, and the persisted log carries the same
+     * trailing fields. */
+    int64_t traffic_sent_kinds[PULSE_TRAFFIC_KINDS];
+    int64_t traffic_recv_kinds[PULSE_TRAFFIC_KINDS];
 } pulse_event_t;
 
 typedef struct {
@@ -880,6 +907,49 @@ uint64_t pulse_event_record_phi_hist(pulse_event_log_t *log,
                                      double phi_hist_max,
                                      int64_t phi_hist_samples);
 
+/* The same, carrying the per-kind gossip traffic counts at
+ * record time (0.96.0) in addition to everything
+ * pulse_event_record_phi_hist carries: the caller passes how
+ * many messages of each kind — PING, ACK, PING_REQ, JOIN,
+ * GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this node had
+ * sent the member and how many it had received from it, or
+ * NULL for both arrays when the member never exchanged any
+ * gossip traffic with this node, is self, or had already left
+ * the table when the event was recorded. The counts are frozen
+ * at the event: a replayed SUSPECTED event still shows which
+ * kinds of traffic the pair had exchanged before the peer went
+ * quiet, and a DEAD event shows the kinds that kept climbing
+ * while the peer sat SUSPECT. */
+uint64_t pulse_event_record_traffic_kinds(pulse_event_log_t *log,
+                                          pulse_event_type_t type,
+                                          const char *id,
+                                          uint32_t incarnation,
+                                          int64_t unix_ts, double phi,
+                                          int64_t last_seen_ms,
+                                          int64_t probes_sent,
+                                          int64_t probes_answered,
+                                          double probe_rate,
+                                          int64_t suspect_ms,
+                                          int64_t rtt_mean_ms,
+                                          int64_t flaps_10m,
+                                          int64_t flap_count,
+                                          int64_t traffic_sent,
+                                          int64_t traffic_recv,
+                                          const int64_t *rtt_hist,
+                                          double probe_rate_hist_latest,
+                                          double probe_rate_hist_min,
+                                          int64_t probe_rate_hist_samples,
+                                          int64_t last_gossip_ms,
+                                          int64_t rtt_ms,
+                                          int64_t rtt_max_ms,
+                                          int64_t detect_ms,
+                                          int64_t suspect_dead_ms,
+                                          double phi_hist_latest,
+                                          double phi_hist_max,
+                                          int64_t phi_hist_samples,
+                                          const int64_t *traffic_sent_kinds,
+                                          const int64_t *traffic_recv_kinds);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -926,7 +996,14 @@ uint64_t pulse_event_record_phi_hist(pulse_event_log_t *log,
  * whose member has a sampled phi history — 0.95.0, after the
  * suspect_dead_ms when it is present: the latest and maximum
  * sampled phi and how many samples the window holds at record
- * time, the same summary METRICS reports as a PHIHIST line),
+ * time, the same summary METRICS reports as a PHIHIST line —
+ * and trailing
+ * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]"
+ * on an event whose member had exchanged gossip traffic with
+ * this node — 0.96.0, after the phi_hist when it is present:
+ * how many messages of each kind this node had sent the member
+ * and how many it had received from it at record time, the same
+ * per-kind counts JSON reports as the "traffic" object),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -990,7 +1067,12 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * but not yet swept dead) or the reverse. A line without the
  * trailing " phi_hist=<latest> <max> <samples>" — written
  * before 0.95.0, or any event whose member has no sampled phi
- * history — loads with latest, maximum and samples all -1. */
+ * history — loads with latest, maximum and samples all -1. A
+ * line without the trailing
+ * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]"
+ * — written before 0.96.0, or any event whose member never
+ * exchanged gossip traffic with this node — loads with all
+ * twelve counts -1. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

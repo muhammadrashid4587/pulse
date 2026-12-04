@@ -482,6 +482,22 @@ building block, not a production service mesh.
   self and a member already gone from the table carry none
   either, never a fabricated zero. See "Phi history in the event
   log" below.
+- Per-kind gossip traffic counts in the event log: every `WATCH`
+  `EVENT` line for a member this node has exchanged gossip
+  traffic with carries trailing
+  ` traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]`
+  — how many messages of each kind (PING, ACK, PING_REQ, JOIN,
+  GOSSIP, SYNC) this node had sent the member and how many it
+  had received from it when the event was recorded, the same
+  per-kind counts `JSON` reports as the `traffic` object —
+  frozen at the event instead of recomputed at replay time, so a
+  replayed `SUSPECTED` still shows which kinds of traffic the
+  pair had exchanged before the peer went quiet, and a `DEAD`
+  shows the kinds that kept climbing while the peer sat SUSPECT.
+  Self, a member that never exchanged any traffic, and a member
+  already gone from the table carry no fields, never a fabricated
+  zero. See "Per-kind gossip traffic counts in the event log"
+  below.
 - Seedless bootstrap: a node reads its initial peers from a file
   (`--peer-file`, one `host:port` per line, comments and blank lines
   ignored) and joins the cluster without a `--seed` flag — bad lines
@@ -3726,6 +3742,47 @@ on the same line, the `DEAD` carries the frozen summary with the
 maximum still at least the threshold, and the persisted file and
 a `WATCH FROM 0` replay carry the same `DEAD` line.
 
+## Per-kind gossip traffic counts in the event log
+
+Since 0.96.0 the per-kind gossip traffic counts are also frozen
+onto every `WATCH` `EVENT` line — trailing
+` traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]`
+after the ` phi_hist` field when it is present — and into the
+persisted `<data-dir>/events` file, for every event whose member
+had exchanged any gossip traffic with this node: a replayed
+`SUSPECTED` still shows which kinds of traffic the pair had
+exchanged before the peer went quiet, and a `DEAD` shows the
+kinds that kept climbing while the peer sat `SUSPECT`, since
+the values are read off the member at record time — the
+`SUSPECTED` already carries PINGs sent while the peer was still
+answering, because the probe cycle runs before the suspicion is
+raised, and the `DEAD` already carries the PINGs sent while the
+peer sat `SUSPECT`, because probing continues for `SUSPECT`
+peers until the sweep declares them dead. The six counts in
+each list are in `PULSE_TRAFFIC_KINDS` order — PING, ACK,
+PING_REQ, JOIN, GOSSIP, SYNC — the same order `JSON` reports
+them in the `traffic` object and `METRICS` in the `TRAFFIC`
+line, so each list sums to the ` traffic_sent` /
+` traffic_recv` total on the same line. The gate is the same as
+the traffic totals': a member that never exchanged any traffic
+carries neither list, never a fabricated zero. Self and a member
+already gone from the table when the event is recorded carry
+none either — a `DROPPED` writes the plain five fields. Old
+lines without the fields still load with all twelve counts -1.
+Adding the trailing fields to every event line meant widening
+the `$`-anchored `EVENT`-line regexes in the shell tests to
+tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0,
+0.93.0, 0.94.0 and 0.95.0. Covered by unit tests for the counts
+round-tripping on a `FLAP` event (sent [40,30,2,1,25,22],
+received [38,28,1,1,24,26]) through save/load and for
+old-format lines loading with no counts, and by
+`tests/test_traffic_kinds_event_log.sh`, which kills a peer and
+checks the `SUSPECTED` carries frozen counts summing to its
+totals with at least one PING sent, the `DEAD` carries frozen
+counts summing to its totals with the sent PING count at least
+the `SUSPECTED`'s, and the persisted file and a `WATCH FROM 0`
+replay carry the same `DEAD` line.
+
 ## Seed-rejoin count
 
 The seed-rejoin retry is silent unless you read the log: a node
@@ -4770,3 +4827,4 @@ Done in 0.50.0.
 - ~~Flap counts in the event log: the lifetime and recent flap counts `JSON` already reports as `flap_count` / `flaps_10m` (0.75.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` flaps_10m=<n> flap_count=<n>` after the ` rtt_mean_ms` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member has flapped at least once, not just a `FLAPRATE` or `FLAPOK` event for the recent count or a `FLAP` event for the lifetime count — so a replayed `SUSPECTED` still shows how often the peer had flapped before it went quiet, a `DEAD` shows which flap the death completed, and a `REVIVED` shows which flap the revival completed; self, a member that never flapped, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with neither count; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0 and 0.92.0, and the `FLAPRATE`/`FLAPOK` regexes to tolerate the lifetime count now riding next to the recent one; covered by unit tests for a `FLAPRATE` line round-tripping with both counts through save/load, and an integration test that drives a peer through a revival-completing flap and a death-completing flap and checks the first `SUSPECTED` carries no fields, the `REVIVED` and the second `SUSPECTED` carry the settled counts frozen, the `DEAD` carries the counts one higher, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.93.0.
 - ~~Detection latency in the event log: the last detection latency and the last suspect-to-dead duration `JSON` already reports as `detect_ms` / `suspect_dead_ms` (0.81.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` detect_ms=<ms> suspect_dead_ms=<ms>` after the ` rtt_max_ms` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member this node has locally measured, so a replayed `SUSPECTED` still shows how long the peer had been quiet before this suspicion fired, and a `DEAD` shows how long the suspicion lasted before the death; the two fields are independent, so a peer suspected but not yet swept dead carries a `detect_ms` and no `suspect_dead_ms`, and a suspicion or death learned from gossip directly adds no sample to either, like the global latencies; self, a member never suspected by this node, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with neither value; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0 and 0.93.0; covered by unit tests for a `FLAP` line round-tripping with both latencies through save/load, and an integration test that kills a peer and checks the `SUSPECTED` carries the frozen `detect_ms` agreeing with `JSON` and no `suspect_dead_ms`, the `DEAD` carries the same frozen `detect_ms` and the frozen `suspect_dead_ms` agreeing with `JSON`, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.94.0.
 - ~~Phi history in the event log: the latest and maximum sampled phi and the sample count `METRICS` already reports as a `PHIHIST` line (0.86.0) and `JSON` already reports as the `phi_history` list (0.47.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` phi_hist=<latest> <max> <samples>` after the ` suspect_dead_ms` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member has a sampled phi history, so a replayed `SUSPECTED` still shows how far the peer's phi had climbed before the suspicion fired and a `DEAD` shows the same summary frozen at the death; the gate is the same as the `PHIHIST` line's — phi-accrual mode on, heartbeat history with at least `PULSE_PHI_MIN_SAMPLES` intervals, at least one sample taken — so a node without `--phi-accrual` carries no field, and a member with fewer than `PULSE_PHI_MIN_SAMPLES` heartbeat intervals carries none either, never a fabricated zero; self and a member already gone from the table carry no field, and old-format lines without the field still load with no summary; adding the trailing field to every event line meant widening the `$`-anchored `EVENT`-line regexes in `tests/test_phi_watch.sh` to tolerate the optional new triple, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0 and 0.94.0; covered by unit tests for the summary round-tripping on a `FLAP` event (latest 7.42, maximum 8.10, 9 samples) through save/load and for old-format lines loading with no summary, and an integration test that kills a peer in phi-accrual mode and checks no event carries the field before the crash though `JSON` already reports a `phi_history`, the `SUSPECTED` carries the frozen summary with a maximum at least the 8.0 threshold and at least the crossing phi on the same line, the `DEAD` carries the frozen summary with the maximum still at least the threshold, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.95.0.
+- ~~Per-kind gossip traffic counts in the event log: the per-kind counts `JSON` already reports as the `traffic` object (0.80.0) and `METRICS` already carries as a `TRAFFIC` line are now also frozen onto every `WATCH` `EVENT` line — trailing ` traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]` after the ` phi_hist` field when it is present, in `PULSE_TRAFFIC_KINDS` order (PING, ACK, PING_REQ, JOIN, GOSSIP, SYNC), so each list sums to the ` traffic_sent` / ` traffic_recv` total on the same line — and into the persisted `<data-dir>/events` file, for every event whose member had exchanged any gossip traffic with this node, under the same gate as the traffic totals, so a replayed `SUSPECTED` still shows which kinds of traffic the pair had exchanged before the peer went quiet and a `DEAD` shows the kinds that kept climbing while the peer sat SUSPECT; self, a member that never exchanged any traffic, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with all twelve counts -1; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0 and 0.95.0; covered by unit tests for the counts round-tripping on a `FLAP` event (sent [40,30,2,1,25,22], received [38,28,1,1,24,26]) through save/load and for old-format lines loading with no counts, and an integration test that kills a peer and checks the `SUSPECTED` carries frozen counts summing to its totals with at least one PING sent, the `DEAD` carries frozen counts summing to its totals with the sent PING count at least the `SUSPECTED`'s, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.96.0.

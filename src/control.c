@@ -3400,7 +3400,7 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * ride at the end, and a 256-byte buffer silently truncated
      * it mid-field and swallowed the newline, gluing the next
      * event onto the same line. 1024 covers the worst case with
-     * room: every field at its widest is still under 680. The
+     * room: every field at its widest is still under 970. The
      * SNAPSHOT lines above share this buffer; they are far
      * shorter. */
     char line[1024];
@@ -3638,7 +3638,23 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * peer's phi had climbed before the suspicion fired
              * — after the suspect_dead_ms field when it is
              * present; a node without --phi-accrual carries
-             * none, never a fabricated zero. */
+             * none, never a fabricated zero. Per-kind gossip
+             * traffic counts (0.96.0): an event whose member had
+             * exchanged any gossip traffic with this node
+             * carries how many messages of each kind — PING,
+             * ACK, PING_REQ, JOIN, GOSSIP, SYNC, in
+             * PULSE_TRAFFIC_KINDS order — this node had sent
+             * the member and how many it had received from it,
+             * as trailing
+             * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]"
+             * — the same per-kind counts JSON reports as the
+             * "traffic" object, frozen at the event so a replay
+             * still shows which kinds of traffic the pair had
+             * exchanged before the peer went quiet — after the
+             * phi_hist field when it is present, under the same
+             * gate as the traffic totals, so the two always ride
+             * together; self and a member that never exchanged
+             * any traffic carry none, never a fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3747,6 +3763,26 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          ev.phi_hist_latest,
                          ev.phi_hist_max,
                          (long long)ev.phi_hist_samples);
+                used = strlen(line);
+            }
+            if (ev.traffic_sent_kinds[0] >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " traffic_sent_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.traffic_sent_kinds[0],
+                         (long long)ev.traffic_sent_kinds[1],
+                         (long long)ev.traffic_sent_kinds[2],
+                         (long long)ev.traffic_sent_kinds[3],
+                         (long long)ev.traffic_sent_kinds[4],
+                         (long long)ev.traffic_sent_kinds[5]);
+                used = strlen(line);
+                snprintf(line + used, sizeof line - used,
+                         " traffic_recv_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.traffic_recv_kinds[0],
+                         (long long)ev.traffic_recv_kinds[1],
+                         (long long)ev.traffic_recv_kinds[2],
+                         (long long)ev.traffic_recv_kinds[3],
+                         (long long)ev.traffic_recv_kinds[4],
+                         (long long)ev.traffic_recv_kinds[5]);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

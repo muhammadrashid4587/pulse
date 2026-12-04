@@ -508,6 +508,30 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     double phi_hist_latest = -1;
     double phi_hist_max = -1;
     int64_t phi_hist_samples = -1;
+    /* Per-kind gossip traffic counts at record time (0.96.0):
+     * how many messages of each kind — PING, ACK, PING_REQ,
+     * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
+     * node had sent the member and how many it had received
+     * from it when the event was recorded — the same per-kind
+     * counts JSON reports as the "traffic" object and METRICS
+     * as a TRAFFIC line, frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows which kinds of traffic the pair had
+     * exchanged before the peer went quiet, and a DEAD event
+     * shows the kinds that kept climbing while the peer sat
+     * SUSPECT. Carried on every event whose member had
+     * exchanged any gossip traffic with this node — the same
+     * gate as the traffic totals, so the two always ride
+     * together. Self never counts and a member that never
+     * exchanged any traffic, or already gone from the table
+     * when the event is recorded, has none: -1 in every slot,
+     * never a fabricated zero. */
+    int64_t traffic_sent_kinds[PULSE_TRAFFIC_KINDS];
+    int64_t traffic_recv_kinds[PULSE_TRAFFIC_KINDS];
+    for (int k = 0; k < PULSE_TRAFFIC_KINDS; k++) {
+        traffic_sent_kinds[k] = -1;
+        traffic_recv_kinds[k] = -1;
+    }
     /* Flap counts at record time (0.76.0, every event since
      * 0.93.0): how many of the member's completed flap cycles
      * fall inside the recent window and how many it has completed
@@ -608,6 +632,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             if (member_traffic_total(m) > 0) {
                 traffic_sent = member_traffic_sent_total(m);
                 traffic_recv = member_traffic_recv_total(m);
+                /* Every event (0.96.0): the per-kind counts are
+                 * frozen on the event whatever its type, under
+                 * the same gate as the totals, so a SUSPECTED,
+                 * DEAD or JOINED for a peer this node exchanged
+                 * traffic with carries them too. A member that
+                 * never exchanged any traffic still yields -1
+                 * in every slot, never a fabricated zero. */
+                for (int k = 0; k < PULSE_TRAFFIC_KINDS; k++) {
+                    traffic_sent_kinds[k] = m->traffic_sent[k];
+                    traffic_recv_kinds[k] = m->traffic_recv[k];
+                }
             }
             if (m->probes_answered > 0) {
                 /* Every event (0.92.0): the last, mean and worst
@@ -693,30 +728,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_phi_hist(&g_event_log, type, id,
-                                               incarnation, ts, phi,
-                                               last_seen_age,
-                                               probes_sent,
-                                               probes_answered,
-                                               probe_rate,
-                                               suspect_ms,
-                                               rtt_mean_ms,
-                                               flaps_10m,
-                                               flap_count,
-                                               traffic_sent,
-                                               traffic_recv,
-                                               rtt_hist,
-                                               probe_rate_hist_latest,
-                                               probe_rate_hist_min,
-                                               probe_rate_hist_samples,
-                                               last_gossip_age,
-                                               rtt_ms,
-                                               rtt_max_ms,
-                                               detect_ms,
-                                               suspect_dead_ms,
-                                               phi_hist_latest,
-                                               phi_hist_max,
-                                               phi_hist_samples);
+    uint64_t seq = pulse_event_record_traffic_kinds(
+        &g_event_log, type, id, incarnation, ts, phi,
+        last_seen_age, probes_sent, probes_answered, probe_rate,
+        suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
+        traffic_sent, traffic_recv, rtt_hist,
+        probe_rate_hist_latest, probe_rate_hist_min,
+        probe_rate_hist_samples, last_gossip_age, rtt_ms,
+        rtt_max_ms, detect_ms, suspect_dead_ms, phi_hist_latest,
+        phi_hist_max, phi_hist_samples, traffic_sent_kinds,
+        traffic_recv_kinds);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -780,7 +801,11 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * (0.95.0) carries its latest and maximum sampled phi
          * and its sample count as trailing
          * " phi_hist=<latest> <max> <samples>", after the
-         * suspect_dead_ms when it is present — so every
+         * suspect_dead_ms when it is present — and an event
+         * whose member had exchanged gossip traffic with this
+         * node (0.96.0) carries its per-kind counts as trailing
+         * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]",
+         * after the phi_hist when it is present — so every
          * frozen value survives a restart and a replay exactly
          * as the WATCH stream shows them; an event with none
          * writes the plain five fields. */
@@ -837,6 +862,22 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             fprintf(f, " phi_hist=%.2f %.2f %lld",
                     phi_hist_latest, phi_hist_max,
                     (long long)phi_hist_samples);
+        if (traffic_sent_kinds[0] >= 0) {
+            fprintf(f, " traffic_sent_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                    (long long)traffic_sent_kinds[0],
+                    (long long)traffic_sent_kinds[1],
+                    (long long)traffic_sent_kinds[2],
+                    (long long)traffic_sent_kinds[3],
+                    (long long)traffic_sent_kinds[4],
+                    (long long)traffic_sent_kinds[5]);
+            fprintf(f, " traffic_recv_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                    (long long)traffic_recv_kinds[0],
+                    (long long)traffic_recv_kinds[1],
+                    (long long)traffic_recv_kinds[2],
+                    (long long)traffic_recv_kinds[3],
+                    (long long)traffic_recv_kinds[4],
+                    (long long)traffic_recv_kinds[5]);
+        }
         fputc('\n', f);
         fclose(f);
     }

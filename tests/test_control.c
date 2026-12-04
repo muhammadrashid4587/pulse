@@ -1042,15 +1042,24 @@ static void test_event_log(void) {
      * round-trips with it too: every event for a peer with a
      * sampled phi history freezes the summary, so a restart
      * restores how far the peer's phi had climbed, not just
-     * that it crossed. */
+     * that it crossed. The per-kind gossip traffic counts at
+     * the completion (0.96.0) — sent [40,30,2,1,25,22] and
+     * received [38,28,1,1,24,26], summing to the 120 sent and
+     * 118 received the totals already carry — round-trip with
+     * it too: every event for a peer this node exchanged
+     * traffic with freezes which kinds it exchanged, so a
+     * restart restores the mix, not just the totals. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
-        pulse_event_record_phi_hist(&saved, PULSE_EVENT_FLAP,
-                                    "127.0.0.1:17904", 1, 1700000313,
-                                    -1, 5, 71, 68, -1, -1, 0, 2, 3,
-                                    120, 118, hist, 0.96, 0.80, 6,
-                                    875, 1, 4, 203, 301, 7.42, 8.10,
-                                    9);
+        int64_t sent_kinds[6] = {40, 30, 2, 1, 25, 22};
+        int64_t recv_kinds[6] = {38, 28, 1, 1, 24, 26};
+        pulse_event_record_traffic_kinds(&saved, PULSE_EVENT_FLAP,
+                                         "127.0.0.1:17904", 1,
+                                         1700000313, -1, 5, 71, 68,
+                                         -1, -1, 0, 2, 3, 120, 118,
+                                         hist, 0.96, 0.80, 6, 875, 1,
+                                         4, 203, 301, 7.42, 8.10, 9,
+                                         sent_kinds, recv_kinds);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1296,6 +1305,21 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_latest == 7.42);
     CHECK(ev.phi_hist_max == 8.10);
     CHECK(ev.phi_hist_samples == 9);
+    /* The per-kind traffic counts recorded with the completion
+     * come back with it (0.96.0): sent [40,30,2,1,25,22] and
+     * received [38,28,1,1,24,26], summing to the totals. */
+    CHECK(ev.traffic_sent_kinds[0] == 40);
+    CHECK(ev.traffic_sent_kinds[1] == 30);
+    CHECK(ev.traffic_sent_kinds[2] == 2);
+    CHECK(ev.traffic_sent_kinds[3] == 1);
+    CHECK(ev.traffic_sent_kinds[4] == 25);
+    CHECK(ev.traffic_sent_kinds[5] == 22);
+    CHECK(ev.traffic_recv_kinds[0] == 38);
+    CHECK(ev.traffic_recv_kinds[1] == 28);
+    CHECK(ev.traffic_recv_kinds[2] == 1);
+    CHECK(ev.traffic_recv_kinds[3] == 1);
+    CHECK(ev.traffic_recv_kinds[4] == 24);
+    CHECK(ev.traffic_recv_kinds[5] == 26);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1652,6 +1676,21 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_latest == -1);
     CHECK(ev.phi_hist_max == -1);
     CHECK(ev.phi_hist_samples == -1);
+    /* A line without the per-kind traffic counts — the
+     * pre-0.96.0 format — loads with all twelve counts -1, so
+     * an old log still loads. */
+    CHECK(ev.traffic_sent_kinds[0] == -1);
+    CHECK(ev.traffic_sent_kinds[1] == -1);
+    CHECK(ev.traffic_sent_kinds[2] == -1);
+    CHECK(ev.traffic_sent_kinds[3] == -1);
+    CHECK(ev.traffic_sent_kinds[4] == -1);
+    CHECK(ev.traffic_sent_kinds[5] == -1);
+    CHECK(ev.traffic_recv_kinds[0] == -1);
+    CHECK(ev.traffic_recv_kinds[1] == -1);
+    CHECK(ev.traffic_recv_kinds[2] == -1);
+    CHECK(ev.traffic_recv_kinds[3] == -1);
+    CHECK(ev.traffic_recv_kinds[4] == -1);
+    CHECK(ev.traffic_recv_kinds[5] == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);

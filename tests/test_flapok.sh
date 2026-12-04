@@ -394,14 +394,14 @@ fi
 # 3. The persisted <data-dir>/events file carries the same
 # FLAPOK line as the WATCH stream did, and a WATCH FROM 0
 # replay shows it too.
-if grep -Eq " FLAPOK 127.0.0.1:17976 [0-9]+ [0-9]+ .* flaps_10m=$FLAPOK_FLAPS( flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" "$TMP/n1/events"; then
+if grep -Eq " FLAPOK 127.0.0.1:17976 [0-9]+ [0-9]+ .* flaps_10m=$FLAPOK_FLAPS( flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( phi_hist=[0-9.]+ [0-9.]+ [0-9]+)?( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?\$" "$TMP/n1/events"; then
     note ok "persisted events file carries the FLAPOK line with flaps_10m $FLAPOK_FLAPS"
 else
     note fail "persisted events file carries the FLAPOK line with flaps_10m $FLAPOK_FLAPS"
     grep 'FLAPOK' "$TMP/n1/events" 2>/dev/null || echo "(no events file)"
 fi
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18975" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ FLAPOK 127\\.0\\.0\\.1:17976 [0-9]+ [0-9]+ .* flaps_10m=$FLAPOK_FLAPS( flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ FLAPOK 127\\.0\\.0\\.1:17976 [0-9]+ [0-9]+ .* flaps_10m=$FLAPOK_FLAPS( flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( phi_hist=[0-9.]+ [0-9.]+ [0-9]+)?( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?\$" 10; then
     note ok "replayed WATCH shows the FLAPOK event with the same flaps_10m"
 else
     note fail "replayed WATCH shows the FLAPOK event with the same flaps_10m"
