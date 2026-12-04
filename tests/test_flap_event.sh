@@ -322,7 +322,7 @@ fi
 # lines as the WATCH stream did, a WATCH FROM 0 replay shows
 # them too, and a WATCH FLAP FROM 0 stream carries only FLAP
 # events.
-if grep -Eq " FLAP 127.0.0.1:17978 [0-9]+ [0-9]+ .* flaps_10m=$RECENT2 flap_count=$COUNT2( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" "$TMP/n1/events" \
+if grep -Eq " FLAP 127.0.0.1:17978 [0-9]+ [0-9]+ .* flaps_10m=$RECENT2 flap_count=$COUNT2( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" "$TMP/n1/events" \
    && [ "$(grep -cE ' FLAP 127\.0\.0\.1:17978 ' "$TMP/n1/events")" = "$COUNT2" ]; then
     note ok "persisted events file carries $COUNT2 FLAP line(s), last with flaps_10m $RECENT2 flap_count $COUNT2"
 else
@@ -330,7 +330,7 @@ else
     grep 'FLAP' "$TMP/n1/events" 2>/dev/null || echo "(no events file)"
 fi
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18977" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ FLAP 127\\.0\\.0\\.1:17978 [0-9]+ [0-9]+ .* flaps_10m=$RECENT2 flap_count=$COUNT2( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ FLAP 127\\.0\\.0\\.1:17978 [0-9]+ [0-9]+ .* flaps_10m=$RECENT2 flap_count=$COUNT2( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the last FLAP event with the same counts"
 else
     note fail "replayed WATCH shows the last FLAP event with the same counts"

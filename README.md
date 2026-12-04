@@ -453,6 +453,21 @@ building block, not a production service mesh.
   completed. Self, a member that never flapped, and a member
   already gone from the table carry no fields. See "Flap counts in
   the event log" below.
+- Detection latency in the event log: every `WATCH` `EVENT` line for a
+  member this node has locally measured carries trailing
+  ` detect_ms=<ms> suspect_dead_ms=<ms>` — how long detection took
+  for the peer the last time this node suspected it, and how long
+  the peer then sat SUSPECT before the local sweep declared it
+  DEAD, the same values `JSON` reports as `detect_ms` /
+  `suspect_dead_ms` — frozen at the event instead of recomputed at
+  replay time, so a replayed `SUSPECTED` still shows how long the
+  peer had been quiet before this suspicion fired, and a `DEAD`
+  shows how long the suspicion lasted before the death. Self, a
+  member never suspected by this node, and a member already gone
+  from the table carry no fields; the two are independent, so a
+  peer suspected but not yet swept dead carries a `detect_ms` and
+  no `suspect_dead_ms`. See "Detection latency in the event log"
+  below.
 - Seedless bootstrap: a node reads its initial peers from a file
   (`--peer-file`, one `host:port` per line, comments and blank lines
   ignored) and joins the cluster without a `--seed` flag — bad lines
@@ -3623,6 +3638,41 @@ and the second `SUSPECTED` carry the settled counts frozen, the
 `DEAD` carries the counts one higher, and the persisted file and a
 `WATCH FROM 0` replay carry the same `DEAD` line.
 
+## Detection latency in the event log
+
+Since 0.94.0 the per-member detection latency is also frozen onto
+every `WATCH` `EVENT` line — trailing
+` detect_ms=<ms> suspect_dead_ms=<ms>` after the ` rtt_max_ms`
+field when it is present — and into the persisted
+`<data-dir>/events` file, for every event whose member this node
+has locally measured: a replayed `SUSPECTED` still shows how long
+the peer had been quiet before this suspicion fired, and a `DEAD`
+shows how long the suspicion lasted before the death, since the
+values are read off the member at record time — the `SUSPECTED`
+already carries the latency this suspicion just measured, because
+the sample is recorded before the event, and the `DEAD` already
+carries the duration this death just swept, for the same reason,
+while a later `SUSPECTED` for the same peer still shows the
+duration of the previous death. The two fields are independent: a
+peer suspected but not yet swept dead carries a `detect_ms` and no
+`suspect_dead_ms`, and a suspicion learned from gossip directly
+adds no sample to either, like the global latencies. Self and a
+member never suspected by this node carry neither field, never a
+fabricated zero, and a member already gone from the table when the
+event is recorded carries none either — a `DROPPED` writes the plain
+five fields. Old lines without the fields still load with neither
+value. Adding the trailing fields to every event line meant
+widening the `$`-anchored `EVENT`-line regexes in the shell tests
+to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0
+and 0.93.0. Covered by unit tests for a `FLAP` line round-tripping
+with both latencies through save/load, and by
+`tests/test_detect_event_log.sh`, which kills a peer and checks the
+`SUSPECTED` carries the frozen `detect_ms` agreeing with `JSON`
+and no `suspect_dead_ms`, the `DEAD` carries the same frozen
+`detect_ms` and the frozen `suspect_dead_ms` agreeing with `JSON`,
+and the persisted file and a `WATCH FROM 0` replay carry the same
+`DEAD` line.
+
 ## Seed-rejoin count
 
 The seed-rejoin retry is silent unless you read the log: a node
@@ -4665,3 +4715,4 @@ Done in 0.50.0.
 - ~~Last-gossip age in the event log: the age `JSON` already reports as `last_gossip_ms` (0.89.0) and `METRICS` / `PROMETHEUS` already carry per member (0.90.0) is now also frozen onto every `WATCH` `EVENT` line — a trailing ` last_gossip_ms=<ms>` after the ` probe_rate_hist` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member was heard gossiping from, not just a `STALL` or `STALLOK` event — so a replayed `SUSPECTED` still shows how gossip-quiet the peer was when it was suspected and a `DEAD` shows a larger age than the `SUSPECTED` before it; self, a member never heard gossiping from, and a member already gone from the table carry no field, never a fabricated zero, and old-format lines without the field still load with no age; adding the trailing field to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new field, as in 0.88.0; covered by unit tests for the age round-trip on a `FLAP` event through save/load and for old-format lines loading with no age, and an integration test that checks the live `WATCH` `SUSPECTED` carries a frozen age, the persisted file and a `WATCH FROM 0` replay carry the same event with the same frozen age, no line for self carries a field, and the never-started peer's `DEAD` carries none.~~ Done in 0.91.0.
 - ~~Probe RTT in the event log: the last, mean and worst probe RTT `JSON` already reports as `rtt_ms` / `rtt_mean_ms` / `rtt_max_ms` (0.21.0/0.63.0/0.65.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` rtt_ms=<ms> rtt_max_ms=<ms>` after the ` last_gossip_ms` field when it is present, and ` rtt_mean_ms=<ms>` in its long-standing place after the suspicion duration — and into the persisted `<data-dir>/events` file, for every event whose member answered a probe, not just a `SLOW` or `SLOWOK` event for the mean — so a replayed `SUSPECTED` still shows how slow the peer's last answer was and the worst probe it ever answered before it went quiet, the one slow probe the mean hides, and a `DEAD` shows the same three values frozen at the death; self, a member that never answered a probe, and a member already gone from the table carry none of the three, never a fabricated zero, and old-format lines without the fields still load with no RTTs; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0 and 0.91.0; covered by unit tests for the three values round-tripping on a `FLAP` event (last 1 ms, mean 0 ms, worst 4 ms) through save/load and for old-format lines loading with no RTTs, and an integration test that checks the live `WATCH` `SUSPECTED` carries sane values, the `DEAD` carries the same three values frozen, the persisted file and a `WATCH FROM 0` replay carry the same values, no line for self carries a field, and the never-started peer's `SUSPECTED` carries none; the WATCH line buffer grew from 256 to 1024 bytes with it, and the persisted-log read buffer from 512 to 1024, since the longest line — a FLAP with every field frozen — runs past 256 now and the old buffer silently truncated it mid-field and swallowed the newline, caught by `tests/test_watch.sh`.~~ Done in 0.92.0.
 - ~~Flap counts in the event log: the lifetime and recent flap counts `JSON` already reports as `flap_count` / `flaps_10m` (0.75.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` flaps_10m=<n> flap_count=<n>` after the ` rtt_mean_ms` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member has flapped at least once, not just a `FLAPRATE` or `FLAPOK` event for the recent count or a `FLAP` event for the lifetime count — so a replayed `SUSPECTED` still shows how often the peer had flapped before it went quiet, a `DEAD` shows which flap the death completed, and a `REVIVED` shows which flap the revival completed; self, a member that never flapped, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with neither count; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0 and 0.92.0, and the `FLAPRATE`/`FLAPOK` regexes to tolerate the lifetime count now riding next to the recent one; covered by unit tests for a `FLAPRATE` line round-tripping with both counts through save/load, and an integration test that drives a peer through a revival-completing flap and a death-completing flap and checks the first `SUSPECTED` carries no fields, the `REVIVED` and the second `SUSPECTED` carry the settled counts frozen, the `DEAD` carries the counts one higher, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.93.0.
+- ~~Detection latency in the event log: the last detection latency and the last suspect-to-dead duration `JSON` already reports as `detect_ms` / `suspect_dead_ms` (0.81.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` detect_ms=<ms> suspect_dead_ms=<ms>` after the ` rtt_max_ms` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member this node has locally measured, so a replayed `SUSPECTED` still shows how long the peer had been quiet before this suspicion fired, and a `DEAD` shows how long the suspicion lasted before the death; the two fields are independent, so a peer suspected but not yet swept dead carries a `detect_ms` and no `suspect_dead_ms`, and a suspicion or death learned from gossip directly adds no sample to either, like the global latencies; self, a member never suspected by this node, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with neither value; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0 and 0.93.0; covered by unit tests for a `FLAP` line round-tripping with both latencies through save/load, and an integration test that kills a peer and checks the `SUSPECTED` carries the frozen `detect_ms` agreeing with `JSON` and no `suspect_dead_ms`, the `DEAD` carries the same frozen `detect_ms` and the frozen `suspect_dead_ms` agreeing with `JSON`, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.94.0.

@@ -3614,7 +3614,20 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * 0.91.0. Self and a member never heard gossiping
              * from carry none, never a fabricated zero. The last
              * and worst probe RTT (0.92.0) ride after it when the
-             * member answered a probe — see above. */
+             * member answered a probe — see above. Detection
+             * latency (0.94.0): an event whose member has a
+             * locally measured detection latency or a locally
+             * swept death carries the last detection latency and
+             * the last suspect-to-dead duration, as trailing
+             * " detect_ms=<ms> suspect_dead_ms=<ms>" — the same
+             * values JSON reports as "detect_ms" /
+             * "suspect_dead_ms", frozen at the event so a replay
+             * still shows how long detection took and how long
+             * the suspicion lasted — after the rtt_max_ms field
+             * when it is present; the two are independent, so a
+             * peer suspected but not yet swept dead carries a
+             * detect_ms and no suspect_dead_ms. A member with no
+             * sample carries neither, never a fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3703,6 +3716,18 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          " rtt_ms=%lld rtt_max_ms=%lld",
                          (long long)ev.rtt_ms,
                          (long long)ev.rtt_max_ms);
+                used = strlen(line);
+            }
+            if (ev.detect_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " detect_ms=%lld",
+                         (long long)ev.detect_ms);
+                used = strlen(line);
+            }
+            if (ev.suspect_dead_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " suspect_dead_ms=%lld",
+                         (long long)ev.suspect_dead_ms);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

@@ -112,7 +112,7 @@ fi
 # away, never SUSPECTing it, so no traffic history would
 # accumulate on the SUSPECTED event.
 kill -9 "$(cat "$TMP/n2.pid")"
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17362 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17362 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams SUSPECTED with traffic totals"
 else
     note fail "WATCH streams SUSPECTED with traffic totals"
@@ -132,7 +132,7 @@ fi
 # large — the node kept gossiping and probing while the peer sat
 # SUSPECT — and a received total frozen at the same value, the
 # peer having stopped answering.
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ DEAD 127\.0\.0\.1:17362 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ DEAD 127\.0\.0\.1:17362 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams DEAD with traffic totals"
 else
     note fail "WATCH streams DEAD with traffic totals"
@@ -151,7 +151,7 @@ fi
 # 3. The persisted event log carries the same traffic totals on
 # the SUSPECTED line as the WATCH stream did: the values recorded
 # at the event, not values recomputed later.
-if wait_for "$TMP/n1/events" "^[0-9]+ SUSPECTED 127\\.0\\.0\\.1:17362 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=$SUSPECT_SENT traffic_recv=$SUSPECT_RECV( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "^[0-9]+ SUSPECTED 127\\.0\\.0\\.1:17362 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=$SUSPECT_SENT traffic_recv=$SUSPECT_RECV( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same traffic totals ($SUSPECT_SENT sent, $SUSPECT_RECV received) on the SUSPECTED line"
 else
     note fail "persisted events file carries the same traffic totals on the SUSPECTED line"
@@ -164,7 +164,7 @@ fi
 # JOINs and probes but never heard back, so sent-but-never-
 # answered is distinguishable from never exchanged at all.
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18361" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17369 [0-9]+ [0-9]+( probes_sent=[0-9]+ probes_answered=[0-9]+)?( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch2.out" '^EVENT [0-9]+ SUSPECTED 127\.0\.0\.1:17369 [0-9]+ [0-9]+( probes_sent=[0-9]+ probes_answered=[0-9]+)?( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?$' 10; then
     note ok "replayed SUSPECTED for the never-started peer carries traffic totals"
 else
     note fail "replayed SUSPECTED for the never-started peer carries traffic totals"

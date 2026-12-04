@@ -356,6 +356,44 @@ typedef struct {
      * after the rtt_ms field when it is present, and the
      * persisted log carries the same trailing field. */
     int64_t rtt_max_ms;
+    /* Last detection latency at record time (0.94.0): how long
+     * detection took for the member the last time this node
+     * suspected it — the time from the peer's last direct
+     * contact to the suspicion this node raised itself, the
+     * same value JSON reports as "detect_ms" — frozen at the
+     * event instead of recomputed at replay time, so a
+     * replayed SUSPECTED event still shows how long the peer
+     * had been quiet before this suspicion fired, and a DEAD
+     * event shows the same latency frozen at the death.
+     * Carried on every event whose member has at least one
+     * locally measured suspicion. -1 when the member was never
+     * suspected by this node (a suspicion learned from gossip
+     * has no local heartbeat to measure against), for self (it
+     * never suspects itself), or when the member had already
+     * left the table when the event was recorded: an absent
+     * value, never a fabricated zero. A WATCH consumer reads
+     * it as a trailing " detect_ms=<ms>" on the EVENT line,
+     * after the rtt_max_ms field when it is present, and the
+     * persisted log carries the same trailing field. */
+    int64_t detect_ms;
+    /* Last suspect-to-dead duration at record time (0.94.0):
+     * how long the member sat SUSPECT the last time the local
+     * sweep declared it DEAD — the same value JSON reports as
+     * "suspect_dead_ms" — frozen at the event instead of
+     * recomputed at replay time, so a replayed DEAD event still
+     * shows how long the suspicion lasted before the death,
+     * and a later SUSPECTED for the same peer still shows the
+     * duration of the previous death. Carried on every event
+     * whose member has at least one locally swept death. -1
+     * when the member was never swept DEAD by this node (a
+     * death learned from gossip directly adds no sample), for
+     * self (it never suspects itself), or when the member had
+     * already left the table when the event was recorded: an
+     * absent value, never a fabricated zero. A WATCH consumer
+     * reads it as a trailing " suspect_dead_ms=<ms>" on the
+     * EVENT line, after the detect_ms field when it is present,
+     * and the persisted log carries the same trailing field. */
+    int64_t suspect_dead_ms;
 } pulse_event_t;
 
 typedef struct {
@@ -735,6 +773,45 @@ uint64_t pulse_event_record_rtt(pulse_event_log_t *log,
                                 int64_t rtt_ms,
                                 int64_t rtt_max_ms);
 
+/* The same, carrying the last detection latency and the last
+ * suspect-to-dead duration at record time (0.94.0) in addition
+ * to everything pulse_event_record_rtt carries: the caller
+ * passes how long detection took for the member the last time
+ * this node suspected it — the same value JSON reports as
+ * "detect_ms" — and how long the member sat SUSPECT the last
+ * time the local sweep declared it DEAD — the same value JSON
+ * reports as "suspect_dead_ms" — or -1 for each when the
+ * member has no such sample, is self, or had already left the
+ * table when the event was recorded. Both are frozen at the
+ * event: a replayed SUSPECTED event still shows how long the
+ * peer had been quiet before this suspicion fired, and a
+ * replayed DEAD event still shows how long the suspicion
+ * lasted before the death. */
+uint64_t pulse_event_record_detect(pulse_event_log_t *log,
+                                   pulse_event_type_t type,
+                                   const char *id,
+                                   uint32_t incarnation,
+                                   int64_t unix_ts, double phi,
+                                   int64_t last_seen_ms,
+                                   int64_t probes_sent,
+                                   int64_t probes_answered,
+                                   double probe_rate,
+                                   int64_t suspect_ms,
+                                   int64_t rtt_mean_ms,
+                                   int64_t flaps_10m,
+                                   int64_t flap_count,
+                                   int64_t traffic_sent,
+                                   int64_t traffic_recv,
+                                   const int64_t *rtt_hist,
+                                   double probe_rate_hist_latest,
+                                   double probe_rate_hist_min,
+                                   int64_t probe_rate_hist_samples,
+                                   int64_t last_gossip_ms,
+                                   int64_t rtt_ms,
+                                   int64_t rtt_max_ms,
+                                   int64_t detect_ms,
+                                   int64_t suspect_dead_ms);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -770,7 +847,13 @@ uint64_t pulse_event_record_rtt(pulse_event_log_t *log,
  * an event whose member answered a probe — 0.92.0, after the
  * last_gossip_ms when it is present: the last and worst probe
  * RTT at record time, the same values JSON reports as
- * "rtt_ms" / "rtt_max_ms"),
+ * "rtt_ms" / "rtt_max_ms" — and a trailing
+ * " detect_ms=<ms> suspect_dead_ms=<ms>" on an event whose
+ * member has a locally measured detection latency or a locally
+ * swept death — 0.94.0, after the rtt_max_ms when it is
+ * present: the last detection latency and the last
+ * suspect-to-dead duration at record time, the same values
+ * JSON reports as "detect_ms" / "suspect_dead_ms"),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -825,7 +908,13 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * loads with both -1; the
  * trailing fields are
  * parsed independently, so any of them may be present without
- * the others. */
+ * the others. A line without the trailing
+ * " detect_ms=<ms> suspect_dead_ms=<ms>" — written before
+ * 0.94.0, or any event whose member has no locally measured
+ * detection latency or locally swept death — loads with both
+ * -1; the two are parsed independently too, so a line may
+ * carry a detect_ms with no suspect_dead_ms (a peer suspected
+ * but not yet swept dead) or the reverse. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

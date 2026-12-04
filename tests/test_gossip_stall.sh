@@ -237,7 +237,7 @@ else
     tail -5 "$TMP/n1.log"
 fi
 
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ STALL 127\.0\.0\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=[0-9]+( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ STALL 127\.0\.0\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=[0-9]+( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams a STALL event with a last_gossip_ms"
 else
     note fail "WATCH streams a STALL event with a last_gossip_ms"
@@ -295,7 +295,7 @@ else
     tail -5 "$TMP/n1.log"
 fi
 
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ STALLOK 127\.0\.0\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=[0-9]+( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ STALLOK 127\.0\.0\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=[0-9]+( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?$' 10; then
     note ok "WATCH streams a STALLOK event with a last_gossip_ms"
 else
     note fail "WATCH streams a STALLOK event with a last_gossip_ms"
@@ -352,14 +352,14 @@ fi
 # The persisted event log carries the same STALL and STALLOK lines
 # as the WATCH stream did: the warning and the recovery survive a
 # restart and a replay.
-if wait_for "$TMP/n1/events" "^[0-9]+ STALL 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALL_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "^[0-9]+ STALL 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALL_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same STALL line ($STALL_AGE ms)"
 else
     note fail "persisted events file carries the same STALL line ($STALL_AGE ms)"
     cat "$TMP/n1/events" 2>/dev/null
 fi
 
-if wait_for "$TMP/n1/events" "^[0-9]+ STALLOK 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALLOK_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "^[0-9]+ STALLOK 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALLOK_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same STALLOK line ($STALLOK_AGE ms)"
 else
     note fail "persisted events file carries the same STALLOK line ($STALLOK_AGE ms)"
@@ -368,14 +368,14 @@ fi
 
 # A replay from the start shows the STALL and STALLOK events too.
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18347" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ STALL 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALL_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ STALL 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALL_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the STALL event with the same age"
 else
     note fail "replayed WATCH shows the STALL event with the same age"
     grep '^EVENT' "$TMP/watch2.out" 2>/dev/null
 fi
 
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ STALLOK 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALLOK_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ STALLOK 127\\.0\\.0\\.1:17348 [0-9]+ [0-9]+ .* last_gossip_ms=$STALLOK_AGE( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the STALLOK event with the same age"
 else
     note fail "replayed WATCH shows the STALLOK event with the same age"

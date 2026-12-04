@@ -468,6 +468,26 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * a fabricated zero. */
     int64_t rtt_ms = -1;
     int64_t rtt_max_ms = -1;
+    /* Last detection latency and last suspect-to-dead duration
+     * (0.94.0): how long detection took for the member the last
+     * time this node suspected it, and how long the member then
+     * sat SUSPECT before the local sweep declared it DEAD — the
+     * same values JSON reports as "detect_ms" /
+     * "suspect_dead_ms" and METRICS as a DETECT / SUSPECTDEAD
+     * line, frozen at the event instead of recomputed at replay
+     * time, so a replayed SUSPECTED event still shows how long
+     * the peer had been quiet before this suspicion fired, and
+     * a replayed DEAD event still shows how long the suspicion
+     * lasted before the death. Carried on every event whose
+     * member has a locally measured suspicion or a locally
+     * swept death. Self never suspects itself and a member
+     * never suspected by this node, or already gone from the
+     * table when the event is recorded (a GC'd DROPPED, a
+     * LEAVE), has none: -1, never a fabricated zero. The two
+     * are independent: a peer suspected but not yet swept dead
+     * carries a detect_ms and no suspect_dead_ms. */
+    int64_t detect_ms = -1;
+    int64_t suspect_dead_ms = -1;
     /* Flap counts at record time (0.76.0, every event since
      * 0.93.0): how many of the member's completed flap cycles
      * fall inside the recent window and how many it has completed
@@ -608,6 +628,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 flap_count = m->flap_count;
                 flaps_10m = member_flaps_recent(m, now);
             }
+            /* Every event (0.94.0): the last detection latency
+             * and the last suspect-to-dead duration are frozen
+             * on the event whatever its type, so a SUSPECTED,
+             * DEAD or REVIVED for a peer this node measured
+             * carries them too. A member with no sample still
+             * yields -1 from the -1-until-first-sample fields,
+             * never a fabricated zero. */
+            if (m->detect_last_ms >= 0)
+                detect_ms = m->detect_last_ms;
+            if (m->suspect_dead_last_ms >= 0)
+                suspect_dead_ms = m->suspect_dead_last_ms;
             /* Every event (0.91.0): the age is frozen on the
              * event whatever its type, so a SUSPECTED, DEAD or
              * JOINED for a heard-gossiping-from peer carries it
@@ -619,25 +650,27 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_rtt(&g_event_log, type, id,
-                                          incarnation, ts, phi,
-                                          last_seen_age,
-                                          probes_sent,
-                                          probes_answered,
-                                          probe_rate,
-                                          suspect_ms,
-                                          rtt_mean_ms,
-                                          flaps_10m,
-                                          flap_count,
-                                          traffic_sent,
-                                          traffic_recv,
-                                          rtt_hist,
-                                          probe_rate_hist_latest,
-                                          probe_rate_hist_min,
-                                          probe_rate_hist_samples,
-                                          last_gossip_age,
-                                          rtt_ms,
-                                          rtt_max_ms);
+    uint64_t seq = pulse_event_record_detect(&g_event_log, type, id,
+                                             incarnation, ts, phi,
+                                             last_seen_age,
+                                             probes_sent,
+                                             probes_answered,
+                                             probe_rate,
+                                             suspect_ms,
+                                             rtt_mean_ms,
+                                             flaps_10m,
+                                             flap_count,
+                                             traffic_sent,
+                                             traffic_recv,
+                                             rtt_hist,
+                                             probe_rate_hist_latest,
+                                             probe_rate_hist_min,
+                                             probe_rate_hist_samples,
+                                             last_gossip_age,
+                                             rtt_ms,
+                                             rtt_max_ms,
+                                             detect_ms,
+                                             suspect_dead_ms);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -691,10 +724,15 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * " rtt_ms=<ms> rtt_max_ms=<ms>", after the
          * last_gossip_ms when it is present — the mean probe
          * RTT already rides in the middle since 0.73.0, on
-         * every event since 0.92.0 — so all thirteen
-         * values survive a restart and a replay exactly as the
-         * WATCH stream shows them; an event with none writes
-         * the plain five fields. */
+         * every event since 0.92.0 — and an event whose member
+         * has a locally measured detection latency or a locally
+         * swept death (0.94.0) carries its last detection
+         * latency and its last suspect-to-dead duration as
+         * trailing " detect_ms=<ms> suspect_dead_ms=<ms>",
+         * after the rtt_max_ms when it is present — so every
+         * frozen value survives a restart and a replay exactly
+         * as the WATCH stream shows them; an event with none
+         * writes the plain five fields. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)seq,
                 pulse_event_type_name(type), id, incarnation,
@@ -739,6 +777,11 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             fprintf(f, " rtt_ms=%lld rtt_max_ms=%lld",
                     (long long)rtt_ms,
                     (long long)rtt_max_ms);
+        if (detect_ms >= 0)
+            fprintf(f, " detect_ms=%lld", (long long)detect_ms);
+        if (suspect_dead_ms >= 0)
+            fprintf(f, " suspect_dead_ms=%lld",
+                    (long long)suspect_dead_ms);
         fputc('\n', f);
         fclose(f);
     }

@@ -1029,14 +1029,21 @@ static void test_event_log(void) {
      * last 1 ms, mean 0 ms, worst 4 ms over the 68 answered
      * probes — round-trip with it too: every event for a
      * peer that answered a probe freezes its RTTs, not just a
-     * SLOW or SLOWOK. */
+     * SLOW or SLOWOK. The last detection latency and the last
+     * suspect-to-dead duration at the completion (0.94.0) —
+     * 203 ms from the peer's last contact to the suspicion,
+     * 301 ms sitting SUSPECT before the sweep declared it
+     * DEAD — round-trip with it too: every event for a peer
+     * this node measured freezes its latencies, so a restart
+     * restores how long detection took and how long the
+     * suspicion lasted, not just that the peer died. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
-        pulse_event_record_rtt(&saved, PULSE_EVENT_FLAP,
-                               "127.0.0.1:17904", 1, 1700000313,
-                               -1, 5, 71, 68, -1, -1, 0, 2, 3,
-                               120, 118, hist, 0.96, 0.80, 6,
-                               875, 1, 4);
+        pulse_event_record_detect(&saved, PULSE_EVENT_FLAP,
+                                  "127.0.0.1:17904", 1, 1700000313,
+                                  -1, 5, 71, 68, -1, -1, 0, 2, 3,
+                                  120, 118, hist, 0.96, 0.80, 6,
+                                  875, 1, 4, 203, 301);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1270,6 +1277,12 @@ static void test_event_log(void) {
     CHECK(ev.rtt_ms == 1);
     CHECK(ev.rtt_mean_ms == 0);
     CHECK(ev.rtt_max_ms == 4);
+    /* The last detection latency and the last suspect-to-dead
+     * duration recorded with the completion come back with it
+     * (0.94.0): 203 ms to suspect, 301 ms sitting SUSPECT
+     * before the death. */
+    CHECK(ev.detect_ms == 203);
+    CHECK(ev.suspect_dead_ms == 301);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1615,6 +1628,11 @@ static void test_event_log(void) {
     CHECK(ev.flaps_10m == 2);
     CHECK(ev.flap_count == 3);
     CHECK(ev.rtt_mean_ms == -1);
+    /* A line without the detection-latency fields — the
+     * pre-0.94.0 format — loads with both -1, so an old log
+     * still loads. */
+    CHECK(ev.detect_ms == -1);
+    CHECK(ev.suspect_dead_ms == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);
