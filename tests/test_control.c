@@ -1806,6 +1806,36 @@ int main(void) {
         CHECK(never != NULL && max_null != NULL &&
               (next_id == NULL || max_null < next_id));
     }
+    /* Per-member probe-RTT histogram in JSON (0.84.0): each member
+     * carries "rtt_hist" — the raw bucket counts behind the
+     * PROMETHEUS histogram, [a,b,c,d,e] over the same five
+     * buckets as the global probe_rtt_ms hist — a list for a peer
+     * that answered a probe, null for self and for a peer never
+     * heard from. Check the canned 17901 carries [2,1,1,0,0]
+     * (its four samples 3, 7, 0, 0), the sub-millisecond 17903
+     * carries [1,0,0,0,0], and the never-heard-from 17902 carries
+     * null, each inside its own member object. */
+    {
+        const char *peer = strstr(reply, "\"id\":\"127.0.0.1:17901\"");
+        const char *hist =
+            peer ? strstr(peer, "\"rtt_hist\":[2,1,1,0,0]") : NULL;
+        const char *next_id =
+            peer ? strstr(peer + 1, "\"id\":") : NULL;
+        CHECK(peer != NULL && hist != NULL &&
+              (next_id == NULL || hist < next_id));
+        const char *sub = strstr(reply, "\"id\":\"127.0.0.1:17903\"");
+        const char *hist0 =
+            sub ? strstr(sub, "\"rtt_hist\":[1,0,0,0,0]") : NULL;
+        next_id = sub ? strstr(sub + 1, "\"id\":") : NULL;
+        CHECK(sub != NULL && hist0 != NULL &&
+              (next_id == NULL || hist0 < next_id));
+        const char *never = strstr(reply, "\"id\":\"127.0.0.1:17902\"");
+        const char *hist_null =
+            never ? strstr(never, "\"rtt_hist\":null") : NULL;
+        next_id = never ? strstr(never + 1, "\"id\":") : NULL;
+        CHECK(never != NULL && hist_null != NULL &&
+              (next_id == NULL || hist_null < next_id));
+    }
     /* Per-member probe counts (0.66.0): each member carries
      * "probes_sent" / "probes_answered" — always numbers, never
      * null: 5 / 4 for the canned 17901 (one probe went

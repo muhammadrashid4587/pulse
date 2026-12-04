@@ -1003,6 +1003,26 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
             snprintf(rttmaxbuf, sizeof rttmaxbuf, "%lld",
                      (long long)member_rtt_max_ms(mem));
         }
+        /* Per-member probe-RTT histogram in JSON (0.84.0): the
+         * raw bucket counts behind the PROMETHEUS histogram —
+         * the same five buckets as the global probe_rtt_ms
+         * hist (<1, 1-4, 5-9, 10-49, >=50 ms), raw counts like
+         * that hist rather than cumulative like PROMETHEUS —
+         * null until a probe has been answered, like rtt_ms, so
+         * a JSON consumer can see the tail per peer without
+         * scraping Prometheus. */
+        char rtthistbuf[128];
+        if (mem->rtt_ms < 0 || mem->rtt_samples == 0) {
+            snprintf(rtthistbuf, sizeof rtthistbuf, "null");
+        } else {
+            snprintf(rtthistbuf, sizeof rtthistbuf,
+                     "[%lld,%lld,%lld,%lld,%lld]",
+                     (long long)mem->rtt_hist[0],
+                     (long long)mem->rtt_hist[1],
+                     (long long)mem->rtt_hist[2],
+                     (long long)mem->rtt_hist[3],
+                     (long long)mem->rtt_hist[4]);
+        }
         /* Suspicion age (0.58.0): how long this member has been
          * SUSPECT, in ms — now minus when its current state started.
          * Null unless the member is SUSPECT: an ALIVE member has no
@@ -1230,7 +1250,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         w = snprintf(buf + used, sizeof buf - used,
                      "%s{\"id\":\"%s\",\"incarnation\":%u,\"state\":\"%s\","
                      "\"phi\":%s,\"phi_history\":%s,\"meta\":%s,\"rtt_ms\":%s,"
-                     "\"rtt_mean_ms\":%s,\"rtt_max_ms\":%s,\"slow\":%s,\"quiet\":%s,"
+                     "\"rtt_mean_ms\":%s,\"rtt_max_ms\":%s,\"rtt_hist\":%s,\"slow\":%s,\"quiet\":%s,"
                      "\"suspect_ms\":%s,"
                      "\"last_seen_ms\":%s,"
                      "\"source\":\"%s\",\"probes_sent\":%lld,"
@@ -1245,7 +1265,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"suspect_dead_samples\":%lld}",
                      i == 0 ? "" : ",", mem->id, mem->incarnation,
                      member_state_name(mem->state), phibuf, histbuf, metajson,
-                     rttbuf, rttmeanbuf, rttmaxbuf,
+                     rttbuf, rttmeanbuf, rttmaxbuf, rtthistbuf,
                      member_is_slow(mem, hooks->slow_rtt_threshold_ms)
                          ? "true"
                          : "false",

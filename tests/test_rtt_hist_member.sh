@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Integration test for the per-member probe-RTT histogram (0.83.0):
+# Integration test for the per-member probe-RTT histogram (0.83.0
+# in PROMETHEUS, 0.84.0 in JSON):
 # the same five buckets as the global probe-RTT histogram (<1,
 # 1-4, 5-9, 10-49, >=50 ms), but per peer, as a real histogram
 # (pulse_member_probe_rtt_ms_bucket with _sum/_count) in
@@ -159,6 +160,36 @@ if [ "$CHECK" = "ok" ]; then
 else
     note fail "PROMETHEUS peer histogram is cumulative, +Inf == count >= $ANSWERED answered, <=1 ms bucket holds samples, self and the never-started peer have none"
     echo "$PROM" | grep pulse_member_probe_rtt_ms
+fi
+
+# 4. JSON (0.84.0): the same per-member histogram rides as a raw
+# "rtt_hist" array on each member — five bucket counts, null for
+# self and for the never-started peer. The probed peer's buckets
+# sum to at least the answered count JSON reported a moment
+# earlier (probes keep landing between the reads), and on
+# loopback the sub-millisecond bucket holds samples.
+JSONOUT="$(ctl 18943 JSON | sed -n '1p')"
+CHECK="$(echo "$JSONOUT" | python3 -c "
+import json, sys
+ms = json.load(sys.stdin)['members']
+by_id = {m['id']: m for m in ms}
+peer = by_id.get('127.0.0.1:17944')
+selfm = by_id.get('127.0.0.1:17943')
+never = by_id.get('127.0.0.1:17945')
+ok = peer is not None and isinstance(peer.get('rtt_hist'), list)
+ok = ok and len(peer['rtt_hist']) == 5
+ok = ok and all(isinstance(x, int) and x >= 0 for x in peer['rtt_hist'])
+ok = ok and sum(peer['rtt_hist']) >= $ANSWERED
+ok = ok and peer['rtt_hist'][0] > 0
+ok = ok and selfm is not None and selfm.get('rtt_hist') is None
+ok = ok and never is not None and never.get('rtt_hist') is None
+print('ok' if ok else 'bad')
+")"
+if [ "$CHECK" = "ok" ]; then
+    note ok "JSON peer rtt_hist sums to >= $ANSWERED answered with the sub-millisecond bucket holding samples, null for self and the never-started peer"
+else
+    note fail "JSON peer rtt_hist sums to >= $ANSWERED answered with the sub-millisecond bucket holding samples, null for self and the never-started peer"
+    echo "$JSONOUT" | python3 -c "import json,sys; [print(m['id'], m.get('rtt_hist')) for m in json.load(sys.stdin)['members']]"
 fi
 
 echo "test_rtt_hist_member: $PASS passed, $FAIL failed"

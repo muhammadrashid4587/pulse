@@ -297,7 +297,13 @@
  *       there are no samples; max is 0 then. Each member also carries
  *       "meta": its annotations as a JSON object ({} when it has
  *       none), "rtt_ms" / "rtt_mean_ms" (null until a probe has been
- *       answered), "slow" (true when the peer's mean probe RTT is
+ *       answered), "rtt_max_ms" (0.64.0: the worst single probe,
+ *       null under the same rule) and "rtt_hist" (0.84.0: the raw
+ *       bucket counts behind the per-member PROMETHEUS histogram
+ *       — [a,b,c,d,e] over the same five buckets as the global
+ *       probe_rtt_ms hist, null until a probe has been answered,
+ *       like rtt_ms — so a JSON consumer can see the tail per
+ *       peer without scraping Prometheus), "slow" (true when the peer's mean probe RTT is
  *       above --slow-peer-rtt-ms, false otherwise), "suspect_ms"
  *       (0.58.0: how long the member has been SUSPECT, in ms — null
  *       unless the member is SUSPECT — so a consumer can judge how
