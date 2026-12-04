@@ -488,6 +488,33 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * carries a detect_ms and no suspect_dead_ms. */
     int64_t detect_ms = -1;
     int64_t suspect_dead_ms = -1;
+    /* Detection-latency aggregates (0.98.0): the mean and worst
+     * locally measured detection latency and how many suspicions
+     * the mean is over, and the mean and worst locally swept
+     * SUSPECT-to-DEAD duration and how many deaths the mean is
+     * over — the same values JSON reports as
+     * "detect_mean_ms" / "detect_max_ms" / "detect_samples" and
+     * "suspect_dead_mean_ms" / "suspect_dead_max_ms" /
+     * "suspect_dead_samples" and METRICS as a DETECT /
+     * SUSPECTDEAD line, frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how long detection usually takes for this
+     * peer, and a replayed DEAD event still shows how long
+     * suspicions usually last for it. Carried on every event
+     * whose member has at least one locally measured suspicion
+     * or locally swept death. Self never suspects itself and a
+     * member never suspected by this node, or already gone from
+     * the table when the event is recorded (a GC'd DROPPED, a
+     * LEAVE), has none: -1, never a fabricated zero. The two
+     * triples are independent: a peer suspected but not yet
+     * swept dead carries a detect triple and no suspect-dead
+     * triple. */
+    int64_t detect_mean_ms = -1;
+    int64_t detect_max_ms = -1;
+    int64_t detect_samples = -1;
+    int64_t suspect_dead_mean_ms = -1;
+    int64_t suspect_dead_max_ms = -1;
+    int64_t suspect_dead_samples = -1;
     /* Phi-history summary at record time (0.95.0): the latest
      * and maximum sampled phi in the member's 16-sample phi
      * history and how many samples the window holds when the
@@ -714,6 +741,25 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 detect_ms = m->detect_last_ms;
             if (m->suspect_dead_last_ms >= 0)
                 suspect_dead_ms = m->suspect_dead_last_ms;
+            /* Every event (0.98.0): the detection-latency
+             * aggregates are frozen on the event whatever its
+             * type, so a SUSPECTED, DEAD or REVIVED for a peer
+             * this node measured carries them too — under the
+             * same gates as the last values, so a detect triple
+             * always rides with a detect_ms and a suspect-dead
+             * triple always rides with a suspect_dead_ms. A
+             * member with no sample still yields -1 from the
+             * 0 sample counts, never a fabricated zero. */
+            if (m->detect_samples > 0) {
+                detect_mean_ms = member_detect_mean_ms(m);
+                detect_max_ms = m->detect_max_ms;
+                detect_samples = m->detect_samples;
+            }
+            if (m->suspect_dead_samples > 0) {
+                suspect_dead_mean_ms = member_suspect_dead_mean_ms(m);
+                suspect_dead_max_ms = m->suspect_dead_max_ms;
+                suspect_dead_samples = m->suspect_dead_samples;
+            }
             /* Every event (0.95.0): the phi-history summary is
              * frozen on the event whatever its type, so a
              * SUSPECTED, DEAD or JOINED for a peer with a
@@ -758,7 +804,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_phi_hist_list(
+    uint64_t seq = pulse_event_record_detect_stats(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -768,7 +814,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         rtt_max_ms, detect_ms, suspect_dead_ms, phi_hist_latest,
         phi_hist_max, phi_hist_samples, traffic_sent_kinds,
         traffic_recv_kinds, phi_hist_list_ms, phi_hist_list_phi,
-        phi_hist_list_count);
+        phi_hist_list_count, detect_mean_ms, detect_max_ms,
+        detect_samples, suspect_dead_mean_ms, suspect_dead_max_ms,
+        suspect_dead_samples);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -828,11 +876,24 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * latency and its last suspect-to-dead duration as
          * trailing " detect_ms=<ms> suspect_dead_ms=<ms>",
          * after the rtt_max_ms when it is present — and an
-         * event whose member has a sampled phi history
+         * event whose member has at least one locally measured
+         * suspicion or locally swept death (0.98.0) carries its
+         * detection-latency aggregates and its suspect-to-dead
+         * aggregates as trailing
+         * " detect_mean_ms=<ms> detect_max_ms=<ms>
+         * detect_samples=<n> suspect_dead_mean_ms=<ms>
+         * suspect_dead_max_ms=<ms> suspect_dead_samples=<n>",
+         * after the suspect_dead_ms when it is present — the
+         * mean and worst detection latency and how many
+         * suspicions the mean is over, and the mean and worst
+         * suspect-to-dead duration and how many deaths the mean
+         * is over, the same values JSON reports, the two triples
+         * independent like the last values — and an event
+         * whose member has a sampled phi history
          * (0.95.0) carries its latest and maximum sampled phi
          * and its sample count as trailing
          * " phi_hist=<latest> <max> <samples>", after the
-         * suspect_dead_ms when it is present — and an event
+         * suspect_dead_samples when it is present — and an event
          * whose member had exchanged gossip traffic with this
          * node (0.96.0) carries its per-kind counts as trailing
          * " traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]",
@@ -893,6 +954,19 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (suspect_dead_ms >= 0)
             fprintf(f, " suspect_dead_ms=%lld",
                     (long long)suspect_dead_ms);
+        if (detect_samples >= 0)
+            fprintf(f, " detect_mean_ms=%lld detect_max_ms=%lld "
+                       "detect_samples=%lld",
+                    (long long)detect_mean_ms,
+                    (long long)detect_max_ms,
+                    (long long)detect_samples);
+        if (suspect_dead_samples >= 0)
+            fprintf(f, " suspect_dead_mean_ms=%lld "
+                       "suspect_dead_max_ms=%lld "
+                       "suspect_dead_samples=%lld",
+                    (long long)suspect_dead_mean_ms,
+                    (long long)suspect_dead_max_ms,
+                    (long long)suspect_dead_samples);
         if (phi_hist_samples >= 0)
             fprintf(f, " phi_hist=%.2f %.2f %lld",
                     phi_hist_latest, phi_hist_max,

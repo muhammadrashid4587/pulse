@@ -394,6 +394,55 @@ typedef struct {
      * EVENT line, after the detect_ms field when it is present,
      * and the persisted log carries the same trailing field. */
     int64_t suspect_dead_ms;
+    /* Detection-latency aggregates at record time (0.98.0): the
+     * mean and worst locally measured detection latency and how
+     * many suspicions the mean is over — the same values JSON
+     * reports as "detect_mean_ms" / "detect_max_ms" /
+     * "detect_samples" and METRICS as a DETECT line — frozen at
+     * the event instead of recomputed at replay time, so a
+     * replayed SUSPECTED event still shows not only how long
+     * this suspicion took but how long detection usually takes
+     * for this peer, and a DEAD event shows the same aggregates
+     * frozen at the death. Carried on every event whose member
+     * has at least one locally measured suspicion — the same
+     * gate as the last latency above, so the two always ride
+     * together. -1 for all three when the member was never
+     * suspected by this node, for self (it never suspects
+     * itself), or when the member had already left the table
+     * when the event was recorded: an absent value, never a
+     * fabricated zero. A WATCH consumer reads them as trailing
+     * " detect_mean_ms=<ms> detect_max_ms=<ms>
+     * detect_samples=<n>" on the EVENT line, after the
+     * suspect_dead_ms field when it is present, and the
+     * persisted log carries the same trailing fields. */
+    int64_t detect_mean_ms;
+    int64_t detect_max_ms;
+    int64_t detect_samples;
+    /* Suspect-to-dead aggregates at record time (0.98.0): the
+     * mean and worst locally swept SUSPECT-to-DEAD duration and
+     * how many deaths the mean is over — the same values JSON
+     * reports as "suspect_dead_mean_ms" /
+     * "suspect_dead_max_ms" / "suspect_dead_samples" and
+     * METRICS as a SUSPECTDEAD line — frozen at the event
+     * instead of recomputed at replay time, so a replayed DEAD
+     * event still shows not only how long this suspicion lasted
+     * but how long suspicions usually last for this peer, and a
+     * later SUSPECTED for the same peer still shows the
+     * aggregates of the previous deaths. Carried on every event
+     * whose member has at least one locally swept death — the
+     * same gate as the last duration above, so the two always
+     * ride together. -1 for all three when the member was never
+     * swept DEAD by this node, for self (it never suspects
+     * itself), or when the member had already left the table
+     * when the event was recorded: an absent value, never a
+     * fabricated zero. A WATCH consumer reads them as trailing
+     * " suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+     * suspect_dead_samples=<n>" on the EVENT line, after the
+     * detect_samples field when it is present, and the
+     * persisted log carries the same trailing fields. */
+    int64_t suspect_dead_mean_ms;
+    int64_t suspect_dead_max_ms;
+    int64_t suspect_dead_samples;
     /* Phi-history summary at record time (0.95.0): the latest
      * and maximum sampled phi in the member's 16-sample phi
      * history and how many samples the window holds when the
@@ -1021,6 +1070,66 @@ uint64_t pulse_event_record_phi_hist_list(pulse_event_log_t *log,
                                           const double *phi_hist_list_phi,
                                           int64_t phi_hist_list_count);
 
+/* The same, carrying the detection-latency aggregates at record
+ * time (0.98.0) in addition to everything
+ * pulse_event_record_phi_hist_list carries: the caller passes
+ * the member's mean and worst locally measured detection
+ * latency and how many suspicions the mean is over, and the
+ * mean and worst locally swept SUSPECT-to-DEAD duration and how
+ * many deaths the mean is over — the same values JSON reports
+ * as "detect_mean_ms" / "detect_max_ms" / "detect_samples" and
+ * "suspect_dead_mean_ms" / "suspect_dead_max_ms" /
+ * "suspect_dead_samples" — or -1 for each triple when the
+ * member has no locally measured suspicion or no locally swept
+ * death (never suspected or swept by this node), is self, or
+ * had already left the table when the event was recorded. The
+ * two triples are independent: a peer suspected but not yet
+ * swept dead carries a detect triple and no suspect-dead
+ * triple, like the last values the 0.94.0 function carries.
+ * The aggregates are frozen at the event: a replayed SUSPECTED
+ * event still shows how long detection usually takes for this
+ * peer, and a DEAD event shows the same aggregates frozen at
+ * the death — the last values alone say only how long this one
+ * suspicion took. */
+uint64_t pulse_event_record_detect_stats(pulse_event_log_t *log,
+                                         pulse_event_type_t type,
+                                         const char *id,
+                                         uint32_t incarnation,
+                                         int64_t unix_ts, double phi,
+                                         int64_t last_seen_ms,
+                                         int64_t probes_sent,
+                                         int64_t probes_answered,
+                                         double probe_rate,
+                                         int64_t suspect_ms,
+                                         int64_t rtt_mean_ms,
+                                         int64_t flaps_10m,
+                                         int64_t flap_count,
+                                         int64_t traffic_sent,
+                                         int64_t traffic_recv,
+                                         const int64_t *rtt_hist,
+                                         double probe_rate_hist_latest,
+                                         double probe_rate_hist_min,
+                                         int64_t probe_rate_hist_samples,
+                                         int64_t last_gossip_ms,
+                                         int64_t rtt_ms,
+                                         int64_t rtt_max_ms,
+                                         int64_t detect_ms,
+                                         int64_t suspect_dead_ms,
+                                         double phi_hist_latest,
+                                         double phi_hist_max,
+                                         int64_t phi_hist_samples,
+                                         const int64_t *traffic_sent_kinds,
+                                         const int64_t *traffic_recv_kinds,
+                                         const int64_t *phi_hist_list_ms,
+                                         const double *phi_hist_list_phi,
+                                         int64_t phi_hist_list_count,
+                                         int64_t detect_mean_ms,
+                                         int64_t detect_max_ms,
+                                         int64_t detect_samples,
+                                         int64_t suspect_dead_mean_ms,
+                                         int64_t suspect_dead_max_ms,
+                                         int64_t suspect_dead_samples);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -1080,6 +1189,22 @@ uint64_t pulse_event_record_phi_hist_list(pulse_event_log_t *log,
  * the traffic_recv_kinds when it is present: the member's whole
  * 16-sample phi history at record time, the same [age_ms, phi]
  * pairs JSON reports as "phi_history", oldest first),
+ * and trailing
+ * " detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>"
+ * on an event whose member has at least one locally measured
+ * suspicion — 0.98.0, after the suspect_dead_ms when it is
+ * present: the mean and worst detection latency and how many
+ * suspicions the mean is over at record time, the same values
+ * JSON reports as "detect_mean_ms" / "detect_max_ms" /
+ * "detect_samples" — and trailing
+ * " suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+ * suspect_dead_samples=<n>" on an event whose member has at
+ * least one locally swept death — 0.98.0, after the
+ * detect_samples when it is present: the mean and worst
+ * suspect-to-dead duration and how many deaths the mean is
+ * over at record time, the same values JSON reports as
+ * "suspect_dead_mean_ms" / "suspect_dead_max_ms" /
+ * "suspect_dead_samples",
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -1151,7 +1276,18 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * twelve counts -1. A line without the trailing
  * " phi_hist_list=[[age,phi],[age,phi],...]" — written before
  * 0.97.0, or any event whose member has no sampled phi history
- * — loads with the count -1 and every slot -1. */
+ * — loads with the count -1 and every slot -1. A line without
+ * the trailing
+ * " detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>"
+ * — written before 0.98.0, or any event whose member has no
+ * locally measured suspicion — loads with mean, maximum and
+ * samples all -1; a line without the trailing
+ * " suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+ * suspect_dead_samples=<n>" — written before 0.98.0, or any
+ * event whose member has no locally swept death — loads with
+ * mean, maximum and samples all -1; the two triples are parsed
+ * independently, so a line may carry a detect triple with no
+ * suspect-dead triple, like the last values. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

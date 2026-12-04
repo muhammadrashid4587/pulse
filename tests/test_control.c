@@ -1055,7 +1055,15 @@ static void test_event_log(void) {
      * round-trips with it too: every event for a peer with a
      * sampled phi history freezes the climb sample by sample,
      * so a restart restores how phi rose, not just how far it
-     * climbed. */
+     * climbed. The detection-latency aggregates at the
+     * completion (0.98.0) — mean 225 ms, worst 300 ms over 2
+     * suspicions, and mean 301 ms, worst 302 ms over 2 swept
+     * deaths, matching the canned member's sums — round-trip
+     * with it too: every event for a peer this node measured
+     * freezes the aggregates, so a restart restores how long
+     * detection usually takes for this peer and how long
+     * suspicions usually last, not just how long this one
+     * suspicion took and this one death lasted. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
         int64_t sent_kinds[6] = {40, 30, 2, 1, 25, 22};
@@ -1064,14 +1072,15 @@ static void test_event_log(void) {
                               1400, 1500, 1600};
         double list_phi[9] = {0.10, 0.25, 0.40, 1.10, 2.30, 4.50,
                               8.10, 6.20, 7.42};
-        pulse_event_record_phi_hist_list(&saved, PULSE_EVENT_FLAP,
-                                         "127.0.0.1:17904", 1,
-                                         1700000313, -1, 5, 71, 68,
-                                         -1, -1, 0, 2, 3, 120, 118,
-                                         hist, 0.96, 0.80, 6, 875, 1,
-                                         4, 203, 301, 7.42, 8.10, 9,
-                                         sent_kinds, recv_kinds,
-                                         list_ms, list_phi, 9);
+        pulse_event_record_detect_stats(&saved, PULSE_EVENT_FLAP,
+                                        "127.0.0.1:17904", 1,
+                                        1700000313, -1, 5, 71, 68,
+                                        -1, -1, 0, 2, 3, 120, 118,
+                                        hist, 0.96, 0.80, 6, 875, 1,
+                                        4, 203, 301, 7.42, 8.10, 9,
+                                        sent_kinds, recv_kinds,
+                                        list_ms, list_phi, 9,
+                                        225, 300, 2, 301, 302, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1311,6 +1320,18 @@ static void test_event_log(void) {
      * before the death. */
     CHECK(ev.detect_ms == 203);
     CHECK(ev.suspect_dead_ms == 301);
+    /* The detection-latency aggregates recorded with the
+     * completion come back with it (0.98.0): mean 225 ms, worst
+     * 300 ms over 2 suspicions, and mean 301 ms, worst 302 ms
+     * over 2 swept deaths — the mean differs from the last, so
+     * the aggregates are really the aggregates, not the last
+     * value copied twice. */
+    CHECK(ev.detect_mean_ms == 225);
+    CHECK(ev.detect_max_ms == 300);
+    CHECK(ev.detect_samples == 2);
+    CHECK(ev.suspect_dead_mean_ms == 301);
+    CHECK(ev.suspect_dead_max_ms == 302);
+    CHECK(ev.suspect_dead_samples == 2);
     /* The phi-history summary recorded with the completion
      * comes back with it (0.95.0): latest sampled phi 7.42,
      * maximum 8.10, 9 samples in the window. */
@@ -1723,6 +1744,15 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_list_phi[0] == -1);
     CHECK(ev.phi_hist_list_ms[8] == -1);
     CHECK(ev.phi_hist_list_phi[8] == -1);
+    /* A line without the detection-latency aggregates — the
+     * pre-0.98.0 format — loads with mean, maximum and samples
+     * all -1 for both triples, so an old log still loads. */
+    CHECK(ev.detect_mean_ms == -1);
+    CHECK(ev.detect_max_ms == -1);
+    CHECK(ev.detect_samples == -1);
+    CHECK(ev.suspect_dead_mean_ms == -1);
+    CHECK(ev.suspect_dead_max_ms == -1);
+    CHECK(ev.suspect_dead_samples == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);

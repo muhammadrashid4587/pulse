@@ -162,6 +162,11 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t last_gossip_ms, int64_t rtt_ms,
                        int64_t rtt_max_ms, int64_t detect_ms,
                        int64_t suspect_dead_ms,
+                       int64_t detect_mean_ms, int64_t detect_max_ms,
+                       int64_t detect_samples,
+                       int64_t suspect_dead_mean_ms,
+                       int64_t suspect_dead_max_ms,
+                       int64_t suspect_dead_samples,
                        double phi_hist_latest, double phi_hist_max,
                        int64_t phi_hist_samples,
                        const int64_t *traffic_sent_kinds,
@@ -198,6 +203,12 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->rtt_max_ms = rtt_max_ms;
     slot->detect_ms = detect_ms;
     slot->suspect_dead_ms = suspect_dead_ms;
+    slot->detect_mean_ms = detect_mean_ms;
+    slot->detect_max_ms = detect_max_ms;
+    slot->detect_samples = detect_samples;
+    slot->suspect_dead_mean_ms = suspect_dead_mean_ms;
+    slot->suspect_dead_max_ms = suspect_dead_max_ms;
+    slot->suspect_dead_samples = suspect_dead_samples;
     slot->phi_hist_latest = phi_hist_latest;
     slot->phi_hist_max = phi_hist_max;
     slot->phi_hist_samples = phi_hist_samples;
@@ -647,6 +658,57 @@ uint64_t pulse_event_record_phi_hist_list(pulse_event_log_t *log,
                                           const int64_t *phi_hist_list_ms,
                                           const double *phi_hist_list_phi,
                                           int64_t phi_hist_list_count) {
+    return pulse_event_record_detect_stats(
+        log, type, id, incarnation, unix_ts, phi, last_seen_ms,
+        probes_sent, probes_answered, probe_rate, suspect_ms,
+        rtt_mean_ms, flaps_10m, flap_count, traffic_sent,
+        traffic_recv, rtt_hist, probe_rate_hist_latest,
+        probe_rate_hist_min, probe_rate_hist_samples,
+        last_gossip_ms, rtt_ms, rtt_max_ms, detect_ms,
+        suspect_dead_ms, phi_hist_latest, phi_hist_max,
+        phi_hist_samples, traffic_sent_kinds, traffic_recv_kinds,
+        phi_hist_list_ms, phi_hist_list_phi, phi_hist_list_count,
+        -1, -1, -1, -1, -1, -1);
+}
+
+uint64_t pulse_event_record_detect_stats(pulse_event_log_t *log,
+                                         pulse_event_type_t type,
+                                         const char *id,
+                                         uint32_t incarnation,
+                                         int64_t unix_ts, double phi,
+                                         int64_t last_seen_ms,
+                                         int64_t probes_sent,
+                                         int64_t probes_answered,
+                                         double probe_rate,
+                                         int64_t suspect_ms,
+                                         int64_t rtt_mean_ms,
+                                         int64_t flaps_10m,
+                                         int64_t flap_count,
+                                         int64_t traffic_sent,
+                                         int64_t traffic_recv,
+                                         const int64_t *rtt_hist,
+                                         double probe_rate_hist_latest,
+                                         double probe_rate_hist_min,
+                                         int64_t probe_rate_hist_samples,
+                                         int64_t last_gossip_ms,
+                                         int64_t rtt_ms,
+                                         int64_t rtt_max_ms,
+                                         int64_t detect_ms,
+                                         int64_t suspect_dead_ms,
+                                         double phi_hist_latest,
+                                         double phi_hist_max,
+                                         int64_t phi_hist_samples,
+                                         const int64_t *traffic_sent_kinds,
+                                         const int64_t *traffic_recv_kinds,
+                                         const int64_t *phi_hist_list_ms,
+                                         const double *phi_hist_list_phi,
+                                         int64_t phi_hist_list_count,
+                                         int64_t detect_mean_ms,
+                                         int64_t detect_max_ms,
+                                         int64_t detect_samples,
+                                         int64_t suspect_dead_mean_ms,
+                                         int64_t suspect_dead_max_ms,
+                                         int64_t suspect_dead_samples) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -656,6 +718,9 @@ uint64_t pulse_event_record_phi_hist_list(pulse_event_log_t *log,
                probe_rate_hist_latest, probe_rate_hist_min,
                probe_rate_hist_samples, last_gossip_ms, rtt_ms,
                rtt_max_ms, detect_ms, suspect_dead_ms,
+               detect_mean_ms, detect_max_ms, detect_samples,
+               suspect_dead_mean_ms, suspect_dead_max_ms,
+               suspect_dead_samples,
                phi_hist_latest, phi_hist_max, phi_hist_samples,
                traffic_sent_kinds, traffic_recv_kinds,
                phi_hist_list_ms, phi_hist_list_phi,
@@ -746,7 +811,24 @@ uint64_t pulse_event_record_phi_hist_list(pulse_event_log_t *log,
  * whole 16-sample phi history when the event was recorded,
  * the same [age_ms, phi] pairs JSON reports as
  * "phi_history", oldest first — after the
- * traffic_recv_kinds when it is present; the loader accepts
+ * traffic_recv_kinds when it is present; and an event whose
+ * member has at least one locally measured suspicion (0.98.0)
+ * carries trailing
+ * " detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>"
+ * — the mean and worst detection latency and how many
+ * suspicions the mean is over when the event was recorded,
+ * the same values JSON reports as "detect_mean_ms" /
+ * "detect_max_ms" / "detect_samples" — after the
+ * suspect_dead_ms when it is present; and an event whose
+ * member has at least one locally swept death (0.98.0)
+ * carries trailing
+ * " suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+ * suspect_dead_samples=<n>" — the mean and worst
+ * suspect-to-dead duration and how many deaths the mean is
+ * over when the event was recorded, the same values JSON
+ * reports as "suspect_dead_mean_ms" /
+ * "suspect_dead_max_ms" / "suspect_dead_samples" — after the
+ * detect_samples when it is present; the loader accepts
  * lines with any of the trailing fields, or none of them. An
  * event with none writes the plain five fields, so existing
  * consumers see byte-identical lines. */
@@ -791,10 +873,11 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
          * buckets, then the probe-rate history summary, then the
          * last-gossip age, then the last and worst probe RTT,
          * then the last detection latency and the last
-         * suspect-to-dead duration, then the phi-history
-         * summary, then the per-kind traffic counts, then the
-         * full phi-history list — the same order the WATCH
-         * stream writes them. */
+         * suspect-to-dead duration, then the detection-latency
+         * aggregates and the suspect-to-dead aggregates, then
+         * the phi-history summary, then the per-kind traffic
+         * counts, then the full phi-history list — the same
+         * order the WATCH stream writes them. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)held[i].seq,
                 pulse_event_type_name(held[i].type), held[i].id,
@@ -850,6 +933,19 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
         if (held[i].suspect_dead_ms >= 0)
             fprintf(f, " suspect_dead_ms=%lld",
                     (long long)held[i].suspect_dead_ms);
+        if (held[i].detect_samples >= 0)
+            fprintf(f, " detect_mean_ms=%lld detect_max_ms=%lld "
+                       "detect_samples=%lld",
+                    (long long)held[i].detect_mean_ms,
+                    (long long)held[i].detect_max_ms,
+                    (long long)held[i].detect_samples);
+        if (held[i].suspect_dead_samples >= 0)
+            fprintf(f, " suspect_dead_mean_ms=%lld "
+                       "suspect_dead_max_ms=%lld "
+                       "suspect_dead_samples=%lld",
+                    (long long)held[i].suspect_dead_mean_ms,
+                    (long long)held[i].suspect_dead_max_ms,
+                    (long long)held[i].suspect_dead_samples);
         if (held[i].phi_hist_samples >= 0)
             fprintf(f, " phi_hist=%.2f %.2f %lld",
                     held[i].phi_hist_latest,
@@ -950,7 +1046,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * or without all five (written before 0.60.0/0.61.0/
          * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
          * 0.88.0/0.89.0/0.91.0/0.92.0/0.93.0/0.94.0/0.95.0/
-         * 0.96.0/0.97.0, or an event with nothing measured),
+         * 0.96.0/0.97.0/0.98.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -1119,6 +1215,74 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             if (sscanf(suspect_dead_at + 17, "%lld", &v) == 1)
                 suspect_dead_ms = (int64_t)v;
         }
+        /* An event whose member has at least one locally
+         * measured suspicion carries trailing
+         * " detect_mean_ms=<ms> detect_max_ms=<ms>
+         * detect_samples=<n>" (0.98.0) — after the last
+         * suspect-to-dead duration when it is present: the mean
+         * and worst detection latency and how many suspicions
+         * the mean is over when the event was recorded — and an
+         * event whose member has at least one locally swept
+         * death carries trailing
+         * " suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+         * suspect_dead_samples=<n>" (0.98.0) — after the detect
+         * sample count when it is present: the mean and worst
+         * suspect-to-dead duration and how many deaths the mean
+         * is over when the event was recorded. Parsed
+         * independently like the other trailing fields, so a
+         * line without them — written before 0.98.0, or any
+         * event whose member has no locally measured suspicion
+         * or swept death — loads with mean, maximum and samples
+         * all -1, and a line may carry one triple without the
+         * other: a peer suspected but not yet swept dead has a
+         * detect triple and no suspect-dead triple. */
+        int64_t detect_mean_ms = -1;
+        int64_t detect_max_ms = -1;
+        int64_t detect_samples = -1;
+        int64_t suspect_dead_mean_ms = -1;
+        int64_t suspect_dead_max_ms = -1;
+        int64_t suspect_dead_samples = -1;
+        const char *detect_mean_at = strstr(line, " detect_mean_ms=");
+        if (detect_mean_at) {
+            long long v;
+            if (sscanf(detect_mean_at + 16, "%lld", &v) == 1)
+                detect_mean_ms = (int64_t)v;
+        }
+        const char *detect_max_at = strstr(line, " detect_max_ms=");
+        if (detect_max_at) {
+            long long v;
+            if (sscanf(detect_max_at + 15, "%lld", &v) == 1)
+                detect_max_ms = (int64_t)v;
+        }
+        const char *detect_samples_at =
+            strstr(line, " detect_samples=");
+        if (detect_samples_at) {
+            long long v;
+            if (sscanf(detect_samples_at + 16, "%lld", &v) == 1)
+                detect_samples = (int64_t)v;
+        }
+        const char *suspect_dead_mean_at =
+            strstr(line, " suspect_dead_mean_ms=");
+        if (suspect_dead_mean_at) {
+            long long v;
+            if (sscanf(suspect_dead_mean_at + 22, "%lld", &v) == 1)
+                suspect_dead_mean_ms = (int64_t)v;
+        }
+        const char *suspect_dead_max_at =
+            strstr(line, " suspect_dead_max_ms=");
+        if (suspect_dead_max_at) {
+            long long v;
+            if (sscanf(suspect_dead_max_at + 21, "%lld", &v) == 1)
+                suspect_dead_max_ms = (int64_t)v;
+        }
+        const char *suspect_dead_samples_at =
+            strstr(line, " suspect_dead_samples=");
+        if (suspect_dead_samples_at) {
+            long long v;
+            if (sscanf(suspect_dead_samples_at + 22, "%lld",
+                       &v) == 1)
+                suspect_dead_samples = (int64_t)v;
+        }
         /* An event whose member has a sampled phi history
          * carries a trailing
          * " phi_hist=<latest> <max> <samples>" (0.95.0) —
@@ -1274,6 +1438,9 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        probe_rate_hist_min, probe_rate_hist_samples,
                        last_gossip_ms, rtt_ms, rtt_max_ms,
                        detect_ms, suspect_dead_ms,
+                       detect_mean_ms, detect_max_ms, detect_samples,
+                       suspect_dead_mean_ms, suspect_dead_max_ms,
+                       suspect_dead_samples,
                        phi_hist_latest, phi_hist_max,
                        phi_hist_samples,
                        traffic_sent_kinds, traffic_recv_kinds,

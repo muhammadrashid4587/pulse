@@ -3628,6 +3628,33 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * peer suspected but not yet swept dead carries a
              * detect_ms and no suspect_dead_ms. A member with no
              * sample carries neither, never a fabricated zero.
+             * Detection-latency aggregates (0.98.0): an event
+             * whose member has at least one locally measured
+             * suspicion carries the mean and worst detection
+             * latency and how many suspicions the mean is over,
+             * as trailing
+             * " detect_mean_ms=<ms> detect_max_ms=<ms>
+             * detect_samples=<n>" — the same values JSON reports
+             * as "detect_mean_ms" / "detect_max_ms" /
+             * "detect_samples", frozen at the event so a replay
+             * still shows how long detection usually takes for
+             * this peer, not only how long this one suspicion
+             * took — after the suspect_dead_ms field when it is
+             * present; and an event whose member has at least
+             * one locally swept death carries the mean and worst
+             * suspect-to-dead duration and how many deaths the
+             * mean is over, as trailing
+             * " suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+             * suspect_dead_samples=<n>" — the same values JSON
+             * reports as "suspect_dead_mean_ms" /
+             * "suspect_dead_max_ms" / "suspect_dead_samples",
+             * frozen at the event — after the detect_samples
+             * field when it is present. The two triples are
+             * independent, under the same gates as the last
+             * values, so a detect triple always rides with a
+             * detect_ms and a suspect-dead triple always rides
+             * with a suspect_dead_ms. A member with no sample
+             * carries neither triple, never a fabricated zero.
              * Phi-history summary (0.95.0): an event whose member
              * has a sampled phi history carries the latest and
              * maximum sampled phi and how many samples the window
@@ -3636,7 +3663,7 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * summary METRICS reports as a PHIHIST line, frozen
              * at the event so a replay still shows how far the
              * peer's phi had climbed before the suspicion fired
-             * — after the suspect_dead_ms field when it is
+             * — after the suspect_dead_samples field when it is
              * present; a node without --phi-accrual carries
              * none, never a fabricated zero. Per-kind gossip
              * traffic counts (0.96.0): an event whose member had
@@ -3769,6 +3796,25 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " suspect_dead_ms=%lld",
                          (long long)ev.suspect_dead_ms);
+                used = strlen(line);
+            }
+            if (ev.detect_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " detect_mean_ms=%lld detect_max_ms=%lld "
+                         "detect_samples=%lld",
+                         (long long)ev.detect_mean_ms,
+                         (long long)ev.detect_max_ms,
+                         (long long)ev.detect_samples);
+                used = strlen(line);
+            }
+            if (ev.suspect_dead_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " suspect_dead_mean_ms=%lld "
+                         "suspect_dead_max_ms=%lld "
+                         "suspect_dead_samples=%lld",
+                         (long long)ev.suspect_dead_mean_ms,
+                         (long long)ev.suspect_dead_max_ms,
+                         (long long)ev.suspect_dead_samples);
                 used = strlen(line);
             }
             if (ev.phi_hist_samples >= 0) {

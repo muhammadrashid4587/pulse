@@ -468,6 +468,26 @@ building block, not a production service mesh.
   peer suspected but not yet swept dead carries a `detect_ms` and
   no `suspect_dead_ms`. See "Detection latency in the event log"
   below.
+- Detection-latency aggregates in the event log: every `WATCH`
+  `EVENT` line for a member this node has locally measured also
+  carries trailing
+  ` detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>`
+  and, when the member has a locally swept death,
+  ` suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+  suspect_dead_samples=<n>` — the mean and worst detection
+  latency and how many suspicions the mean is over, and the mean
+  and worst suspect-to-dead duration and how many deaths the
+  mean is over, the same values `JSON` reports as
+  `detect_mean_ms` / `detect_max_ms` / `detect_samples` and
+  `suspect_dead_mean_ms` / `suspect_dead_max_ms` /
+  `suspect_dead_samples` — frozen at the event instead of
+  recomputed at replay time, so a replayed `SUSPECTED` still
+  shows how long detection usually takes for this peer, not only
+  how long this one suspicion took. Self, a member never
+  suspected or swept dead by this node, and a member already
+  gone from the table carry no fields; the two triples are
+  independent, like the last values. See "Detection-latency
+  aggregates in the event log" below.
 - Phi history in the event log: every `WATCH` `EVENT` line for a
   member with a sampled phi history carries trailing
   ` phi_hist=<latest> <max> <samples>` — the latest and maximum
@@ -3716,6 +3736,49 @@ and no `suspect_dead_ms`, the `DEAD` carries the same frozen
 and the persisted file and a `WATCH FROM 0` replay carry the same
 `DEAD` line.
 
+## Detection-latency aggregates in the event log
+
+Since 0.98.0 the per-member detection-latency aggregates are also
+frozen onto every `WATCH` `EVENT` line — trailing
+` detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>` after
+the ` suspect_dead_ms` field when it is present, and trailing
+` suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms>
+suspect_dead_samples=<n>` after the ` detect_samples` field when
+it is present — and into the persisted `<data-dir>/events` file,
+for every event whose member this node has locally measured: a
+replayed `SUSPECTED` still shows how long detection usually takes
+for this peer and how many suspicions that is over, not only how
+long this one suspicion took, and a `DEAD` shows how long
+suspicions usually last for this peer, since the values are read
+off the member at record time — the `SUSPECTED` already carries
+the aggregates over the suspicion just measured, because the
+sample is recorded before the event, and the `DEAD` already
+carries the aggregates over the death just swept, for the same
+reason, while a later `SUSPECTED` for the same peer still shows
+the aggregates of the previous deaths. The two triples are
+independent, under the same gates as the last values: a peer
+suspected but not yet swept dead carries a detect triple and no
+suspect-dead triple, and a suspicion or death learned from gossip
+directly adds no sample to either, like the global latencies. Self
+and a member never suspected or swept dead by this node carry
+neither triple, never a fabricated zero, and a member already
+gone from the table when the event is recorded carries none
+either — a `DROPPED` writes the plain five fields. Old lines
+without the fields still load with neither triple. Adding the
+trailing fields to every event line meant widening the
+`$`-anchored `EVENT`-line regexes in the shell tests to tolerate
+the optional new triples, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0,
+0.94.0, 0.95.0, 0.96.0 and 0.97.0. Covered by unit tests for a
+`FLAP` line round-tripping with both triples through save/load —
+mean 225 ms, worst 300 ms over 2 suspicions, mean 301 ms, worst
+302 ms over 2 swept deaths — and by
+`tests/test_detect_stats_event_log.sh`, which kills a peer and
+checks the `SUSPECTED` carries the frozen detect triple agreeing
+with `JSON` and no suspect-dead triple, the `DEAD` carries the
+same frozen detect triple and the frozen suspect-dead triple
+agreeing with `JSON`, and the persisted file and a `WATCH FROM 0`
+replay carry the same `DEAD` line.
+
 ## Phi history in the event log
 
 Since 0.95.0 the per-member phi-history summary is also frozen
@@ -4895,3 +4958,4 @@ Done in 0.50.0.
 - ~~Phi history in the event log: the latest and maximum sampled phi and the sample count `METRICS` already reports as a `PHIHIST` line (0.86.0) and `JSON` already reports as the `phi_history` list (0.47.0) are now also frozen onto every `WATCH` `EVENT` line — trailing ` phi_hist=<latest> <max> <samples>` after the ` suspect_dead_ms` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member has a sampled phi history, so a replayed `SUSPECTED` still shows how far the peer's phi had climbed before the suspicion fired and a `DEAD` shows the same summary frozen at the death; the gate is the same as the `PHIHIST` line's — phi-accrual mode on, heartbeat history with at least `PULSE_PHI_MIN_SAMPLES` intervals, at least one sample taken — so a node without `--phi-accrual` carries no field, and a member with fewer than `PULSE_PHI_MIN_SAMPLES` heartbeat intervals carries none either, never a fabricated zero; self and a member already gone from the table carry no field, and old-format lines without the field still load with no summary; adding the trailing field to every event line meant widening the `$`-anchored `EVENT`-line regexes in `tests/test_phi_watch.sh` to tolerate the optional new triple, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0 and 0.94.0; covered by unit tests for the summary round-tripping on a `FLAP` event (latest 7.42, maximum 8.10, 9 samples) through save/load and for old-format lines loading with no summary, and an integration test that kills a peer in phi-accrual mode and checks no event carries the field before the crash though `JSON` already reports a `phi_history`, the `SUSPECTED` carries the frozen summary with a maximum at least the 8.0 threshold and at least the crossing phi on the same line, the `DEAD` carries the frozen summary with the maximum still at least the threshold, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.95.0.
 - ~~Per-kind gossip traffic counts in the event log: the per-kind counts `JSON` already reports as the `traffic` object (0.80.0) and `METRICS` already carries as a `TRAFFIC` line are now also frozen onto every `WATCH` `EVENT` line — trailing ` traffic_sent_kinds=[a,b,c,d,e,f] traffic_recv_kinds=[a,b,c,d,e,f]` after the ` phi_hist` field when it is present, in `PULSE_TRAFFIC_KINDS` order (PING, ACK, PING_REQ, JOIN, GOSSIP, SYNC), so each list sums to the ` traffic_sent` / ` traffic_recv` total on the same line — and into the persisted `<data-dir>/events` file, for every event whose member had exchanged any gossip traffic with this node, under the same gate as the traffic totals, so a replayed `SUSPECTED` still shows which kinds of traffic the pair had exchanged before the peer went quiet and a `DEAD` shows the kinds that kept climbing while the peer sat SUSPECT; self, a member that never exchanged any traffic, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with all twelve counts -1; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0 and 0.95.0; covered by unit tests for the counts round-tripping on a `FLAP` event (sent [40,30,2,1,25,22], received [38,28,1,1,24,26]) through save/load and for old-format lines loading with no counts, and an integration test that kills a peer and checks the `SUSPECTED` carries frozen counts summing to its totals with at least one PING sent, the `DEAD` carries frozen counts summing to its totals with the sent PING count at least the `SUSPECTED`'s, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.96.0.
 - ~~Full phi history in the event log: the member's whole 16-sample phi history `JSON` already reports as `phi_history` is now also frozen onto every `WATCH` `EVENT` line — trailing ` phi_hist_list=[[age,phi],[age,phi],...]` after the ` traffic_recv_kinds` field when it is present, the same `[age_ms, phi]` pairs oldest first, ages in ms since the node started — and into the persisted `<data-dir>/events` file, for every event whose member has a sampled phi history, under the same gate as the ` phi_hist` summary, so a replayed `SUSPECTED` still shows how phi climbed sample by sample before the suspicion fired and a `DEAD` shows the climb frozen at the death; the frozen list's length equals the ` phi_hist` sample count on the same line, its last pair's phi equals the ` phi_hist` latest, and its maximum pair equals the ` phi_hist` maximum; self, a member with no sampled history, and a member already gone from the table carry no field, never a fabricated zero, and old-format lines without the field still load with no list; the longest event line now runs past 1024 bytes, so the `WATCH` line buffer and the persisted log's read buffer both grew to 2048; adding the trailing field to every event line meant widening the `$`-anchored `EVENT`-line regexes in `tests/test_phi_watch.sh` and `tests/test_phi_hist_event_log.sh` to tolerate the optional new list, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0 and 0.96.0; covered by unit tests for a 9-sample list round-tripping on a `FLAP` event (ages 800-1600 ms, phis 0.10 up to a maximum of 8.10 and latest 7.42, matching its summary) through save/load and for old-format lines loading with no list, and an integration test that kills a peer in phi-accrual mode and checks no event carries the field before the crash though `JSON` already reports a `phi_history`, the `SUSPECTED` carries the frozen list matching its ` phi_hist` summary with a maximum at least the 8.0 threshold and at least the crossing phi on the same line, the `DEAD` carries the frozen list at least as long as the `SUSPECTED`'s with the maximum still at least the threshold, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line with the same list.~~ Done in 0.97.0.
+- ~~Detection-latency aggregates in the event log: the mean and worst locally measured detection latency and how many suspicions the mean is over, and the mean and worst locally swept SUSPECT-to-DEAD duration and how many deaths the mean is over, that `JSON` already reports as `detect_mean_ms` / `detect_max_ms` / `detect_samples` and `suspect_dead_mean_ms` / `suspect_dead_max_ms` / `suspect_dead_samples` (0.81.0) and `METRICS` already carries as `DETECT` / `SUSPECTDEAD` lines, are now also frozen onto every `WATCH` `EVENT` line — trailing ` detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>` after the ` suspect_dead_ms` field when it is present, and trailing ` suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms> suspect_dead_samples=<n>` after the ` detect_samples` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member this node has locally measured, so a replayed `SUSPECTED` still shows how long detection usually takes for this peer, not only how long this one suspicion took, and a `DEAD` shows how long suspicions usually last for it; the two triples are independent, under the same gates as the last values, so a peer suspected but not yet swept dead carries a detect triple and no suspect-dead triple, and a suspicion or death learned from gossip directly adds no sample to either, like the global latencies; self, a member never suspected or swept dead by this node, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with neither triple; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new triples, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0, 0.96.0 and 0.97.0; covered by unit tests for a `FLAP` line round-tripping with both triples through save/load (mean 225 ms, worst 300 ms over 2 suspicions; mean 301 ms, worst 302 ms over 2 swept deaths) and for old-format lines loading with neither triple, and an integration test that kills a peer and checks the `SUSPECTED` carries the frozen detect triple agreeing with `JSON` and no suspect-dead triple, the `DEAD` carries the same frozen detect triple and the frozen suspect-dead triple agreeing with `JSON`, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.98.0.
