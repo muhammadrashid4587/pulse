@@ -146,7 +146,8 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t last_seen_ms, int64_t probes_sent,
                        int64_t probes_answered, double probe_rate,
                        int64_t suspect_ms, int64_t rtt_mean_ms,
-                       int64_t flaps_10m, int64_t flap_count) {
+                       int64_t flaps_10m, int64_t flap_count,
+                       int64_t traffic_sent, int64_t traffic_recv) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -162,6 +163,8 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->rtt_mean_ms = rtt_mean_ms;
     slot->flaps_10m = flaps_10m;
     slot->flap_count = flap_count;
+    slot->traffic_sent = traffic_sent;
+    slot->traffic_recv = traffic_recv;
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
 }
@@ -280,11 +283,35 @@ uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
                                        int64_t rtt_mean_ms,
                                        int64_t flaps_10m,
                                        int64_t flap_count) {
+    return pulse_event_record_traffic(log, type, id, incarnation,
+                                      unix_ts, phi, last_seen_ms,
+                                      probes_sent, probes_answered,
+                                      probe_rate, suspect_ms,
+                                      rtt_mean_ms, flaps_10m,
+                                      flap_count, -1, -1);
+}
+
+uint64_t pulse_event_record_traffic(pulse_event_log_t *log,
+                                    pulse_event_type_t type,
+                                    const char *id,
+                                    uint32_t incarnation,
+                                    int64_t unix_ts, double phi,
+                                    int64_t last_seen_ms,
+                                    int64_t probes_sent,
+                                    int64_t probes_answered,
+                                    double probe_rate,
+                                    int64_t suspect_ms,
+                                    int64_t rtt_mean_ms,
+                                    int64_t flaps_10m,
+                                    int64_t flap_count,
+                                    int64_t traffic_sent,
+                                    int64_t traffic_recv) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
                last_seen_ms, probes_sent, probes_answered, probe_rate,
-               suspect_ms, rtt_mean_ms, flaps_10m, flap_count);
+               suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
+               traffic_sent, traffic_recv);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -325,7 +352,13 @@ uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
  * present; and a FLAP event (0.79.0) carries a trailing
  * " flap_count=<n>" — how many flap cycles the peer has
  * completed in total when the cycle completed — after the
- * flaps_10m when it is present; the loader accepts lines
+ * flaps_10m when it is present; and an event whose member had
+ * exchanged gossip traffic with this node (0.87.0) carries a
+ * trailing " traffic_sent=<n> traffic_recv=<n>" — how many
+ * gossip-protocol messages this node had sent the member and
+ * how many it had received from it, all kinds summed, when the
+ * event was recorded — after the flap_count when it is present;
+ * the loader accepts lines
  * with any of the trailing fields, or none of them. An event
  * with none writes the plain five fields, so existing consumers
  * see byte-identical lines. */
@@ -365,7 +398,9 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
         /* The base five fields, then each trailing field that is
          * present: phi first, then the last-contact age, then the
          * probe counts, then the probe rate, then the suspicion
-         * duration, then the mean probe RTT — the same order the WATCH stream writes them. */
+         * duration, then the mean probe RTT, then the flap
+         * counts, then the traffic totals — the same order the
+         * WATCH stream writes them. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)held[i].seq,
                 pulse_event_type_name(held[i].type), held[i].id,
@@ -392,6 +427,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
         if (held[i].flap_count >= 0)
             fprintf(f, " flap_count=%lld",
                     (long long)held[i].flap_count);
+        if (held[i].traffic_sent >= 0)
+            fprintf(f, " traffic_sent=%lld traffic_recv=%lld",
+                    (long long)held[i].traffic_sent,
+                    (long long)held[i].traffic_recv);
         fputc('\n', f);
     }
     free(held);
@@ -433,11 +472,15 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * " flaps_10m=<n>" (0.76.0) — or a FLAPOK event —
          * after the mean probe RTT when it is present, and a
          * FLAP event carries a trailing " flap_count=<n>"
-         * (0.79.0) — after the flaps_10m when it is present.
+         * (0.79.0) — after the flaps_10m when it is present, and
+         * an event whose member had exchanged gossip traffic
+         * with this node carries a trailing
+         * " traffic_sent=<n> traffic_recv=<n>" (0.87.0) —
+         * after the flap_count when it is present.
          * The fields are parsed independently — any of them may
          * be present without the others — so a line without one,
          * or without all five (written before 0.60.0/0.61.0/
-         * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0, or an event with nothing measured),
+         * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -449,6 +492,8 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
         int64_t rtt_mean_ms = -1;
         int64_t flaps_10m = -1;
         int64_t flap_count = -1;
+        int64_t traffic_sent = -1;
+        int64_t traffic_recv = -1;
         const char *phi_at = strstr(line, " phi=");
         if (phi_at) sscanf(phi_at + 5, "%lf", &phi);
         const char *seen_at = strstr(line, " last_seen_ms=");
@@ -495,6 +540,18 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             if (sscanf(flap_count_at + 12, "%lld", &v) == 1)
                 flap_count = (int64_t)v;
         }
+        const char *traffic_sent_at = strstr(line, " traffic_sent=");
+        if (traffic_sent_at) {
+            long long v;
+            if (sscanf(traffic_sent_at + 14, "%lld", &v) == 1)
+                traffic_sent = (int64_t)v;
+        }
+        const char *traffic_recv_at = strstr(line, " traffic_recv=");
+        if (traffic_recv_at) {
+            long long v;
+            if (sscanf(traffic_recv_at + 14, "%lld", &v) == 1)
+                traffic_recv = (int64_t)v;
+        }
         if (seq == 0) continue;
         pulse_event_type_t type;
         if (pulse_event_type_parse(type_name, &type) != 0) continue;
@@ -506,7 +563,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             log_insert(log, seq, type, id, inc, (int64_t)ts, phi,
                        last_seen_ms, probes_sent, probes_answered,
                        probe_rate, suspect_ms, rtt_mean_ms, flaps_10m,
-                       flap_count);
+                       flap_count, traffic_sent, traffic_recv);
             log->next_seq = seq + 1;
             loaded++;
         }

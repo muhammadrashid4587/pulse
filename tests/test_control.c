@@ -993,10 +993,14 @@ static void test_event_log(void) {
      * total, 2 of them inside the recent window — and the probe
      * counts at the completion, 71 sent and 68 answered,
      * round-trips with all of it, so a restart restores which
-     * flap this was, not just that one happened. */
-    pulse_event_record_flap_count(&saved, PULSE_EVENT_FLAP,
-                                  "127.0.0.1:17904", 1, 1700000313, -1,
-                                  5, 71, 68, -1, -1, -1, 2, 3);
+     * flap this was, not just that one happened. The traffic
+     * totals at the completion (0.87.0) — 120 messages sent to
+     * the peer, 118 received from it, all kinds summed —
+     * round-trip with it too, so a restart restores how much
+     * traffic the pair had exchanged when the cycle completed. */
+    pulse_event_record_traffic(&saved, PULSE_EVENT_FLAP,
+                               "127.0.0.1:17904", 1, 1700000313, -1,
+                               5, 71, 68, -1, -1, -1, 2, 3, 120, 118);
     CHECK(pulse_event_log_save(&saved, ev_path) == 14);
     pulse_event_log_free(&saved);
 
@@ -1171,6 +1175,10 @@ static void test_event_log(void) {
     CHECK(ev.probes_answered == 68);
     CHECK(ev.flaps_10m == 2);
     CHECK(ev.flap_count == 3);
+    /* The traffic totals recorded with the completion come back
+     * with it (0.87.0): 120 sent, 118 received. */
+    CHECK(ev.traffic_sent == 120);
+    CHECK(ev.traffic_recv == 118);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
@@ -1454,6 +1462,10 @@ static void test_event_log(void) {
     CHECK(ev.flaps_10m == 2);
     CHECK(ev.flap_count == 3);
     CHECK(ev.rtt_mean_ms == -1);
+    /* A line without the traffic fields — the pre-0.87.0 format
+     * — loads with both totals -1, so an old log still loads. */
+    CHECK(ev.traffic_sent == -1);
+    CHECK(ev.traffic_recv == -1);
     pulse_event_log_free(&restored);
     unlink(ev_path);
 }

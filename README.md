@@ -288,6 +288,19 @@ building block, not a production service mesh.
   climbing while the answered count stayed frozen. Self, a member
   never probed, and a member already gone from the table carry
   no fields. See "Probe counts in the event log" below.
+- Traffic totals in the event log: every `WATCH` `EVENT` line for a
+  member this node has exchanged gossip traffic with carries
+  trailing ` traffic_sent=<n> traffic_recv=<n>` — how many
+  gossip-protocol messages this node had sent the member and how
+  many it had received from it, all kinds summed, when the event
+  was recorded, the totals behind the per-kind counts `JSON`
+  reports as the `traffic` object, frozen at the event instead of
+  recomputed at replay time — so a replayed SUSPECTED event still
+  shows how much traffic the pair had exchanged before the peer
+  went quiet, and a DEAD event shows totals that kept climbing
+  while the peer sat SUSPECT. Self, a member never exchanged with,
+  and a member already gone from the table carry no fields. See
+  "Traffic totals in the event log" below.
 - Slow-peer warning: when a peer's mean probe RTT rises above a
   configurable threshold (`--slow-peer-rtt-ms`), the node logs a
   `SLOW` line once per episode, records a `SLOW` event on the
@@ -2276,6 +2289,45 @@ zero, under the same rule as `JSON`'s probe counts. An event
 with no trailing field writes the plain five fields, so existing
 consumers see byte-identical lines.
 
+## Traffic totals in the event log
+
+The probe counts on an event say how hard this node tried to reach
+the peer, but not how much the pair actually talked: a watcher
+replaying the log cannot tell a peer that exchanged two messages
+and then went quiet from one that had been gossiping steadily for
+minutes — and by the time the watcher polls `METRICS` for the
+`TRAFFIC` line, the totals have moved on.
+
+So every event whose member had exchanged gossip traffic with this
+node now carries its traffic totals at record time: the `WATCH`
+stream sends them as trailing
+` traffic_sent=<n> traffic_recv=<n>` on the `EVENT` line — how many
+gossip-protocol messages this node had sent the member and how many
+it had received from it, all kinds summed, when the event was
+recorded, the totals behind the per-kind counts `JSON` reports as
+the `traffic` object and `METRICS` as a `TRAFFIC` line — and the
+persisted `<data-dir>/events` file carries the same trailing
+fields, so a `WATCH FROM <seq>` replay after a restart restores
+the totals as they were, not as they are now. The totals are frozen
+at the event: a SUSPECTED carries sent and received at least 1 for
+a peer that used to answer; a DEAD carries a sent total at least as
+large and a received total frozen at the same value, the peer having
+stopped answering; a SUSPECTED for a peer that never answered
+carries sent at least 1 with received 0 — sent but never answered,
+distinguishable from never exchanged at all. They ride after the
+` flap_count=<n>` field when it is present — a SUSPECTED carries
+them alongside the probe counts, the silence and the traffic behind
+it. Self, a member that never exchanged any traffic with this node,
+and a member already gone from the table when the event was recorded
+(a GC'd DROPPED, a LEAVE) carry no fields: an absent value, never a
+fabricated zero, under the same rule as `JSON`'s traffic totals.
+
+One honest limit: these are totals, not the per-kind breakdown —
+a replayed event says the pair exchanged 34 messages, not how many
+were PINGs and how many were gossip digests. The breakdown stays
+in `METRICS`, `JSON`, and `PROMETHEUS`, where it is live, not
+frozen.
+
 ## Member metadata
 
 A node can carry a small set of `key=value` annotations about
@@ -4220,3 +4272,4 @@ Done in 0.50.0.
 - ~~Per-member probe-RTT histogram in JSON: the raw bucket counts behind the `pulse_member_probe_rtt_ms` histogram ride as `rtt_hist` on each member in `JSON` — `[a,b,c,d,e]` over the same five buckets as the global `probe_rtt_ms` hist (<1, 1–4, 5–9, 10–49, ≥50 ms), raw counts like that hist rather than cumulative like PROMETHEUS — so a JSON consumer can see the tail per peer without scraping Prometheus: a peer that usually answers in under a millisecond with one 60 ms probe reads differently from one that sits at 10 ms all the time; `null` until a probe has been answered, under the same rule as `rtt_ms` / `rtt_mean_ms` / `rtt_max_ms` — self and a peer never heard from carry `null`, a value of 0 in a bucket is a real count of sub-millisecond probes rather than a missing one, and a DEAD member keeps its frozen histogram until GC — and the five buckets always sum to the `probes_answered` count for the same member; covered by unit tests for the exact canned lines in JSON (17901 `[2,1,1,0,0]`, 17903 `[1,0,0,0,0]`, 17902 `null`) and an integration test that checks the live array sums to at least the `probes_answered` JSON reported a moment earlier, the ≤1 ms bucket holds samples on loopback, and self and a never-started peer carry `null`.~~ Done in 0.84.0.
 - ~~Per-member probe-RTT histogram in METRICS: the raw bucket counts behind the `pulse_member_probe_rtt_ms` histogram ride as one `RTTHIST <id> [a,b,c,d,e]` line per member that has answered a probe in `METRICS` — `[a,b,c,d,e]` over the same five buckets as the global `probe_rtt_ms` hist (<1, 1–4, 5–9, 10–49, ≥50 ms), raw counts like that hist and like `JSON`'s `rtt_hist` rather than cumulative like PROMETHEUS — so a text-protocol consumer can see the tail per peer without parsing JSON or scraping Prometheus: a peer that usually answers in under a millisecond with one 60 ms probe reads differently from one that sits at 10 ms all the time; `null` until a probe has been answered, under the same rule as the `RTT` line — self and a peer never heard from have no line, a value of 0 in a bucket is a real count of sub-millisecond probes rather than a missing one, and a DEAD member keeps its frozen histogram until GC — and the five buckets always sum to the `probes_answered` count for the same member; covered by unit tests for the exact canned lines in METRICS (17901 `[2,1,1,0,0]`, 17903 `[1,0,0,0,0]`, 17902 absent) and an integration test that checks the live array sums to at least the `probes_answered` JSON reported a moment earlier, the ≤1 ms bucket holds samples on loopback, and self and a never-started peer have no line.~~ Done in 0.85.0.
 - ~~Per-member phi history in METRICS: the last 16 sampled phi values `JSON` reports as `phi_history` ride as one `PHIHIST <id> <latest> <max> <samples>` line per member with at least one sample in `METRICS` — the latest probe-cycle sample, the maximum over the window, and how many of the 16 slots are filled, two decimals like `JSON` and `PROMETHEUS` — after the `PHI` lines, under the same rule as the `PROMETHEUS` history gauges (phi mode on, not self, heartbeat history with at least two intervals, and at least one sample taken), so a text-protocol consumer can see how far a peer's phi climbed instead of only its live value: a peer that climbed to 7.9 and fell back reads differently from one that never climbed at all; a node without `--phi-accrual` emits no line, a peer never heard from has none, and a DEAD member keeps its frozen history until GC — and the latest and max agree with the last entry and the maximum of `JSON`'s `phi_history` for the same member; covered by unit tests for the exact canned line in METRICS (17901 `0.80 0.80 3`, self, 17903 and 17902 absent, none with phi mode off) and an integration test that checks the live line's samples, latest/max range and agreement with `JSON`, that it rides after the `PHI` line, that it stays present and frozen while a crashed peer sits DEAD (max never regressing, the whole line identical a second apart), and that self and a node without `--phi-accrual` have no line.~~ Done in 0.86.0.
+- ~~Traffic totals in the event log: every `WATCH` `EVENT` line for a member this node has exchanged gossip traffic with carries trailing ` traffic_sent=<n> traffic_recv=<n>` — how many gossip-protocol messages this node had sent the member and how many it had received from it, all kinds summed, when the event was recorded, the totals behind the per-kind counts `JSON` reports as the `traffic` object and `METRICS` as a `TRAFFIC` line, frozen at the event instead of recomputed at replay time — after the ` flap_count=<n>` field when it is present; a SUSPECTED carries sent and received at least 1 for a peer that used to answer, a DEAD carries a sent total at least as large with received frozen, and a SUSPECTED for a peer that never answered carries sent at least 1 with received 0, while self, a member never exchanged with, and a member already gone from the table carry no fields, never a fabricated zero, and the persisted `<data-dir>/events` file carries the same trailing fields so the totals survive a restart and a replay; totals only, not the per-kind breakdown, which stays live in `METRICS` / `JSON` / `PROMETHEUS`; covered by unit tests for the totals round-trip through save/load (120 sent / 118 received on a FLAP event, no totals on a pre-0.87.0 line) and an integration test that checks the live `WATCH` SUSPECTED totals are sane, the DEAD sent grew while received stayed frozen, the persisted file carries the same totals, and a replay shows the never-started peer's SUSPECTED with sent at least 1, received 0; adding the trailing fields also meant widening the `$`-anchored EVENT-line regexes in 14 existing test files to tolerate the optional new fields, since every event line now carries them.~~ Done in 0.87.0.

@@ -3438,7 +3438,19 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * — the same value JSON reports as "flap_count",
              * frozen at the event so a replay still shows which
              * flap this was — after the flaps_10m field when it
-             * is present; no other event carries one. */
+             * is present; no other event carries one. Traffic
+             * totals (0.87.0): an event whose member had
+             * exchanged gossip traffic with this node carries
+             * how many messages this node had sent the member
+             * and how many it had received from it, all kinds
+             * summed, as trailing
+             * " traffic_sent=<n> traffic_recv=<n>" — the totals
+             * behind the per-kind counts JSON reports as the
+             * "traffic" object and METRICS as a TRAFFIC line,
+             * frozen at the event so a replay still shows how
+             * much traffic the pair had exchanged — after the
+             * flap_count field when it is present; a member
+             * that never exchanged traffic carries none. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3489,6 +3501,13 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " flap_count=%lld",
                          (long long)ev.flap_count);
+                used = strlen(line);
+            }
+            if (ev.traffic_sent >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " traffic_sent=%lld traffic_recv=%lld",
+                         (long long)ev.traffic_sent,
+                         (long long)ev.traffic_recv);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

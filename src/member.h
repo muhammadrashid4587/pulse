@@ -522,6 +522,14 @@ void member_note_traffic(member_table_t *t, const char *id, int kind,
  * member never exchanged with. The control plane uses it to
  * decide whether the member gets a TRAFFIC line at all. */
 int64_t member_traffic_total(const member_t *m);
+/* How many gossip-protocol messages this node has sent the member
+ * in total, all kinds — 0 for a member never sent to — and how
+ * many it has received from the member. The event log freezes
+ * these two totals on every event (0.87.0), so a replayed event
+ * shows how much traffic the pair had exchanged when the
+ * transition happened. */
+int64_t member_traffic_sent_total(const member_t *m);
+int64_t member_traffic_recv_total(const member_t *m);
 /* Record one locally measured detection latency for a peer
  * (0.81.0): the ms from its last direct contact to the
  * suspicion this node raised itself — the per-member split of

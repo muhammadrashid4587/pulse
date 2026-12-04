@@ -227,6 +227,27 @@ typedef struct {
      * present, and the persisted log carries the same trailing
      * field. */
     int64_t flap_count;
+    /* Gossip traffic totals at record time (0.87.0): how many
+     * gossip-protocol messages this node had sent the member and
+     * how many it had received from it, all kinds summed, when
+     * the event was recorded — the totals behind the per-kind
+     * counts JSON reports as the "traffic" object and METRICS
+     * as a TRAFFIC line, frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how much traffic the pair had exchanged before
+     * the peer went quiet, and a DEAD event shows totals that
+     * kept climbing while the peer sat SUSPECT. -1 when the
+     * member never exchanged any traffic with this node, for
+     * self (its traffic with itself is only its own JOIN and
+     * SYNC reply, not a conversation), or when the member had
+     * already left the table when the event was recorded: an
+     * absent value, never a fabricated zero. A WATCH consumer
+     * reads them as trailing
+     * " traffic_sent=<n> traffic_recv=<n>" on the EVENT line,
+     * after the flap_count field when it is present, and the
+     * persisted log carries the same trailing fields. */
+    int64_t traffic_sent;
+    int64_t traffic_recv;
 } pulse_event_t;
 
 typedef struct {
@@ -438,14 +459,34 @@ uint64_t pulse_event_record_flap_rate(pulse_event_log_t *log,
  * time, the recent probe success rate at record time, the
  * suspicion duration at record time, the mean probe RTT at
  * record time, the flap count in the recent window at record
- * time, and the lifetime flap count at record time (0.79.0):
- * the caller passes how many flap cycles the member has
- * completed in total when the event was recorded — the same
- * value JSON reports as "flap_count" — or -1 when the event is
- * not a FLAP event (which is the only event a lifetime count
- * is measured for). The count is frozen at the event: a
- * replayed FLAP event still shows which flap this was — the
- * first, the third — instead of only that one happened. */
+ * time, the lifetime flap count at record time, and the gossip
+ * traffic totals at record time (0.87.0): the caller passes how
+ * many gossip-protocol messages this node had sent the member
+ * and how many it had received from it, all kinds summed, when
+ * the event was recorded — the totals behind the per-kind counts
+ * JSON reports as the "traffic" object and METRICS as a TRAFFIC
+ * line — or -1 for both when the member never exchanged any
+ * traffic with this node, is self, or had already left the table
+ * when the event was recorded. The totals are frozen at the
+ * event: a replayed SUSPECTED event still shows how much traffic
+ * the pair had exchanged before the peer went quiet, and a DEAD
+ * event shows totals that kept climbing while the peer sat
+ * SUSPECT. */
+uint64_t pulse_event_record_traffic(pulse_event_log_t *log,
+                                    pulse_event_type_t type,
+                                    const char *id,
+                                    uint32_t incarnation,
+                                    int64_t unix_ts, double phi,
+                                    int64_t last_seen_ms,
+                                    int64_t probes_sent,
+                                    int64_t probes_answered,
+                                    double probe_rate,
+                                    int64_t suspect_ms,
+                                    int64_t rtt_mean_ms,
+                                    int64_t flaps_10m,
+                                    int64_t flap_count,
+                                    int64_t traffic_sent,
+                                    int64_t traffic_recv);
 uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
                                        pulse_event_type_t type,
                                        const char *id,
@@ -478,7 +519,10 @@ uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
  * " flaps_10m=<n>" on a FLAPRATE event — 0.76.0, or a FLAPOK event,
  * after the mean probe RTT when it is present — and a trailing
  * " flap_count=<n>" on a FLAP event — 0.79.0, after the
- * flaps_10m when it is present),
+ * flaps_10m when it is present — and a trailing
+ * " traffic_sent=<n> traffic_recv=<n>" on an event whose member
+ * had exchanged gossip traffic with this node — 0.87.0, after
+ * the flap_count when it is present),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -513,7 +557,11 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * before 0.76.0, or any event that is not a FLAPRATE or FLAPOK
  * event — loads with flaps_10m -1; a line without the trailing
  * " flap_count=<n>" — written before 0.79.0, or any event that
- * is not a FLAP event — loads with flap_count -1; the trailing fields are
+ * is not a FLAP event — loads with flap_count -1; a line without
+ * the trailing " traffic_sent=<n> traffic_recv=<n>" — written
+ * before 0.87.0, or any event whose member never exchanged
+ * gossip traffic with this node — loads with both totals -1; the
+ * trailing fields are
  * parsed independently, so any of them may be present without
  * the others. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);

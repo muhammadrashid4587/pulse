@@ -158,7 +158,7 @@ else
     tail -5 "$TMP/n1.log"
 fi
 
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ QUIET 127\.0\.0\.1:17344 [0-9]+ [0-9]+ last_seen_ms=[0-9]+( probes_sent=[0-9]+ probes_answered=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ QUIET 127\.0\.0\.1:17344 [0-9]+ [0-9]+ last_seen_ms=[0-9]+( probes_sent=[0-9]+ probes_answered=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?$' 10; then
     note ok "WATCH streams a QUIET event with a last_seen_ms"
 else
     note fail "WATCH streams a QUIET event with a last_seen_ms"
@@ -177,7 +177,7 @@ else
     tail -5 "$TMP/n1.log"
 fi
 
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ QUIETOK 127\.0\.0\.1:17344 [0-9]+ [0-9]+ last_seen_ms=[0-9]+( probes_sent=[0-9]+ probes_answered=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ QUIETOK 127\.0\.0\.1:17344 [0-9]+ [0-9]+ last_seen_ms=[0-9]+( probes_sent=[0-9]+ probes_answered=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?$' 10; then
     note ok "WATCH streams a QUIETOK event with a last_seen_ms"
 else
     note fail "WATCH streams a QUIETOK event with a last_seen_ms"
@@ -235,7 +235,7 @@ fi
 
 # The persisted event log carries the same QUIETOK line as the
 # WATCH stream did: the recovery survives a restart and a replay.
-if wait_for "$TMP/n1/events" "^[0-9]+ QUIETOK 127\\.0\\.0\\.1:17344 [0-9]+ [0-9]+ last_seen_ms=$QUIETOK_SEEN( probes_sent=[0-9]+ probes_answered=[0-9]+)?\$" 10; then
+if wait_for "$TMP/n1/events" "^[0-9]+ QUIETOK 127\\.0\\.0\\.1:17344 [0-9]+ [0-9]+ last_seen_ms=$QUIETOK_SEEN( probes_sent=[0-9]+ probes_answered=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?\$" 10; then
     note ok "persisted events file carries the same QUIETOK line ($QUIETOK_SEEN ms)"
 else
     note fail "persisted events file carries the same QUIETOK line ($QUIETOK_SEEN ms)"
@@ -244,7 +244,7 @@ fi
 
 # A replay from the start shows the QUIETOK event too.
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18343" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ QUIETOK 127\\.0\\.0\\.1:17344 [0-9]+ [0-9]+ last_seen_ms=$QUIETOK_SEEN( probes_sent=[0-9]+ probes_answered=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ QUIETOK 127\\.0\\.0\\.1:17344 [0-9]+ [0-9]+ last_seen_ms=$QUIETOK_SEEN( probes_sent=[0-9]+ probes_answered=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the QUIETOK event with the same age"
 else
     note fail "replayed WATCH shows the QUIETOK event with the same age"

@@ -470,6 +470,23 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * flapped, or already gone from the table when the event
      * was recorded, has none: -1, never a fabricated zero. */
     int64_t flap_count = -1;
+    /* Gossip traffic totals at record time (0.87.0): how many
+     * gossip-protocol messages this node had sent the member
+     * and how many it had received from it, all kinds summed,
+     * when the event was recorded — the totals behind the
+     * per-kind counts JSON reports as the "traffic" object and
+     * METRICS as a TRAFFIC line, frozen at the event instead of
+     * recomputed at replay time, so a replayed SUSPECTED event
+     * still shows how much traffic the pair had exchanged
+     * before the peer went quiet, and a DEAD event shows totals
+     * that kept climbing while the peer sat SUSPECT. Self never
+     * counts (its traffic with itself is only its own JOIN and
+     * SYNC reply, not a conversation) and a member that never
+     * exchanged any traffic, or already gone from the table
+     * when the event was recorded (a GC'd DROPPED, a LEAVE),
+     * has none: -1, never a fabricated zero. */
+    int64_t traffic_sent = -1;
+    int64_t traffic_recv = -1;
     if (strcmp(id, g_self_id) != 0) {
         int64_t now = pulse_now_ms();
         pthread_mutex_lock(&g_lock);
@@ -479,6 +496,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             if (m->probes_sent > 0) {
                 probes_sent = m->probes_sent;
                 probes_answered = m->probes_answered;
+            }
+            if (member_traffic_total(m) > 0) {
+                traffic_sent = member_traffic_sent_total(m);
+                traffic_recv = member_traffic_recv_total(m);
             }
             if (type == PULSE_EVENT_LOWRATE ||
                 type == PULSE_EVENT_RATEOK)
@@ -496,16 +517,18 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_flap_count(&g_event_log, type, id,
-                                                incarnation, ts, phi,
-                                                last_seen_age,
-                                                probes_sent,
-                                                probes_answered,
-                                                probe_rate,
-                                                suspect_ms,
-                                                rtt_mean_ms,
-                                                flaps_10m,
-                                                flap_count);
+    uint64_t seq = pulse_event_record_traffic(&g_event_log, type, id,
+                                              incarnation, ts, phi,
+                                              last_seen_age,
+                                              probes_sent,
+                                              probes_answered,
+                                              probe_rate,
+                                              suspect_ms,
+                                              rtt_mean_ms,
+                                              flaps_10m,
+                                              flap_count,
+                                              traffic_sent,
+                                              traffic_recv);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -534,7 +557,11 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * " flaps_10m=<n>", after the mean probe RTT when it is
          * present — and a FLAP event (0.79.0) carries its
          * lifetime flap count as a trailing " flap_count=<n>",
-         * after the flaps_10m when it is present — so all eight values
+         * after the flaps_10m when it is present — and an event
+         * whose member had exchanged gossip traffic with this
+         * node (0.87.0) carries its traffic totals as trailing
+         * " traffic_sent=<n> traffic_recv=<n>", after the
+         * flap_count when it is present — so all nine values
          * survive a restart and a replay exactly as the WATCH
          * stream shows them; an event with none writes the plain
          * five fields. */
@@ -559,6 +586,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             fprintf(f, " flaps_10m=%lld", (long long)flaps_10m);
         if (flap_count >= 0)
             fprintf(f, " flap_count=%lld", (long long)flap_count);
+        if (traffic_sent >= 0)
+            fprintf(f, " traffic_sent=%lld traffic_recv=%lld",
+                    (long long)traffic_sent,
+                    (long long)traffic_recv);
         fputc('\n', f);
         fclose(f);
     }

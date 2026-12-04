@@ -568,6 +568,22 @@ int64_t member_traffic_total(const member_t *m) {
     return total;
 }
 
+int64_t member_traffic_sent_total(const member_t *m) {
+    if (!m) return 0;
+    int64_t total = 0;
+    for (int i = 0; i < PULSE_TRAFFIC_KINDS; i++)
+        total += m->traffic_sent[i];
+    return total;
+}
+
+int64_t member_traffic_recv_total(const member_t *m) {
+    if (!m) return 0;
+    int64_t total = 0;
+    for (int i = 0; i < PULSE_TRAFFIC_KINDS; i++)
+        total += m->traffic_recv[i];
+    return total;
+}
+
 void member_note_detect(member_table_t *t, const char *id,
                         int64_t latency_ms) {
     if (latency_ms < 0) return;
