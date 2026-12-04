@@ -184,7 +184,21 @@
  *       A node without --phi-accrual emits no PHI line at all,
  *       and a peer never heard from has none either; a dead
  *       member keeps its last-known phi until GC.
- *       Suspicion age per member (0.58.0): after the PHI lines,
+ *       Per-member phi history in METRICS (0.86.0): after the
+ *       PHI lines, one "PHIHIST <id> <latest> <max> <samples>"
+ *       line per member with at least one sampled phi value —
+ *       the latest probe-cycle sample, the maximum over the
+ *       window, and how many of the 16 slots are filled, the
+ *       same values JSON reports as "phi_history" and
+ *       PROMETHEUS as pulse_member_phi_history_latest / _max /
+ *       _samples, so a text-protocol consumer can see how far
+ *       a peer's phi climbed instead of only its live value.
+ *       The rule is the same as the history gauges: phi mode
+ *       on, not self, heartbeat history with at least
+ *       PULSE_PHI_MIN_SAMPLES intervals, and at least one
+ *       sample taken; a DEAD member keeps its frozen history
+ *       until GC.
+ *       Suspicion age per member (0.58.0): after the PHIHIST lines,
  *       one "SUSPECT <id> <ms>" line per SUSPECT member — how
  *       long the member has been suspected, in ms, the same
  *       value JSON reports as "suspect_ms" and PROMETHEUS as

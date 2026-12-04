@@ -588,6 +588,42 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, philine) != 0) return;
         }
     }
+    /* Per-member phi history in METRICS (0.86.0): the last 16
+     * sampled phi values JSON reports as "phi_history",
+     * summarised as one "PHIHIST <id> <latest> <max>
+     * <samples>" line per member with at least one sample,
+     * after the PHI lines — the latest is the most recent
+     * probe-cycle sample, the maximum is the worst sample in
+     * the window (phi fails upward, so the maximum is the
+     * interesting extreme, the mirror of the probe-rate
+     * history's minimum), and the samples count says how many
+     * of the 16 slots are filled. The rule is the same as the
+     * PROMETHEUS history gauges (0.51.0): phi mode on, not
+     * self, heartbeat history with at least
+     * PULSE_PHI_MIN_SAMPLES intervals, and at least one sample
+     * taken — so a node without --phi-accrual emits no PHIHIST
+     * line at all, a peer never heard from has none, and a DEAD
+     * member keeps its frozen history until GC, like its phi,
+     * so a text-protocol consumer can see how far a peer's phi
+     * climbed before it died instead of only its live value. */
+    {
+        int phi_on = hooks->phi_enabled(hooks->ctx);
+        for (int i = 0; i < t.count; i++) {
+            const member_t *mem = &t.members[i];
+            if (!phi_on || strcmp(mem->id, hooks->self_id) == 0 ||
+                !mem->phi.have_last ||
+                mem->phi.count < PULSE_PHI_MIN_SAMPLES) continue;
+            double latest, mx;
+            int n;
+            phi_history_stats(&mem->phi, &latest, &mx, &n);
+            if (n == 0) continue;
+            char histline[128];
+            snprintf(histline, sizeof histline,
+                     "\nPHIHIST %s %.2f %.2f %d",
+                     mem->id, latest, mx, n);
+            if (send_all(fd, histline) != 0) return;
+        }
+    }
     /* Suspicion age per member (0.58.0): how long each SUSPECT
      * member has been suspected, in ms, as one "SUSPECT <id> <ms>"
      * line per SUSPECT member, under the same rule as JSON's

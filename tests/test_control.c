@@ -83,7 +83,14 @@
  * line rides after the METRICS line for the peer with canned
  * phi history, and no PHI line at all for self, a peer with no
  * history, or a never-heard-from peer — and with phi mode off
- * there is no PHI line for anyone. The phi suspicion threshold
+ * there is no PHI line for anyone. Per-member phi history in
+ * METRICS (0.86.0) is covered here too: with phi mode on, a
+ * "PHIHIST <id> <latest> <max> <samples>" line rides after the
+ * PHI lines for the peer with canned phi history — the canned
+ * 17901 ([0.08, 0.30, 0.80]) reads latest 0.80, max 0.80, 3
+ * samples — and no PHIHIST line at all for self, a peer with no
+ * history, or a never-heard-from peer — and with phi mode off
+ * there is no PHIHIST line for anyone. The phi suspicion threshold
  * in METRICS (0.45.0) is covered here too: the METRICS line
  * carries phi_threshold from the hook (5.50 in this harness),
  * and with no hook it reports the default 8.00. The same
@@ -2691,9 +2698,29 @@ int main(void) {
         CHECK(metrics != NULL && phi != NULL && end != NULL &&
               phi > metrics && end > phi);
     }
+    /* Per-member phi history in METRICS (0.86.0): phi mode on,
+     * the seed peer's canned history ([0.08, 0.30, 0.80])
+     * produces a PHIHIST line after the PHI line — latest 0.80,
+     * max 0.80, 3 samples — while self (no phi history), the
+     * peer-file peer (no phi history) and the never-heard-from
+     * dead peer have no PHIHIST line at all — and with phi
+     * mode off there is no PHIHIST line for anyone. */
+    CHECK(strstr(reply, "\nPHIHIST 127.0.0.1:17901 0.80 0.80 3\n") != NULL);
+    CHECK(strstr(reply, "PHIHIST 127.0.0.1:17999") == NULL);
+    CHECK(strstr(reply, "PHIHIST 127.0.0.1:17903") == NULL);
+    CHECK(strstr(reply, "PHIHIST 127.0.0.1:17902") == NULL);
+    {
+        const char *phi = strstr(reply, "\nPHI 127.0.0.1:17901 30.00\n");
+        const char *phihist =
+            strstr(reply, "\nPHIHIST 127.0.0.1:17901 0.80 0.80 3\n");
+        const char *end = strstr(reply, "\nEND\n");
+        CHECK(phi != NULL && phihist != NULL && end != NULL &&
+              phihist > phi && end > phihist);
+    }
     g_phi_mode = 0;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHI ") == NULL);
+    CHECK(strstr(reply, "\nPHIHIST ") == NULL);
     /* No peer file: the peer-file gauges are absent entirely, not
      * zero — an absent metric is how Prometheus says "not
      * applicable" — while the rest of the exposition is unchanged. */
