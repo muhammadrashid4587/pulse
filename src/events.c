@@ -147,7 +147,11 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t probes_answered, double probe_rate,
                        int64_t suspect_ms, int64_t rtt_mean_ms,
                        int64_t flaps_10m, int64_t flap_count,
-                       int64_t traffic_sent, int64_t traffic_recv) {
+                       int64_t traffic_sent, int64_t traffic_recv,
+                       const int64_t *rtt_hist,
+                       double probe_rate_hist_latest,
+                       double probe_rate_hist_min,
+                       int64_t probe_rate_hist_samples) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -165,6 +169,13 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->flap_count = flap_count;
     slot->traffic_sent = traffic_sent;
     slot->traffic_recv = traffic_recv;
+    /* A NULL histogram is no histogram: every bucket reads -1,
+     * the same sentinel the other absent fields use. */
+    for (int b = 0; b < PULSE_MEMBER_RTT_HIST_BUCKETS; b++)
+        slot->rtt_hist[b] = rtt_hist ? rtt_hist[b] : -1;
+    slot->probe_rate_hist_latest = probe_rate_hist_latest;
+    slot->probe_rate_hist_min = probe_rate_hist_min;
+    slot->probe_rate_hist_samples = probe_rate_hist_samples;
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
 }
@@ -306,12 +317,43 @@ uint64_t pulse_event_record_traffic(pulse_event_log_t *log,
                                     int64_t flap_count,
                                     int64_t traffic_sent,
                                     int64_t traffic_recv) {
+    return pulse_event_record_rtt_hist(log, type, id, incarnation,
+                                       unix_ts, phi, last_seen_ms,
+                                       probes_sent, probes_answered,
+                                       probe_rate, suspect_ms,
+                                       rtt_mean_ms, flaps_10m,
+                                       flap_count, traffic_sent,
+                                       traffic_recv, NULL, -1, -1,
+                                       -1);
+}
+
+uint64_t pulse_event_record_rtt_hist(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
                last_seen_ms, probes_sent, probes_answered, probe_rate,
                suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
-               traffic_sent, traffic_recv);
+               traffic_sent, traffic_recv, rtt_hist,
+               probe_rate_hist_latest, probe_rate_hist_min,
+               probe_rate_hist_samples);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -358,7 +400,16 @@ uint64_t pulse_event_record_traffic(pulse_event_log_t *log,
  * gossip-protocol messages this node had sent the member and
  * how many it had received from it, all kinds summed, when the
  * event was recorded — after the flap_count when it is present;
- * the loader accepts lines
+ * and an event whose member had answered a probe (0.88.0)
+ * carries a trailing " rtt_hist=[a,b,c,d,e]" — the five raw
+ * per-member RTT histogram bucket counts when the event was
+ * recorded — after the traffic totals when they are present;
+ * and an event whose member had at least one sampled probe
+ * rate (0.88.0) carries a trailing
+ * " probe_rate_hist=<latest> <min> <samples>" — the latest and
+ * minimum sampled windowed probe success rates and how many
+ * samples the window holds, when the event was recorded —
+ * after the rtt_hist when it is present; the loader accepts lines
  * with any of the trailing fields, or none of them. An event
  * with none writes the plain five fields, so existing consumers
  * see byte-identical lines. */
@@ -399,8 +450,9 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
          * present: phi first, then the last-contact age, then the
          * probe counts, then the probe rate, then the suspicion
          * duration, then the mean probe RTT, then the flap
-         * counts, then the traffic totals — the same order the
-         * WATCH stream writes them. */
+         * counts, then the traffic totals, then the RTT histogram
+         * buckets, then the probe-rate history summary — the same
+         * order the WATCH stream writes them. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)held[i].seq,
                 pulse_event_type_name(held[i].type), held[i].id,
@@ -431,6 +483,18 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
             fprintf(f, " traffic_sent=%lld traffic_recv=%lld",
                     (long long)held[i].traffic_sent,
                     (long long)held[i].traffic_recv);
+        if (held[i].rtt_hist[0] >= 0)
+            fprintf(f, " rtt_hist=[%lld,%lld,%lld,%lld,%lld]",
+                    (long long)held[i].rtt_hist[0],
+                    (long long)held[i].rtt_hist[1],
+                    (long long)held[i].rtt_hist[2],
+                    (long long)held[i].rtt_hist[3],
+                    (long long)held[i].rtt_hist[4]);
+        if (held[i].probe_rate_hist_samples >= 0)
+            fprintf(f, " probe_rate_hist=%.2f %.2f %lld",
+                    held[i].probe_rate_hist_latest,
+                    held[i].probe_rate_hist_min,
+                    (long long)held[i].probe_rate_hist_samples);
         fputc('\n', f);
     }
     free(held);
@@ -476,11 +540,18 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * an event whose member had exchanged gossip traffic
          * with this node carries a trailing
          * " traffic_sent=<n> traffic_recv=<n>" (0.87.0) —
-         * after the flap_count when it is present.
+         * after the flap_count when it is present, and an event
+         * whose member had answered a probe carries a trailing
+         * " rtt_hist=[a,b,c,d,e]" (0.88.0) — after the traffic
+         * totals when they are present, and an event whose
+         * member had at least one sampled probe rate carries a
+         * trailing " probe_rate_hist=<latest> <min> <samples>"
+         * (0.88.0) — after the rtt_hist when it is present.
          * The fields are parsed independently — any of them may
          * be present without the others — so a line without one,
          * or without all five (written before 0.60.0/0.61.0/
-         * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0, or an event with nothing measured),
+         * 0.67.0/0.68.0/0.70.0/0.73.0/0.76.0/0.79.0/0.87.0/
+         * 0.88.0, or an event with nothing measured),
          * loads with -1 for the missing ones. Ids carry no
          * spaces, so the strstr cannot match inside an id. */
         double phi = -1;
@@ -494,6 +565,12 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
         int64_t flap_count = -1;
         int64_t traffic_sent = -1;
         int64_t traffic_recv = -1;
+        int64_t rtt_hist[PULSE_MEMBER_RTT_HIST_BUCKETS];
+        for (int b = 0; b < PULSE_MEMBER_RTT_HIST_BUCKETS; b++)
+            rtt_hist[b] = -1;
+        double probe_rate_hist_latest = -1;
+        double probe_rate_hist_min = -1;
+        int64_t probe_rate_hist_samples = -1;
         const char *phi_at = strstr(line, " phi=");
         if (phi_at) sscanf(phi_at + 5, "%lf", &phi);
         const char *seen_at = strstr(line, " last_seen_ms=");
@@ -552,6 +629,30 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             if (sscanf(traffic_recv_at + 14, "%lld", &v) == 1)
                 traffic_recv = (int64_t)v;
         }
+        const char *rtt_hist_at = strstr(line, " rtt_hist=[");
+        if (rtt_hist_at) {
+            long long a, b, c, d, e;
+            if (sscanf(rtt_hist_at + 10,
+                       "[%lld,%lld,%lld,%lld,%lld]", &a, &b, &c,
+                       &d, &e) == 5) {
+                rtt_hist[0] = (int64_t)a;
+                rtt_hist[1] = (int64_t)b;
+                rtt_hist[2] = (int64_t)c;
+                rtt_hist[3] = (int64_t)d;
+                rtt_hist[4] = (int64_t)e;
+            }
+        }
+        const char *rate_hist_at = strstr(line, " probe_rate_hist=");
+        if (rate_hist_at) {
+            double latest, mn;
+            long long n;
+            if (sscanf(rate_hist_at + 17, "%lf %lf %lld", &latest,
+                       &mn, &n) == 3) {
+                probe_rate_hist_latest = latest;
+                probe_rate_hist_min = mn;
+                probe_rate_hist_samples = (int64_t)n;
+            }
+        }
         if (seq == 0) continue;
         pulse_event_type_t type;
         if (pulse_event_type_parse(type_name, &type) != 0) continue;
@@ -563,7 +664,9 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             log_insert(log, seq, type, id, inc, (int64_t)ts, phi,
                        last_seen_ms, probes_sent, probes_answered,
                        probe_rate, suspect_ms, rtt_mean_ms, flaps_10m,
-                       flap_count, traffic_sent, traffic_recv);
+                       flap_count, traffic_sent, traffic_recv,
+                       rtt_hist, probe_rate_hist_latest,
+                       probe_rate_hist_min, probe_rate_hist_samples);
             log->next_seq = seq + 1;
             loaded++;
         }

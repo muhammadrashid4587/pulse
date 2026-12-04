@@ -248,6 +248,44 @@ typedef struct {
      * persisted log carries the same trailing fields. */
     int64_t traffic_sent;
     int64_t traffic_recv;
+    /* Per-member probe-RTT histogram at record time (0.88.0):
+     * the answered direct probes per peer bucketed into the
+     * same five buckets as JSON's "rtt_hist" and METRICS as an
+     * RTTHIST line (<1, 1-4, 5-9, 10-49, >=50 ms), raw counts,
+     * frozen at the event instead of recomputed at replay time,
+     * so a replayed SUSPECTED event still shows whether the
+     * peer's tail was slow before it went quiet, and a DEAD
+     * event shows the same buckets frozen at the death. All -1
+     * when the member never answered a probe, for self (it
+     * never probes itself), or when the member had already left
+     * the table when the event was recorded: an absent value,
+     * never a fabricated zero. A WATCH consumer reads them as
+     * a trailing " rtt_hist=[a,b,c,d,e]" on the EVENT line,
+     * after the traffic totals when they are present, and the
+     * persisted log carries the same trailing field. */
+    int64_t rtt_hist[PULSE_MEMBER_RTT_HIST_BUCKETS];
+    /* Probe-rate history at record time (0.88.0): the summary
+     * of the member's sampled windowed probe success rates —
+     * the same latest / minimum / samples METRICS reports as a
+     * RATEHIST line — frozen at the event instead of
+     * recomputed at replay time, so a replayed LOWRATE event
+     * still shows how low the rate had ever been when the
+     * threshold was crossed, and a replayed SUSPECTED event
+     * still shows whether the peer's rate had been falling
+     * before it went quiet. All -1 when the member was never
+     * probed, for self (it never probes itself), or when the
+     * member had already left the table when the event was
+     * recorded: an absent value, never a fabricated zero. A
+     * WATCH consumer reads them as a trailing
+     * " probe_rate_hist=<latest> <min> <samples>" on the EVENT
+     * line, after the rtt_hist field when it is present, and
+     * the persisted log carries the same trailing field. The
+     * full 16-sample history stays in JSON as
+     * "probe_rate_history": the event log freezes only the
+     * summary, so the line stays short. */
+    double probe_rate_hist_latest;
+    double probe_rate_hist_min;
+    int64_t probe_rate_hist_samples;
 } pulse_event_t;
 
 typedef struct {
@@ -487,6 +525,48 @@ uint64_t pulse_event_record_traffic(pulse_event_log_t *log,
                                     int64_t flap_count,
                                     int64_t traffic_sent,
                                     int64_t traffic_recv);
+
+/* The same, carrying the phi at a threshold crossing, the
+ * last-contact age at record time, the probe counts at record
+ * time, the recent probe success rate at record time, the
+ * suspicion duration at record time, the mean probe RTT at
+ * record time, the flap count in the recent window at record
+ * time, the lifetime flap count at record time, the gossip
+ * traffic totals at record time, the per-member probe-RTT
+ * histogram buckets at record time, and the probe-rate history
+ * summary at record time (0.88.0): the caller passes the
+ * member's five raw RTT histogram bucket counts — the same
+ * buckets JSON reports as "rtt_hist" and METRICS as an RTTHIST
+ * line — or NULL when the member never answered a probe, is
+ * self, or had already left the table when the event was
+ * recorded, and the latest, minimum and sample count of the
+ * member's sampled windowed probe success rates — the same
+ * summary METRICS reports as a RATEHIST line — or -1 for all
+ * three when the member was never probed, is self, or had
+ * already left the table. Both are frozen at the event: a
+ * replayed SUSPECTED event still shows whether the peer's tail
+ * was slow and whether its rate had been falling before it went
+ * quiet, and a DEAD event shows the same buckets and the same
+ * summary frozen at the death. */
+uint64_t pulse_event_record_rtt_hist(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples);
 uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
                                        pulse_event_type_t type,
                                        const char *id,
@@ -522,7 +602,13 @@ uint64_t pulse_event_record_flap_count(pulse_event_log_t *log,
  * flaps_10m when it is present — and a trailing
  * " traffic_sent=<n> traffic_recv=<n>" on an event whose member
  * had exchanged gossip traffic with this node — 0.87.0, after
- * the flap_count when it is present),
+ * the flap_count when it is present — and a trailing
+ * " rtt_hist=[a,b,c,d,e]" on an event whose member had answered
+ * a probe — 0.88.0, after the traffic totals when they are
+ * present — and a trailing
+ * " probe_rate_hist=<latest> <min> <samples>" on an event whose
+ * member had at least one sampled probe rate — 0.88.0, after
+ * the rtt_hist when it is present),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -560,7 +646,13 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * is not a FLAP event — loads with flap_count -1; a line without
  * the trailing " traffic_sent=<n> traffic_recv=<n>" — written
  * before 0.87.0, or any event whose member never exchanged
- * gossip traffic with this node — loads with both totals -1; the
+ * gossip traffic with this node — loads with both totals -1; a
+ * line without the trailing " rtt_hist=[a,b,c,d,e]" — written
+ * before 0.88.0, or any event whose member never answered a
+ * probe — loads with all five buckets -1; a line without the
+ * trailing " probe_rate_hist=<latest> <min> <samples>" —
+ * written before 0.88.0, or any event whose member was never
+ * probed — loads with latest, minimum and samples all -1; the
  * trailing fields are
  * parsed independently, so any of them may be present without
  * the others. */

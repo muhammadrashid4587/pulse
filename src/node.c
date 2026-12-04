@@ -487,6 +487,36 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * has none: -1, never a fabricated zero. */
     int64_t traffic_sent = -1;
     int64_t traffic_recv = -1;
+    /* Per-member probe-RTT histogram at record time (0.88.0):
+     * the five raw bucket counts for the member when the event
+     * was recorded — the same buckets JSON reports as
+     * "rtt_hist" and METRICS as an RTTHIST line, frozen at the
+     * event instead of recomputed at replay time, so a replayed
+     * SUSPECTED event still shows whether the peer's tail was
+     * slow before it went quiet, and a DEAD event shows the
+     * same buckets frozen at the death. Self never probes
+     * itself and a member that never answered a probe, or
+     * already gone from the table when the event is recorded
+     * (a GC'd DROPPED, a LEAVE), has none: -1, never a
+     * fabricated zero. */
+    int64_t rtt_hist[PULSE_MEMBER_RTT_HIST_BUCKETS];
+    for (int b = 0; b < PULSE_MEMBER_RTT_HIST_BUCKETS; b++)
+        rtt_hist[b] = -1;
+    /* Probe-rate history summary at record time (0.88.0): the
+     * latest, minimum and sample count of the member's sampled
+     * windowed probe success rates when the event was recorded
+     * — the same summary METRICS reports as a RATEHIST line,
+     * frozen at the event instead of recomputed at replay time,
+     * so a replayed LOWRATE event still shows how low the rate
+     * had ever been when the threshold was crossed, and a
+     * replayed SUSPECTED event still shows whether the peer's
+     * rate had been falling before it went quiet. Self never
+     * probes itself and a member never probed, or already gone
+     * from the table when the event is recorded, has none: -1,
+     * never a fabricated zero. */
+    double probe_rate_hist_latest = -1;
+    double probe_rate_hist_min = -1;
+    int64_t probe_rate_hist_samples = -1;
     if (strcmp(id, g_self_id) != 0) {
         int64_t now = pulse_now_ms();
         pthread_mutex_lock(&g_lock);
@@ -500,6 +530,20 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             if (member_traffic_total(m) > 0) {
                 traffic_sent = member_traffic_sent_total(m);
                 traffic_recv = member_traffic_recv_total(m);
+            }
+            if (m->probes_answered > 0) {
+                for (int b = 0; b < PULSE_MEMBER_RTT_HIST_BUCKETS; b++)
+                    rtt_hist[b] = m->rtt_hist[b];
+            }
+            {
+                double latest, mn;
+                int n;
+                member_probe_rate_history_stats(m, &latest, &mn, &n);
+                if (n > 0) {
+                    probe_rate_hist_latest = latest;
+                    probe_rate_hist_min = mn;
+                    probe_rate_hist_samples = n;
+                }
             }
             if (type == PULSE_EVENT_LOWRATE ||
                 type == PULSE_EVENT_RATEOK)
@@ -517,18 +561,22 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_traffic(&g_event_log, type, id,
-                                              incarnation, ts, phi,
-                                              last_seen_age,
-                                              probes_sent,
-                                              probes_answered,
-                                              probe_rate,
-                                              suspect_ms,
-                                              rtt_mean_ms,
-                                              flaps_10m,
-                                              flap_count,
-                                              traffic_sent,
-                                              traffic_recv);
+    uint64_t seq = pulse_event_record_rtt_hist(&g_event_log, type, id,
+                                                incarnation, ts, phi,
+                                                last_seen_age,
+                                                probes_sent,
+                                                probes_answered,
+                                                probe_rate,
+                                                suspect_ms,
+                                                rtt_mean_ms,
+                                                flaps_10m,
+                                                flap_count,
+                                                traffic_sent,
+                                                traffic_recv,
+                                                rtt_hist,
+                                                probe_rate_hist_latest,
+                                                probe_rate_hist_min,
+                                                probe_rate_hist_samples);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -561,10 +609,18 @@ static void record_event_phi_suspect(pulse_event_type_t type,
          * whose member had exchanged gossip traffic with this
          * node (0.87.0) carries its traffic totals as trailing
          * " traffic_sent=<n> traffic_recv=<n>", after the
-         * flap_count when it is present — so all nine values
-         * survive a restart and a replay exactly as the WATCH
-         * stream shows them; an event with none writes the plain
-         * five fields. */
+         * flap_count when it is present — and an event whose
+         * member had answered a probe (0.88.0) carries its
+         * per-member RTT histogram buckets as trailing
+         * " rtt_hist=[a,b,c,d,e]", after the traffic totals
+         * when they are present — and an event whose member
+         * had at least one sampled probe rate (0.88.0) carries
+         * its probe-rate history summary as trailing
+         * " probe_rate_hist=<latest> <min> <samples>", after
+         * the rtt_hist when it is present — so all eleven
+         * values survive a restart and a replay exactly as the
+         * WATCH stream shows them; an event with none writes
+         * the plain five fields. */
         fprintf(f, "%llu %s %s %u %lld",
                 (unsigned long long)seq,
                 pulse_event_type_name(type), id, incarnation,
@@ -590,6 +646,18 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             fprintf(f, " traffic_sent=%lld traffic_recv=%lld",
                     (long long)traffic_sent,
                     (long long)traffic_recv);
+        if (rtt_hist[0] >= 0)
+            fprintf(f, " rtt_hist=[%lld,%lld,%lld,%lld,%lld]",
+                    (long long)rtt_hist[0],
+                    (long long)rtt_hist[1],
+                    (long long)rtt_hist[2],
+                    (long long)rtt_hist[3],
+                    (long long)rtt_hist[4]);
+        if (probe_rate_hist_samples >= 0)
+            fprintf(f, " probe_rate_hist=%.2f %.2f %lld",
+                    probe_rate_hist_latest,
+                    probe_rate_hist_min,
+                    (long long)probe_rate_hist_samples);
         fputc('\n', f);
         fclose(f);
     }

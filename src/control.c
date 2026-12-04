@@ -3450,7 +3450,27 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * frozen at the event so a replay still shows how
              * much traffic the pair had exchanged — after the
              * flap_count field when it is present; a member
-             * that never exchanged traffic carries none. */
+             * that never exchanged traffic carries none. RTT
+             * histogram buckets (0.88.0): an event whose member
+             * had answered a probe carries the five raw bucket
+             * counts when the event was recorded, as a trailing
+             * " rtt_hist=[a,b,c,d,e]" — the same buckets JSON
+             * reports as "rtt_hist" and METRICS as an RTTHIST
+             * line, frozen at the event so a replay still shows
+             * whether the peer's tail was slow before it went
+             * quiet — after the traffic totals when they are
+             * present; a member that never answered a probe
+             * carries none. Probe-rate history (0.88.0): an
+             * event whose member had at least one sampled probe
+             * rate carries the latest, minimum and sample count
+             * of its sampled windowed probe success rates when
+             * the event was recorded, as a trailing
+             * " probe_rate_hist=<latest> <min> <samples>" — the
+             * same summary METRICS reports as a RATEHIST line,
+             * frozen at the event so a replay still shows how
+             * low the rate had ever been — after the rtt_hist
+             * field when it is present; a member never probed
+             * carries none. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -3508,6 +3528,24 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          " traffic_sent=%lld traffic_recv=%lld",
                          (long long)ev.traffic_sent,
                          (long long)ev.traffic_recv);
+                used = strlen(line);
+            }
+            if (ev.rtt_hist[0] >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " rtt_hist=[%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.rtt_hist[0],
+                         (long long)ev.rtt_hist[1],
+                         (long long)ev.rtt_hist[2],
+                         (long long)ev.rtt_hist[3],
+                         (long long)ev.rtt_hist[4]);
+                used = strlen(line);
+            }
+            if (ev.probe_rate_hist_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " probe_rate_hist=%.2f %.2f %lld",
+                         ev.probe_rate_hist_latest,
+                         ev.probe_rate_hist_min,
+                         (long long)ev.probe_rate_hist_samples);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

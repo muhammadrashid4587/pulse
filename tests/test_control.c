@@ -997,10 +997,22 @@ static void test_event_log(void) {
      * totals at the completion (0.87.0) — 120 messages sent to
      * the peer, 118 received from it, all kinds summed —
      * round-trip with it too, so a restart restores how much
-     * traffic the pair had exchanged when the cycle completed. */
-    pulse_event_record_traffic(&saved, PULSE_EVENT_FLAP,
-                               "127.0.0.1:17904", 1, 1700000313, -1,
-                               5, 71, 68, -1, -1, -1, 2, 3, 120, 118);
+     * traffic the pair had exchanged when the cycle completed.
+     * The RTT histogram buckets at the completion (0.88.0) —
+     * 60 sub-millisecond, 5 in 1-4 ms, 2 in 5-9 ms, 1 in
+     * 10-49 ms, none at 50 ms or over, summing to the 68
+     * answered probes — and the probe-rate history summary at
+     * the completion — latest 0.96, minimum 0.80 over 6
+     * samples — round-trip with it too, so a restart restores
+     * whether the peer's tail was slow and how low its rate
+     * had ever been when the cycle completed. */
+    {
+        int64_t hist[5] = {60, 5, 2, 1, 0};
+        pulse_event_record_rtt_hist(&saved, PULSE_EVENT_FLAP,
+                                    "127.0.0.1:17904", 1, 1700000313,
+                                    -1, 5, 71, 68, -1, -1, -1, 2, 3,
+                                    120, 118, hist, 0.96, 0.80, 6);
+    }
     CHECK(pulse_event_log_save(&saved, ev_path) == 14);
     pulse_event_log_free(&saved);
 
@@ -1179,6 +1191,20 @@ static void test_event_log(void) {
      * with it (0.87.0): 120 sent, 118 received. */
     CHECK(ev.traffic_sent == 120);
     CHECK(ev.traffic_recv == 118);
+    /* The RTT histogram buckets recorded with the completion
+     * come back with it (0.88.0): 60, 5, 2, 1, 0, summing to
+     * the 68 answered probes. */
+    CHECK(ev.rtt_hist[0] == 60);
+    CHECK(ev.rtt_hist[1] == 5);
+    CHECK(ev.rtt_hist[2] == 2);
+    CHECK(ev.rtt_hist[3] == 1);
+    CHECK(ev.rtt_hist[4] == 0);
+    /* The probe-rate history summary recorded with the
+     * completion comes back with it (0.88.0): latest 0.96,
+     * minimum 0.80, 6 samples. */
+    CHECK(ev.probe_rate_hist_latest == 0.96);
+    CHECK(ev.probe_rate_hist_min == 0.80);
+    CHECK(ev.probe_rate_hist_samples == 6);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
@@ -1466,6 +1492,18 @@ static void test_event_log(void) {
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);
     CHECK(ev.traffic_recv == -1);
+    /* A line without the histogram buckets or the rate-history
+     * summary — the pre-0.88.0 format — loads with all five
+     * buckets -1 and the summary -1, so an old log still
+     * loads. */
+    CHECK(ev.rtt_hist[0] == -1);
+    CHECK(ev.rtt_hist[1] == -1);
+    CHECK(ev.rtt_hist[2] == -1);
+    CHECK(ev.rtt_hist[3] == -1);
+    CHECK(ev.rtt_hist[4] == -1);
+    CHECK(ev.probe_rate_hist_latest == -1);
+    CHECK(ev.probe_rate_hist_min == -1);
+    CHECK(ev.probe_rate_hist_samples == -1);
     pulse_event_log_free(&restored);
     unlink(ev_path);
 }
@@ -3159,11 +3197,16 @@ int main(void) {
                                "EVENT 143 SUSPECTED 127.0.0.1:17903 2 1700000401\n",
                                3000));
         /* The per-stream counts ride in JSON: session 11
-         * delivered both events, filtered and dropped nothing. */
-        CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
-        CHECK(strstr(reply,
-                     "\"session\":11,\"delivered\":2,\"filtered\":0,"
-                     "\"dropped\":0") != NULL);
+         * delivered both events, filtered and dropped nothing.
+         * The poll waits for the stream thread to have counted
+         * both deliveries — a single JSON read right after the
+         * client sees the second EVENT would race it: the count
+         * moves after the send, so the bytes can arrive before
+         * the increment lands, and under load the read wins. */
+        CHECK(json_wait_contains(
+            18991,
+            "\"session\":11,\"delivered\":2,\"filtered\":0,\"dropped\":0",
+            5000));
         close(cfd);
         CHECK(metrics_wait_contains(
             18991, "watch_subscribers=0 watch_sessions=11", 5000));
@@ -3232,10 +3275,15 @@ int main(void) {
                                "EVENT 145 SUSPECTED 127.0.0.1:17903 2 1700000403\n",
                                3000));
         CHECK(strstr(qbuf, "EVENT 17 ") == NULL);
-        CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
-        CHECK(strstr(reply,
-                     "\"session\":13,\"delivered\":128,\"filtered\":0,"
-                     "\"dropped\":16") != NULL);
+        /* The poll waits for the stream thread to have counted
+         * all 128 replayed deliveries — a single JSON read right
+         * after the client sees the last EVENT would race it,
+         * the same race as the session 11 check above. */
+        CHECK(json_wait_contains(
+            18991,
+            "\"session\":13,\"delivered\":128,\"filtered\":0,"
+            "\"dropped\":16",
+            5000));
         close(qfd);
         CHECK(metrics_wait_contains(
             18991, "watch_subscribers=0 watch_sessions=13", 5000));
