@@ -95,7 +95,13 @@
  * for each member that answered a probe — the canned 17901 (last
  * 3, mean 2, max 7) and 17903 (last 0, mean 0, max 0) — with self
  * and the never-heard-from peer absent; the RTT end to end is
- * covered by tests/test_rtt_metrics.sh. Per-member worst probe
+ * covered by tests/test_rtt_metrics.sh. Per-member probe-RTT
+ * histogram in METRICS (0.85.0) is covered here too: one
+ * "RTTHIST <id> [a,b,c,d,e]" line rides after the RTT lines for
+ * each member that answered a probe — the canned 17901
+ * ([2,1,1,0,0]) and 17903 ([1,0,0,0,0]) — with self and the
+ * never-heard-from peer absent; the histogram end to end is
+ * covered by tests/test_rtt_hist_member.sh. Per-member worst probe
  * RTT (0.64.0) is covered here too: each member carries
  * "rtt_max_ms" in JSON (7 for the canned 17901, 0 for 17903,
  * null for self and the never-heard-from peer) and a
@@ -108,7 +114,7 @@
  * "probes_answered" in JSON (5 / 4 for the canned 17901, 2 / 1
  * for 17903, 0 / 0 for self and the never-heard-from peer), one
  * "PROBES <id> <sent> <answered>" line per probed member rides
- * after the RTT lines in METRICS, and
+ * after the RTTHIST lines in METRICS, and
  * pulse_member_probes_sent_total / pulse_member_probes_answered_total
  * counters ride in PROMETHEUS under the same rule; the counts end
  * to end are covered by tests/test_probe_counts.sh. Per-member
@@ -1587,9 +1593,14 @@ int main(void) {
      * 17903 (last 0, mean 0, max 0, a real sub-millisecond probe)
      * in table order, exact values since they are canned; self
      * and the never-heard-from peer (17902, rtt_ms -1) have no
+     * line — then the RTTHIST lines (0.85.0), one "RTTHIST <id>
+     * [a,b,c,d,e]" line per member that answered a probe, after
+     * the RTT lines — the canned 17901 ([2,1,1,0,0]) and 17903
+     * ([1,0,0,0,0]), exact values since they are canned; self
+     * and the never-heard-from peer (17902, rtt_ms -1) have no
      * line — then the PROBES lines (0.66.0), one "PROBES <id>
      * <sent> <answered>" line per member that has been probed,
-     * after the RTT lines — the canned 17901 (5 sent, 4
+     * after the RTTHIST lines — the canned 17901 (5 sent, 4
      * answered) and 17903 (2 sent, 1 answered), exact values;
      * self (never probes itself) and the never-heard-from peer
      * (17902, never probed) have no line — then END. */
@@ -1620,6 +1631,9 @@ int main(void) {
                                        "127.0.0.1:17903"};
         const char *want_rtt[2] = {"RTT 127.0.0.1:17901 3 2 7",
                                    "RTT 127.0.0.1:17903 0 0 0"};
+        const char *want_rtthist[2] = {
+            "RTTHIST 127.0.0.1:17901 [2,1,1,0,0]",
+            "RTTHIST 127.0.0.1:17903 [1,0,0,0,0]"};
         const char *want_probes[2] = {"PROBES 127.0.0.1:17901 5 4",
                                       "PROBES 127.0.0.1:17903 2 1"};
         /* Probe-rate history in METRICS (0.74.0): the RATEHIST
@@ -1653,7 +1667,7 @@ int main(void) {
         const char *want_suspectdead[2] = {
             "SUSPECTDEAD 127.0.0.1:17901 301 301 302 2",
             "SUSPECTDEAD 127.0.0.1:17902 1000 1000 1000 1"};
-        int nseen = 0, nrtt = 0, nprobes = 0, nratehist = 0, nflap = 0;
+        int nseen = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
         int ndetect = 0, nsuspectdead = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
@@ -1672,6 +1686,9 @@ int main(void) {
             } else if (nrtt < 2) {
                 CHECK(strcmp(line, want_rtt[nrtt]) == 0);
                 nrtt++;
+            } else if (nrtthist < 2) {
+                CHECK(strcmp(line, want_rtthist[nrtthist]) == 0);
+                nrtthist++;
             } else if (nprobes < 2) {
                 CHECK(strcmp(line, want_probes[nprobes]) == 0);
                 nprobes++;
@@ -1695,6 +1712,7 @@ int main(void) {
         }
         CHECK(nseen == 2);
         CHECK(nrtt == 2);
+        CHECK(nrtthist == 2);
         CHECK(nprobes == 2);
         CHECK(nratehist == 3);
         CHECK(nflap == 2);

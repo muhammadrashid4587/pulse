@@ -668,11 +668,37 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)member_rtt_max_ms(mem));
         if (send_all(fd, rttline) != 0) return;
     }
+    /* Per-member probe-RTT histogram in METRICS (0.85.0): the raw
+     * bucket counts behind the per-member PROMETHEUS histogram and
+     * JSON's "rtt_hist", as one "RTTHIST <id> [a,b,c,d,e]" line per
+     * member that has answered a probe, after the RTT lines, under
+     * the same rule as the RTT line — rtt_ms is -1 until a probe
+     * has been answered, so self (which never probes itself) and a
+     * peer never heard from have no line — and the counts are raw,
+     * like JSON's array and the global probe_rtt_ms hist, not
+     * cumulative like PROMETHEUS: the five buckets always sum to
+     * probes_answered for the same member. A DEAD member keeps its
+     * frozen histogram until GC, like its RTT, so a text-protocol
+     * consumer can see the shape of the RTTs just before the peer
+     * died instead of only the last measured value. */
+    for (int i = 0; i < t.count; i++) {
+        const member_t *mem = &t.members[i];
+        if (mem->rtt_ms < 0 || mem->rtt_samples == 0) continue;
+        char histline[128];
+        snprintf(histline, sizeof histline,
+                 "\nRTTHIST %s [%lld,%lld,%lld,%lld,%lld]",
+                 mem->id, (long long)mem->rtt_hist[0],
+                 (long long)mem->rtt_hist[1],
+                 (long long)mem->rtt_hist[2],
+                 (long long)mem->rtt_hist[3],
+                 (long long)mem->rtt_hist[4]);
+        if (send_all(fd, histline) != 0) return;
+    }
     /* Per-member probe counts (0.66.0): how many direct probes
      * this node sent to each peer and how many were answered —
      * the probe success rate — as one "PROBES <id> <sent>
      * <answered>" line per member that has been probed, after
-     * the RTT lines, under the same rule as the RTT line's
+     * the RTTHIST lines, under the same rule as the RTT line's
      * membership but not the same threshold: a peer that was
      * probed and never answered still has a line — sent climbing,
      * answered 0 — because that is the interesting case, a peer

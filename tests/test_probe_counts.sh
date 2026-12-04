@@ -156,14 +156,14 @@ else
     ctl 18961 METRICS
 fi
 
-# The PROBES lines ride after the RTT lines, before END — the
+# The PROBES lines ride after the RTTHIST lines, before END — the
 # established per-member order is PHI, SUSPECT, LASTSEEN, RTT,
-# PROBES.
-METRICS_ORDER="$(ctl 18961 METRICS | grep -E '^(LASTSEEN|RTT|PROBES|END)' | awk '{print $1}' | tr '\n' ' ')"
-if [ "$METRICS_ORDER" = "LASTSEEN RTT PROBES PROBES END " ]; then
-    note ok "PROBES lines ride after the RTT lines, before END"
+# RTTHIST (0.85.0), PROBES.
+METRICS_ORDER="$(ctl 18961 METRICS | grep -E '^(LASTSEEN|RTT|RTTHIST|PROBES|END)' | awk '{print $1}' | tr '\n' ' ')"
+if [ "$METRICS_ORDER" = "LASTSEEN RTT RTTHIST PROBES PROBES END " ]; then
+    note ok "PROBES lines ride after the RTTHIST lines, before END"
 else
-    note fail "PROBES lines ride after the RTT lines, before END (got '$METRICS_ORDER')"
+    note fail "PROBES lines ride after the RTTHIST lines, before END (got '$METRICS_ORDER')"
     ctl 18961 METRICS
 fi
 

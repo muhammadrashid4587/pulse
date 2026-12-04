@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Integration test for the per-member probe-RTT histogram (0.83.0
-# in PROMETHEUS, 0.84.0 in JSON):
+# in PROMETHEUS, 0.84.0 in JSON, 0.85.0 in METRICS):
 # the same five buckets as the global probe-RTT histogram (<1,
 # 1-4, 5-9, 10-49, >=50 ms), but per peer, as a real histogram
 # (pulse_member_probe_rtt_ms_bucket with _sum/_count) in
@@ -190,6 +190,41 @@ if [ "$CHECK" = "ok" ]; then
 else
     note fail "JSON peer rtt_hist sums to >= $ANSWERED answered with the sub-millisecond bucket holding samples, null for self and the never-started peer"
     echo "$JSONOUT" | python3 -c "import json,sys; [print(m['id'], m.get('rtt_hist')) for m in json.load(sys.stdin)['members']]"
+fi
+
+# 5. METRICS (0.85.0): the same per-member histogram rides as
+# one "RTTHIST <id> [a,b,c,d,e]" line per member that has
+# answered a probe — raw counts like JSON, not cumulative like
+# PROMETHEUS. The probed peer's buckets sum to at least the
+# answered count JSON reported a moment earlier (probes keep
+# landing between the reads), and on loopback the
+# sub-millisecond bucket holds samples. Self and the
+# never-started peer have no line.
+METRICSOUT="$(ctl 18943 METRICS)"
+CHECK="$(echo "$METRICSOUT" | python3 -c "
+import re, sys
+vals = {}
+present = set()
+for line in sys.stdin:
+    m = re.match(r'RTTHIST ([^ ]+) \[(\d+),(\d+),(\d+),(\d+),(\d+)\]', line)
+    if m:
+        vals[m.group(1)] = [int(m.group(i)) for i in range(2, 7)]
+        present.add(m.group(1))
+peer = '127.0.0.1:17944'
+ok = peer in present
+ok = ok and len(vals[peer]) == 5
+ok = ok and all(x >= 0 for x in vals[peer])
+ok = ok and sum(vals[peer]) >= $ANSWERED
+ok = ok and vals[peer][0] > 0
+ok = ok and '127.0.0.1:17943' not in present
+ok = ok and '127.0.0.1:17945' not in present
+print('ok' if ok else 'bad')
+")"
+if [ "$CHECK" = "ok" ]; then
+    note ok "METRICS peer RTTHIST sums to >= $ANSWERED answered with the sub-millisecond bucket holding samples, no line for self or the never-started peer"
+else
+    note fail "METRICS peer RTTHIST sums to >= $ANSWERED answered with the sub-millisecond bucket holding samples, no line for self or the never-started peer"
+    echo "$METRICSOUT" | grep RTTHIST
 fi
 
 echo "test_rtt_hist_member: $PASS passed, $FAIL failed"

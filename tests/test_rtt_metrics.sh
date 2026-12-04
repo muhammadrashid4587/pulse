@@ -145,9 +145,11 @@ else
 fi
 
 # The RTT line rides after the LASTSEEN lines, before END — the
-# established per-member order is PHI, SUSPECT, LASTSEEN, RTT.
-METRICS_ORDER="$(ctl 18951 METRICS | grep -E '^(LASTSEEN|RTT|END)' | awk '{print $1}' | tr '\n' ' ')"
-if [ "$METRICS_ORDER" = "LASTSEEN RTT END " ]; then
+# established per-member order is PHI, SUSPECT, LASTSEEN, RTT,
+# RTTHIST (0.85.0: the histogram line rides right after the RTT
+# line it belongs to).
+METRICS_ORDER="$(ctl 18951 METRICS | grep -E '^(LASTSEEN|RTT|RTTHIST|END)' | awk '{print $1}' | tr '\n' ' ')"
+if [ "$METRICS_ORDER" = "LASTSEEN RTT RTTHIST END " ]; then
     note ok "RTT line rides after the LASTSEEN lines, before END"
 else
     note fail "RTT line rides after the LASTSEEN lines, before END (got '$METRICS_ORDER')"

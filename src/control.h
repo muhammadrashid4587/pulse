@@ -214,7 +214,18 @@
  *       line (rtt_ms is -1 until a probe is answered); a 0 is
  *       a real sub-millisecond probe, not a missing one; a
  *       DEAD member keeps its last RTT until GC.
- *       Per-member probe counts (0.66.0): after the RTT lines,
+ *       Per-member probe-RTT histogram in METRICS (0.85.0):
+ *       after the RTT lines, one "RTTHIST <id> [a,b,c,d,e]"
+ *       line per member that has answered a probe — the raw
+ *       bucket counts behind the per-member PROMETHEUS histogram
+ *       and JSON's "rtt_hist", over the same five buckets as the
+ *       global probe_rtt_ms hist, raw counts like that hist
+ *       rather than cumulative like PROMETHEUS, so the five
+ *       buckets sum to probes_answered for the same member.
+ *       Self and a peer never heard from have no line, under the
+ *       same rule as the RTT line; a DEAD member keeps its frozen
+ *       histogram until GC.
+ *       Per-member probe counts (0.66.0): after the RTTHIST lines,
  *       one "PROBES <id> <sent> <answered>" line per member
  *       that has been probed — how many direct probes this node
  *       sent to the peer and how many were answered, the probe
