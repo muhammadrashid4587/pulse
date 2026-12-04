@@ -684,10 +684,41 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, seenline) != 0) return;
         }
     }
+    /* Time since last gossip per member (0.90.0): how long since
+     * this node last received a GOSSIP, SYNC or JOIN datagram from
+     * each member, in ms, as one "LASTGOSSIP <id> <ms>" line per
+     * member heard gossiping from, after the LASTSEEN lines,
+     * under the same rule as JSON's "last_gossip_ms" — the age is
+     * now minus the member's last_gossip_ms. Self is excluded
+     * (it never gossips to itself, so the age would be uptime,
+     * not a gossip age) and a peer never heard gossiping from
+     * has no line: an absent line is how the text protocol says
+     * "never heard gossiping from". A DEAD member keeps its line
+     * until GC, the age growing — how long it has been silent on
+     * the gossip channel. A text-protocol consumer judges the age
+     * against the gossip-stall threshold the same way a JSON
+     * consumer judges "last_gossip_ms": a live peer's age stays
+     * under a few gossip rounds, a stalled peer's climbs past
+     * --gossip-stall-ms while its LASTSEEN age stays flat,
+     * because it still answers probes. */
+    {
+        int64_t now = pulse_now_ms();
+        for (int i = 0; i < t.count; i++) {
+            const member_t *mem = &t.members[i];
+            if (strcmp(mem->id, hooks->self_id) == 0) continue;
+            int64_t age = member_last_gossip_age_ms(mem, now);
+            if (age < 0) continue;
+            char gossipline[128];
+            snprintf(gossipline, sizeof gossipline,
+                     "\nLASTGOSSIP %s %lld",
+                     mem->id, (long long)age);
+            if (send_all(fd, gossipline) != 0) return;
+        }
+    }
     /* Per-member probe RTT (0.63.0): the last and mean direct-probe
      * round-trip time JSON and PROMETHEUS already report per member,
      * as one "RTT <id> <last_ms> <mean_ms> <max_ms>" line per member
-     * that has answered a probe, after the LASTSEEN lines, under the
+     * that has answered a probe, after the LASTGOSSIP lines, under the
      * same rule as JSON's "rtt_ms" / "rtt_mean_ms" / "rtt_max_ms"
      * and PROMETHEUS's pulse_member_rtt_ms /
      * pulse_member_rtt_mean_ms / pulse_member_rtt_max_ms gauges —
@@ -2436,6 +2467,33 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         if (age < 0) continue;
         ok &= prom_add(&buf, &cap, &used,
             "pulse_member_last_seen_ms{member=\"%s\"} %lld\n",
+            t.members[i].id, (long long)age) == 0;
+    }
+    /* Time since last gossip per member (0.90.0): how long since
+     * this node last received a GOSSIP, SYNC or JOIN datagram
+     * from each member, in ms — the same value JSON reports as
+     * "last_gossip_ms" and METRICS as a LASTGOSSIP line — as a
+     * gauge a scraper can alert on, one line per member heard
+     * gossiping from. Self is excluded (it never gossips to
+     * itself) and a peer never heard gossiping from has no line:
+     * an absent series is how Prometheus says "never heard
+     * gossiping from", the same as the last-seen gauge says
+     * "never heard from". A live peer's gauge stays under a few
+     * gossip rounds; a stalled peer's climbs toward the
+     * gossip-stall threshold while its last-seen gauge stays
+     * flat, and a DEAD member's keeps growing until GC, so a
+     * scraper can alert on a peer that stopped gossiping before
+     * the STALL warning even fires. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_member_last_gossip_ms How long since this node "
+        "last received gossip from a member, in ms, per member.\n"
+        "# TYPE pulse_member_last_gossip_ms gauge\n") == 0;
+    for (int i = 0; i < t.count; i++) {
+        if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+        int64_t age = member_last_gossip_age_ms(&t.members[i], now);
+        if (age < 0) continue;
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_member_last_gossip_ms{member=\"%s\"} %lld\n",
             t.members[i].id, (long long)age) == 0;
     }
     /* Phi per member (0.42.0): the failure-detector value JSON

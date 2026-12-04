@@ -247,6 +247,11 @@ static void snapshot_full_table(member_table_t *out) {
         m = member_add(out, id, &addr, 1);
         if (!m) break;
         m->last_seen_ms = now;
+        /* Time since last gossip per member (0.90.0): every peer
+         * was heard gossiping from just now, like it was heard
+         * from — so the growth test's 64th member renders in the
+         * new gauge family too. */
+        m->last_gossip_ms = now;
         m->flap_count = 2;
         m->flap_hist_ms[0] = now - 3000;
         m->flap_hist_ms[1] = now - 1000;
@@ -310,6 +315,11 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
     m = member_add(out, "127.0.0.1:17901", &addr, 1);
     if (m) {
         m->last_seen_ms = now;
+        /* Time since last gossip per member (0.90.0): heard
+         * gossiping from just now, like it was heard from — so
+         * METRICS carries a LASTGOSSIP line and PROMETHEUS a
+         * pulse_member_last_gossip_ms sample for this peer. */
+        m->last_gossip_ms = now;
         /* Flap counter (0.75.0): two completed ALIVE -> SUSPECT
          * -> ALIVE cycles, both inside the 10-minute window —
          * so the canned peer reads flap_count 2, flaps_10m 2.
@@ -400,6 +410,11 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
     m = member_add(out, "127.0.0.1:17903", &addr, 2);
     if (m) {
         m->last_seen_ms = now;
+        /* Time since last gossip per member (0.90.0): heard
+         * gossiping from just now, like the seed peer — so the
+         * peer-file peer carries a LASTGOSSIP line and a
+         * pulse_member_last_gossip_ms sample too. */
+        m->last_gossip_ms = now;
         /* A sub-millisecond probe: last and mean both 0, which is
          * a real value, not a missing one — and the worst is 0
          * too (0.64.0), a real worst case, not a missing one.
@@ -1723,8 +1738,13 @@ int main(void) {
      * table's two heard-from peers, 17901 and 17903, in table
      * order, with timing-dependent values checked as all digits
      * like PEERS does; self (17999) and the never-heard-from peer
-     * (17902) have no line. Per-member probe RTT (0.63.0) rides
-     * after the LASTSEEN lines as one "RTT <id> <last> <mean>
+     * (17902) have no line. Time since last gossip (0.90.0)
+     * rides after the LASTSEEN lines as one "LASTGOSSIP <id>
+     * <ms>" line per member heard gossiping from — the same two
+     * canned peers, 17901 and 17903, in table order, values
+     * checked as all digits; self and the never-heard-gossiping
+     * peer (17902, last_gossip_ms 0) have no line. Per-member probe RTT (0.63.0) rides
+     * after the LASTGOSSIP lines as one "RTT <id> <last> <mean>
      * <max>" line per member that answered a probe — the canned
      * table's 17901 (last 3, mean 2, max 7 over 4 samples) and
      * 17903 (last 0, mean 0, max 0, a real sub-millisecond probe)
@@ -1805,7 +1825,7 @@ int main(void) {
         const char *want_suspectdead[2] = {
             "SUSPECTDEAD 127.0.0.1:17901 301 301 302 2",
             "SUSPECTDEAD 127.0.0.1:17902 1000 1000 1000 1"};
-        int nseen = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
+        int nseen = 0, ngossip = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
         int ndetect = 0, nsuspectdead = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
@@ -1821,6 +1841,15 @@ int main(void) {
                     if (!isdigit((unsigned char)ms[i])) all_digits = 0;
                 CHECK(all_digits);
                 nseen++;
+            } else if (ngossip < 2) {
+                char id[64], ms[32];
+                CHECK(sscanf(line, "LASTGOSSIP %63s %31s", id, ms) == 2);
+                CHECK(strcmp(id, want_seen_id[ngossip]) == 0);
+                int all_digits = ms[0] != '\0';
+                for (int i = 0; ms[i]; i++)
+                    if (!isdigit((unsigned char)ms[i])) all_digits = 0;
+                CHECK(all_digits);
+                ngossip++;
             } else if (nrtt < 2) {
                 CHECK(strcmp(line, want_rtt[nrtt]) == 0);
                 nrtt++;
@@ -1849,6 +1878,7 @@ int main(void) {
             line = strtok_r(NULL, "\n", &save);
         }
         CHECK(nseen == 2);
+        CHECK(ngossip == 2);
         CHECK(nrtt == 2);
         CHECK(nrtthist == 2);
         CHECK(nprobes == 2);
@@ -2701,6 +2731,20 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_last_seen_ms{member=\"127.0.0.1:17903\"} ") != NULL);
         CHECK(strstr(preply, "pulse_member_last_seen_ms{member=\"127.0.0.1:17999\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_last_seen_ms{member=\"127.0.0.1:17902\"}") == NULL);
+        /* Time since last gossip per member (0.90.0): one
+         * pulse_member_last_gossip_ms gauge sample per member
+         * heard gossiping from — the seed peer and the
+         * peer-file peer, both heard gossiping from just now —
+         * while self and the never-heard-gossiping-from dead
+         * peer have no sample at all. The values are
+         * timing-dependent, so check the HELP/TYPE lines and the
+         * sample prefixes, not the numbers. */
+        CHECK(strstr(preply, "# HELP pulse_member_last_gossip_ms ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_member_last_gossip_ms gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:17901\"} ") != NULL);
+        CHECK(strstr(preply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:17903\"} ") != NULL);
+        CHECK(strstr(preply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:17999\"}") == NULL);
+        CHECK(strstr(preply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:17902\"}") == NULL);
         /* Phi per member (0.42.0): phi mode is off in this
          * harness, so no pulse_member_phi line at all — the
          * canned phi history on the seed peer produces no gauge
@@ -2754,6 +2798,8 @@ int main(void) {
         CHECK(strstr(bigreply, "pulse_member_detect_ms{member=\"127.0.0.1:18062\"} 203\n") != NULL);
         CHECK(strstr(bigreply, "pulse_member_suspect_dead_ms{member=\"127.0.0.1:18062\"} 301\n") != NULL);
         CHECK(strstr(bigreply, "pulse_member_probe_rate{member=\"127.0.0.1:18062\"} 0.80\n") != NULL);
+        CHECK(strstr(bigreply, "pulse_member_last_seen_ms{member=\"127.0.0.1:18062\"} ") != NULL);
+        CHECK(strstr(bigreply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:18062\"} ") != NULL);
         CHECK(strstr(bigreply, "pulse_member_phi{member=\"127.0.0.1:18062\"} 30.00\n") != NULL);
         CHECK(strstr(bigreply, "pulse_member_phi_history_samples{member=\"127.0.0.1:18062\"} 3\n") != NULL);
         CHECK(strstr(bigreply, "pulse_member_probe_rate_history_samples{member=\"127.0.0.1:18062\"} 2\n") != NULL);
