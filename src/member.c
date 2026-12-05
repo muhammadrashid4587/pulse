@@ -1116,6 +1116,40 @@ member_t *member_random_peer(member_table_t *t, const char *self_id) {
     return &t->members[idx[rand() % n]];
 }
 
+/* Indirect-probe relays (1.2.0): a SUSPECT peer is one this node
+ * already believes is unresponsive, so asking it to relay a PING_REQ
+ * wastes the indirect leg — the relay never answers, and the target
+ * gets no chance to refute the suspicion through it. Prefer ALIVE
+ * relays, and fall back to SUSPECT peers only to fill slots no ALIVE
+ * peer could: in a tiny cluster where the only other peer is SUSPECT,
+ * the indirect probe still goes out — a suspect peer may still answer
+ * a relay — instead of skipping the leg outright. DEAD peers are
+ * never relays, like member_random_peer. Each pass draws in random
+ * order without replacement, so the same peer is never picked
+ * twice. */
+int member_pick_relays(member_table_t *t, const char *self_id,
+                       const char *target_id, member_t **out, int n) {
+    if (n <= 0) return 0;
+    int picked = 0;
+    for (int pass = 0; pass < 2 && picked < n; pass++) {
+        member_state_t want = pass == 0 ? MEMBER_ALIVE : MEMBER_SUSPECT;
+        int idx[PULSE_MAX_MEMBERS];
+        int m = 0;
+        for (int i = 0; i < t->count; i++) {
+            if (strcmp(t->members[i].id, self_id) == 0) continue;
+            if (strcmp(t->members[i].id, target_id) == 0) continue;
+            if (t->members[i].state != want) continue;
+            idx[m++] = i;
+        }
+        while (m > 0 && picked < n) {
+            int j = rand() % m;
+            out[picked++] = &t->members[idx[j]];
+            idx[j] = idx[--m];
+        }
+    }
+    return picked;
+}
+
 /* Gossip fanout: how many distinct peers receive a digest each gossip
  * round. One peer is enough for a tiny cluster, but gossip only
  * spreads in O(log n) rounds when each round reaches O(log n) peers,

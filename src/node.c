@@ -2346,23 +2346,19 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                 g_pending[i].active = 0;
             }
         }
-        /* Pick up to PING_REQ_FANOUT intermediaries per action. */
+        /* Pick up to PING_REQ_FANOUT intermediaries per action.
+         * Indirect-probe relays (1.2.0): prefer ALIVE peers — a
+         * SUSPECT relay is one this node already believes is
+         * unresponsive, so asking it to relay wastes the indirect
+         * leg — with SUSPECT peers only filling slots no ALIVE
+         * peer could, never DEAD, never self, never the target. */
         for (int a = 0; a < n_actions; a++) {
-            for (int tries = 0; tries < 8 && actions[a].n_inter < PING_REQ_FANOUT;
-                 tries++) {
-                member_t *m = member_random_peer(&g_table, g_self_id);
-                if (!m) break;
-                if (strcmp(m->id, actions[a].target_id) == 0) continue;
-                int dup = 0;
-                for (int j = 0; j < actions[a].n_inter; j++) {
-                    if (pulse_addr_equal(&actions[a].inter[j], &m->addr)) {
-                        dup = 1;
-                        break;
-                    }
-                }
-                if (dup) continue;
-                actions[a].inter[actions[a].n_inter++] = m->addr;
-            }
+            member_t *relays[PING_REQ_FANOUT];
+            int n_relays = member_pick_relays(&g_table, g_self_id,
+                                              actions[a].target_id,
+                                              relays, PING_REQ_FANOUT);
+            for (int j = 0; j < n_relays; j++)
+                actions[a].inter[actions[a].n_inter++] = relays[j]->addr;
         }
     }
     /* Mark suspects now, while holding the lock. Detection latency is

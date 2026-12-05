@@ -592,6 +592,15 @@ building block, not a production service mesh.
   the fastest — so the sub-second detection claim is a measured
   number instead of a design note. See "Detection-latency
   benchmark" below.
+- Indirect probes prefer live relays: when a direct probe goes
+  unanswered and the node asks two peers to probe the target for
+  it (`PING_REQ`), the relays are picked from ALIVE peers first —
+  a SUSPECT peer fills a slot only when no ALIVE peer can, and a
+  DEAD peer is never a relay — so the indirect leg is not wasted
+  on a peer this node already believes is unresponsive, and a
+  target that is alive but briefly unreachable still gets its
+  chance to refute through a peer that answers. See "Indirect
+  probes prefer live relays" below.
 
 ## What it is not
 
@@ -642,7 +651,9 @@ Failure detection, per node, every probe interval (default 100 ms):
 
 1. Pick a random peer, send PING, wait for ACK.
 2. No ACK within the ack timeout (100 ms): send PING_REQ to two random
-   peers, asking them to probe the target for you.
+   ALIVE peers, asking them to probe the target for you — a SUSPECT
+   peer fills a relay slot only when no ALIVE peer can, and a DEAD
+   peer is never a relay (see "Indirect probes prefer live relays").
 3. Still no ACK after a second ack timeout: mark the target SUSPECT and
    gossip that.
 4. A SUSPECT older than the suspect timeout (300 ms) becomes DEAD.
@@ -4201,6 +4212,40 @@ suspected its peer once, and a SIGKILLed peer was still SUSPECTED
 with a phi and marked DEAD within 10 s. See
 `tests/test_phi_adaptive.sh`.
 
+## Indirect probes prefer live relays
+
+An indirect probe only helps if the relay answers. The old relay
+pick drew two random peers from the table with no regard to state
+— ALIVE or SUSPECT, whichever `rand()` landed on — so in a cluster
+with several peers already SUSPECT, both relay slots could go to
+peers this node already believes are unresponsive. The `PING_REQ`
+went out, nobody probed the target, and the suspicion fired on the
+fixed timeout anyway — the indirect leg contributed nothing except
+traffic to a peer that was never going to answer.
+
+Since 1.2.0 the relays are picked ALIVE first: up to two distinct
+ALIVE peers, excluding self and the target, in random order. A
+SUSPECT peer fills a slot only when no ALIVE peer can — in a tiny
+cluster where the only other peer is SUSPECT, the indirect probe
+still goes out instead of the leg being skipped outright, since a
+suspect peer may still answer a relay even though it stopped
+answering direct probes. A DEAD peer is never a relay, as before.
+The relay count never drops: the change reorders who is asked, it
+does not ask fewer peers, so detection latency is unchanged — the
+suspicion still fires on the fixed timeout when the indirect leg
+fails — and a target that is alive but briefly unreachable keeps
+its chance to refute, now through a peer that actually answers.
+
+Measured Dec 4, 2026, loopback on this machine, in
+`tests/test_ping_req_relays.sh`: a 3-node cluster with two
+never-started peers sitting SUSPECT on the observer for 5 s sent
+54 and 55 `PING_REQ`s to its two ALIVE peers and none at all to
+either SUSPECT peer, as read off the `TRAFFIC` lines in `METRICS`
+and the `traffic` objects in `JSON`. The relay preference is
+covered at the unit level in `tests/test_member.c` — ALIVE first,
+SUSPECT fallback, DEAD never, self and target excluded, no
+duplicates — and end to end in `tests/test_ping_req_relays.sh`.
+
 ## Tests
 
 ```sh
@@ -5142,3 +5187,4 @@ Done in 0.50.0.
 - ~~Member source and metadata in the event log: where this node learned each member from (`source` — `self`, `seed`, `peer-file` or `discovered`) and the member's annotations (`meta`), that `JSON` already reports as `source` and the `meta` object (0.20.0/0.28.0) and `PEERS` already prints, are now also frozen onto every `WATCH` `EVENT` line — trailing ` source=<word>` after the ` phi_hist_list` field when it is present, and trailing ` meta=<k=v,k=v>` after the ` source` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member is still in the table when the event is recorded, so a replayed `SUSPECTED` still shows how this node found the peer and what it was tagged with when the suspicion fired, and a `DEAD` shows the same provenance frozen at the death; the two are independent, so a member in the table always carries a source, with or without annotations, while a member already gone from the table carries neither and a member with no annotations carries no `meta` field, never a fabricated empty one, and old-format lines without the fields still load with an empty source and no metadata; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0, 0.96.0, 0.97.0 and 0.98.0; covered by unit tests for a `FLAP` line round-tripping with a source and two annotations through save/load (learned from a seed, tagged `role=api` and `zone=us-east-1`) and for old-format lines loading with neither, and an integration test that starts three nodes from one peer file — one tagged, one untagged — and checks the `SUSPECTED` and `DEAD` for the tagged peer carry the frozen ` source=peer-file meta=role=api,zone=us-east-1` agreeing with `JSON`, the `SUSPECTED` and `DEAD` for the untagged peer carry the frozen ` source=peer-file` and no `meta` field, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` lines.~~ Done in 0.99.0.
 - ~~Detection-latency benchmark: the freeze pattern is exhausted — every per-member value worth freezing is already frozen onto the event log — so the next thing is to measure the claim the project makes instead of surfacing one more value: `scripts/bench_detect.sh` starts real clusters of 3, 5 and 9 nodes on loopback with the default timings, SIGKILLs one node, and measures crash to SUSPECT and crash to DEAD as seen by the worst survivor (local detection or gossip-learned, whichever the cluster knew first), exiting non-zero if any survivor misses DEAD within 5 s, with `make bench` as the entry point — and the README's new "Detection-latency benchmark" section records the measured numbers (worst survivor, two runs: 300–487 ms to SUSPECT, 618–692 ms to DEAD, nearly flat in cluster size because both legs are dominated by the fixed timeouts, not by the peer count), so the sub-second detection promise is a measured number instead of a design note; 1.0.0, not 0.100.0, because the roadmap is now complete — every item listed is done — and a benchmark that verifies the project's core promise is the milestone that closes it.~~ Done in 1.0.0.
 - ~~Adaptive phi threshold: the freeze pattern is exhausted and the roadmap is closed at 1.0.0, so the next real thing is a new detector capability, not another value frozen onto the event log: `--phi-adaptive` (requires `--phi-accrual`) judges each peer against its own healthy phi envelope — the highest phi it showed while answering, decayed 1% per probe cycle — plus a 2.0 margin, instead of the flat `--phi-threshold` floor, so a jittery peer whose phi routinely peaks past the floor is not false-suspected for routine excursions, while a peer that actually dies is still suspected within a cycle or two (phi is steep in the gap); only samples below the floor count toward the envelope, and a suspicion resets it outright, so the climb toward a suspicion never raises the bar for that suspicion; the effective threshold rides per member as `"phi_threshold_effective"` in `JSON` (`null` when not adapting, and for self), the top-level `"phi_threshold"` stays the configured floor, the `START` line reports `adaptive=on`, and the `SUSPECTED` event carries its phi against the effective threshold that fired it; `--phi-adaptive` without `--phi-accrual` is a clean startup error; measured Dec 4, 2026, loopback: at a 0.3 floor with jittery 250 ms ±90% peers, the plain observer false-suspected its peer 95–150 times in 25 s while the adaptive observer (effective threshold about 2.2) never suspected its peer, and a SIGKILLed peer was still SUSPECTED with a phi and marked DEAD within 10 s; covered by unit tests for the threshold math, envelope learning, decay and reset, and an integration test in `tests/test_phi_adaptive.sh`; 1.1.0, the first minor after 1.0.0 closed the roadmap — a new capability on a closed roadmap, not a patch.~~ Done in 1.1.0.
+- ~~Indirect probes prefer live relays: the relay pick for a `PING_REQ` drew two random peers with no regard to state, so in a cluster with several peers already SUSPECT both relay slots could go to peers this node already believes are unresponsive — the indirect leg then contributed nothing except traffic to a peer that was never going to answer, and the target got no chance to refute. The pick now draws ALIVE peers first — up to two distinct ALIVE peers, excluding self and the target, in random order — with a SUSPECT peer filling a slot only when no ALIVE peer can, so a tiny cluster where the only other peer is SUSPECT still sends the indirect probe instead of skipping the leg, and a DEAD peer is never a relay, as before; the relay count never drops, so detection latency is unchanged — the suspicion still fires on the fixed timeout when the indirect leg fails — and a target that is alive but briefly unreachable keeps its chance to refute, now through a peer that answers; covered by unit tests for the pick (`member_pick_relays`: ALIVE first, SUSPECT fallback, DEAD never, self and target excluded, no duplicates) and an integration test in `tests/test_ping_req_relays.sh` that measures, over 5 s with two never-started peers sitting SUSPECT, 54 and 55 `PING_REQ`s to the two ALIVE relays and none to either SUSPECT peer; 1.2.0, the second minor after 1.0.0 closed the roadmap — a protocol improvement, not a patch.~~ Done in 1.2.0.

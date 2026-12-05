@@ -124,6 +124,92 @@ int main(void) {
     member_mark_dead(&t2, "127.0.0.1:17102", now);
     CHECK(member_random_peer(&t2, "127.0.0.1:17101") == NULL);
 
+    /* indirect-probe relays (1.2.0): ALIVE first, SUSPECT only to
+     * fill, never DEAD, never self, never the target, no duplicates */
+    member_table_t tRelay;
+    member_table_init(&tRelay);
+    struct sockaddr_storage b1 = addr("127.0.0.1:17101");
+    struct sockaddr_storage b2 = addr("127.0.0.1:17102");
+    struct sockaddr_storage b3 = addr("127.0.0.1:17103");
+    struct sockaddr_storage b4 = addr("127.0.0.1:17104");
+    struct sockaddr_storage b5 = addr("127.0.0.1:17105");
+    struct sockaddr_storage b6 = addr("127.0.0.1:17106");
+    struct sockaddr_storage b7 = addr("127.0.0.1:17107");
+    member_add(&tRelay, "127.0.0.1:17101", &b1, 1); /* self */
+    member_add(&tRelay, "127.0.0.1:17102", &b2, 1); /* target */
+    member_add(&tRelay, "127.0.0.1:17103", &b3, 1); /* ALIVE */
+    member_add(&tRelay, "127.0.0.1:17104", &b4, 1); /* ALIVE */
+    member_add(&tRelay, "127.0.0.1:17105", &b5, 1);
+    member_add(&tRelay, "127.0.0.1:17106", &b6, 1);
+    member_add(&tRelay, "127.0.0.1:17107", &b7, 1);
+    member_mark_suspect(&tRelay, "127.0.0.1:17105", now);
+    member_mark_suspect(&tRelay, "127.0.0.1:17106", now);
+    member_mark_dead(&tRelay, "127.0.0.1:17107", now);
+    member_t *relays[4];
+    /* two ALIVE peers besides the target: both picked every time,
+     * SUSPECT and DEAD never chosen while an ALIVE peer is free */
+    for (int i = 0; i < 20; i++) {
+        int n = member_pick_relays(&tRelay, "127.0.0.1:17101",
+                                   "127.0.0.1:17102", relays, 2);
+        CHECK(n == 2);
+        if (n == 2) {
+            CHECK(relays[0] != relays[1]);
+            int saw3 = 0, saw4 = 0;
+            for (int j = 0; j < n; j++) {
+                CHECK(relays[j]->state == MEMBER_ALIVE);
+                if (strcmp(relays[j]->id, "127.0.0.1:17103") == 0) saw3 = 1;
+                if (strcmp(relays[j]->id, "127.0.0.1:17104") == 0) saw4 = 1;
+            }
+            CHECK(saw3 && saw4);
+        }
+    }
+    /* one ALIVE peer left: it is always picked, the second slot
+     * falls back to a SUSPECT peer, never the DEAD one */
+    member_mark_suspect(&tRelay, "127.0.0.1:17104", now);
+    for (int i = 0; i < 20; i++) {
+        int n = member_pick_relays(&tRelay, "127.0.0.1:17101",
+                                   "127.0.0.1:17102", relays, 2);
+        CHECK(n == 2);
+        if (n == 2) {
+            CHECK(relays[0] != relays[1]);
+            int saw3 = 0, saw_suspect = 0;
+            for (int j = 0; j < n; j++) {
+                CHECK(relays[j]->state != MEMBER_DEAD);
+                if (strcmp(relays[j]->id, "127.0.0.1:17103") == 0) saw3 = 1;
+                if (relays[j]->state == MEMBER_SUSPECT) saw_suspect = 1;
+            }
+            CHECK(saw3 && saw_suspect);
+        }
+    }
+    /* no ALIVE peer left: both slots are SUSPECT peers, still no DEAD */
+    member_mark_suspect(&tRelay, "127.0.0.1:17103", now);
+    for (int i = 0; i < 20; i++) {
+        int n = member_pick_relays(&tRelay, "127.0.0.1:17101",
+                                   "127.0.0.1:17102", relays, 2);
+        CHECK(n == 2);
+        if (n == 2) {
+            CHECK(relays[0] != relays[1]);
+            CHECK(relays[0]->state == MEMBER_SUSPECT);
+            CHECK(relays[1]->state == MEMBER_SUSPECT);
+        }
+    }
+    /* asking for more than the pool holds returns the whole pool:
+     * four SUSPECT peers, none ALIVE, none DEAD */
+    CHECK(member_pick_relays(&tRelay, "127.0.0.1:17101", "127.0.0.1:17102",
+                             relays, 10) == 4);
+    /* n == 0 picks nothing, and a table with only self, the target
+     * and a DEAD peer has no relay at all */
+    CHECK(member_pick_relays(&tRelay, "127.0.0.1:17101", "127.0.0.1:17102",
+                             relays, 0) == 0);
+    member_table_t tRelayEmpty;
+    member_table_init(&tRelayEmpty);
+    member_add(&tRelayEmpty, "127.0.0.1:17101", &b1, 1);
+    member_add(&tRelayEmpty, "127.0.0.1:17102", &b2, 1);
+    member_add(&tRelayEmpty, "127.0.0.1:17107", &b7, 1);
+    member_mark_dead(&tRelayEmpty, "127.0.0.1:17107", now);
+    CHECK(member_pick_relays(&tRelayEmpty, "127.0.0.1:17101", "127.0.0.1:17102",
+                             relays, 2) == 0);
+
     /* garbage collection of DEAD entries (retention 60 s, tombstones 120 s) */
     member_table_t t3;
     member_table_init(&t3);
