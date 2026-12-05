@@ -1580,6 +1580,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"joins\":%lld,\"seed_rejoins\":%lld,\"seed_rejoins_by_seed\":%s,"
         "\"seed_last_rejoin_ms\":%s,\"seed_rejoin_backoff_ms\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
+        "\"indirect_expired\":%lld,"
         "\"suspect_refuted\":%lld,\"slow_peers\":%d,\"quiet_peers\":%d,"
         "\"gossip_stall_peers\":%d,"
         "\"low_probe_rate_peers\":%d,\"flap_rate_peers\":%d,"
@@ -1596,6 +1597,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.joins, (long long)m.seed_rejoins, srjson, srljson,
         srbjson,
         (long long)m.adaptive_fast_cycles,
+        (long long)m.indirect_expired,
         (long long)m.suspect_refuted,
         member_count_slow(&t, hooks->slow_rtt_threshold_ms),
         member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now),
@@ -1868,6 +1870,20 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         "# TYPE pulse_adaptive_fast_cycles_total counter\n"
         "pulse_adaptive_fast_cycles_total %lld\n",
         (long long)m.adaptive_fast_cycles) == 0;
+    /* Relayed indirect probes expired (1.3.0): PING_REQ relays this
+     * node took on whose target never answered, so the pending
+     * relay entry was swept after 2 x the ack timeout instead of
+     * sitting in the 32-slot relay table forever. A climbing
+     * counter with a flat relay table is healthy — the sweep is
+     * draining; a relay that stopped relaying would show the
+     * counter flat while its ping_req recv kept climbing. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_indirect_expired_total Relayed indirect "
+        "probes whose target never answered, swept after 2 x the "
+        "ack timeout.\n"
+        "# TYPE pulse_indirect_expired_total counter\n"
+        "pulse_indirect_expired_total %lld\n",
+        (long long)m.indirect_expired) == 0;
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_suspect_refuted_total SUSPECT to ALIVE "
         "transitions: suspicions that turned out wrong.\n"

@@ -16,7 +16,10 @@ building block, not a production service mesh.
 - One binary, `pulse-node`: one process per cluster member.
 - SWIM failure detection: direct PING/ACK probes, indirect probes
   (PING_REQ) through two random peers when a direct probe goes unanswered,
-  SUSPECT then DEAD with incarnation numbers and refutation.
+  SUSPECT then DEAD with incarnation numbers and refutation. A relayed
+  probe whose target never answers expires after twice the ack timeout,
+  so the relay table drains instead of filling up and going quiet —
+  see "Relayed indirect probes expire" below.
 - Gossip: every node periodically exchanges a digest of its membership
   table with a few random peers — the fanout grows with log2(cluster
   size), capped at 4 — so news of a dead node spreads in O(log n)
@@ -4246,6 +4249,47 @@ covered at the unit level in `tests/test_member.c` — ALIVE first,
 SUSPECT fallback, DEAD never, self and target excluded, no
 duplicates — and end to end in `tests/test_ping_req_relays.sh`.
 
+## Relayed indirect probes expire
+
+Taking on a `PING_REQ` as a relay leaves a pending entry that only
+an ACK from the target closes: the relay records the sequence
+number, the target, and who asked, so it can forward the ACK when
+it arrives. When the target never answers — the common case, since
+a `PING_REQ` only fires after a direct probe already timed out —
+nothing ever cleared that entry. The table holds 32, so after 32
+unanswered relays the node silently stopped relaying anything,
+forever: every further `PING_REQ` was dropped for lack of a free
+slot, with no log line and no counter, and the indirect leg quietly
+died on exactly the node the cluster kept asking. The same failure
+mode the 0.49.0 sweep fixed for unanswered phi-mode probes, which
+is why the relay table was the only pending table with no sweep
+at all — its `sent_ms` was recorded and never read.
+
+Since 1.3.0 the probe cycle sweeps relay entries older than twice
+the ack timeout — the same window the fixed path keeps a pending
+probe for a late ACK, so an ACK inside it still forwards to the
+requester — and counts each expiry as `indirect_expired` in
+`METRICS`, as `"indirect_expired"` in the `JSON` metrics object,
+and as `pulse_indirect_expired_total` in `PROMETHEUS`. Expiring
+one sends nothing, suspects nobody, and touches no member: it only
+frees the slot, so a relay that keeps being asked about a dead peer
+keeps relaying instead of going quiet. The sweep runs in both
+modes — relaying is the receiver thread's job, independent of how
+this node judges its own peers — and detection latency is
+unchanged, since the requester still suspects on its own fixed
+timeout whether the indirect leg answers or not.
+
+Measured Dec 5, 2026, loopback on this machine, in
+`tests/test_indirect_expiry.sh`: a 2-node cluster with a silent
+stand-in target that counts PINGs by sender id and never answers
+saw the relay expire 33 relayed probes within seconds of the
+target going SUSPECT — a full 32-slot table drained — and keep
+relaying after that, with PINGs from the relay to the target
+growing 63 to 110 over the next 3 s; `indirect_expired` agreed
+across `METRICS`, `JSON` and `PROMETHEUS` and kept climbing. The
+counter is covered at the unit level in `tests/test_metrics.c`
+and end to end in `tests/test_indirect_expiry.sh`.
+
 ## Tests
 
 ```sh
@@ -5188,3 +5232,4 @@ Done in 0.50.0.
 - ~~Detection-latency benchmark: the freeze pattern is exhausted — every per-member value worth freezing is already frozen onto the event log — so the next thing is to measure the claim the project makes instead of surfacing one more value: `scripts/bench_detect.sh` starts real clusters of 3, 5 and 9 nodes on loopback with the default timings, SIGKILLs one node, and measures crash to SUSPECT and crash to DEAD as seen by the worst survivor (local detection or gossip-learned, whichever the cluster knew first), exiting non-zero if any survivor misses DEAD within 5 s, with `make bench` as the entry point — and the README's new "Detection-latency benchmark" section records the measured numbers (worst survivor, two runs: 300–487 ms to SUSPECT, 618–692 ms to DEAD, nearly flat in cluster size because both legs are dominated by the fixed timeouts, not by the peer count), so the sub-second detection promise is a measured number instead of a design note; 1.0.0, not 0.100.0, because the roadmap is now complete — every item listed is done — and a benchmark that verifies the project's core promise is the milestone that closes it.~~ Done in 1.0.0.
 - ~~Adaptive phi threshold: the freeze pattern is exhausted and the roadmap is closed at 1.0.0, so the next real thing is a new detector capability, not another value frozen onto the event log: `--phi-adaptive` (requires `--phi-accrual`) judges each peer against its own healthy phi envelope — the highest phi it showed while answering, decayed 1% per probe cycle — plus a 2.0 margin, instead of the flat `--phi-threshold` floor, so a jittery peer whose phi routinely peaks past the floor is not false-suspected for routine excursions, while a peer that actually dies is still suspected within a cycle or two (phi is steep in the gap); only samples below the floor count toward the envelope, and a suspicion resets it outright, so the climb toward a suspicion never raises the bar for that suspicion; the effective threshold rides per member as `"phi_threshold_effective"` in `JSON` (`null` when not adapting, and for self), the top-level `"phi_threshold"` stays the configured floor, the `START` line reports `adaptive=on`, and the `SUSPECTED` event carries its phi against the effective threshold that fired it; `--phi-adaptive` without `--phi-accrual` is a clean startup error; measured Dec 4, 2026, loopback: at a 0.3 floor with jittery 250 ms ±90% peers, the plain observer false-suspected its peer 95–150 times in 25 s while the adaptive observer (effective threshold about 2.2) never suspected its peer, and a SIGKILLed peer was still SUSPECTED with a phi and marked DEAD within 10 s; covered by unit tests for the threshold math, envelope learning, decay and reset, and an integration test in `tests/test_phi_adaptive.sh`; 1.1.0, the first minor after 1.0.0 closed the roadmap — a new capability on a closed roadmap, not a patch.~~ Done in 1.1.0.
 - ~~Indirect probes prefer live relays: the relay pick for a `PING_REQ` drew two random peers with no regard to state, so in a cluster with several peers already SUSPECT both relay slots could go to peers this node already believes are unresponsive — the indirect leg then contributed nothing except traffic to a peer that was never going to answer, and the target got no chance to refute. The pick now draws ALIVE peers first — up to two distinct ALIVE peers, excluding self and the target, in random order — with a SUSPECT peer filling a slot only when no ALIVE peer can, so a tiny cluster where the only other peer is SUSPECT still sends the indirect probe instead of skipping the leg, and a DEAD peer is never a relay, as before; the relay count never drops, so detection latency is unchanged — the suspicion still fires on the fixed timeout when the indirect leg fails — and a target that is alive but briefly unreachable keeps its chance to refute, now through a peer that answers; covered by unit tests for the pick (`member_pick_relays`: ALIVE first, SUSPECT fallback, DEAD never, self and target excluded, no duplicates) and an integration test in `tests/test_ping_req_relays.sh` that measures, over 5 s with two never-started peers sitting SUSPECT, 54 and 55 `PING_REQ`s to the two ALIVE relays and none to either SUSPECT peer; 1.2.0, the second minor after 1.0.0 closed the roadmap — a protocol improvement, not a patch.~~ Done in 1.2.0.
+- ~~Relayed indirect probes expire: taking on a `PING_REQ` as a relay left a pending entry that only an ACK from the target closed — when the target never answered, nothing ever cleared it, so after 32 unanswered relays the table was full and the node silently stopped relaying anything, forever, with no log line and no counter; the probe cycle now sweeps relay entries older than 2 x the ack timeout — the same window the fixed path keeps a pending probe for a late ACK, so an ACK inside it still forwards — and counts each expiry as `indirect_expired` in `METRICS`, `JSON` and `PROMETHEUS`, so a relay that keeps being asked about a dead peer keeps relaying instead of going quiet; the sweep runs in both modes and detection latency is unchanged, since the requester still suspects on its own fixed timeout; covered by unit tests for the counter in `tests/test_metrics.c` and an integration test in `tests/test_indirect_expiry.sh` that measures, with a silent stand-in target that counts PINGs by sender id and never answers, 33 expiries on the relay within seconds of the target going SUSPECT — a full 32-slot table drained — and PINGs from the relay to the target still growing 63 to 110 over the next 3 s; 1.3.0, the third minor after 1.0.0 closed the roadmap — a protocol fix for a silent failure mode, not a patch.~~ Done in 1.3.0.

@@ -81,6 +81,12 @@
  *       adaptive_fast_cycles counts probe cycles that ran at the fast
  *       interval because a peer was SUSPECT (see "Adaptive probe
  *       interval").
+ *       indirect_expired (1.3.0) counts relayed indirect probes whose
+ *       target never answered, so the pending relay entry was swept
+ *       after 2 x the ack timeout instead of sitting in the relay
+ *       table forever (see "Relayed indirect probes expire"). JSON
+ *       carries the same count as "indirect_expired" in the metrics
+ *       object, and PROMETHEUS as pulse_indirect_expired_total.
  *       Transitions learned from gossip bump the counts but add no
  *       latency sample, so samples can be smaller than the counts.
  *       slow_peers is how many members currently count as slow: mean

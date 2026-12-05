@@ -2361,6 +2361,28 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                 actions[a].inter[actions[a].n_inter++] = relays[j]->addr;
         }
     }
+    /* Sweep stale relayed indirect probes (1.3.0): a PING_REQ this
+     * node took on as a relay leaves a pending entry that only an
+     * ACK from the target closes — when the target never answers,
+     * nothing ever cleared it, so after 32 unanswered relays the
+     * table was full and this node silently stopped relaying
+     * anything, forever. The same failure mode the 0.49.0 sweep
+     * fixed for rtt_only pending probes. The window is the same
+     * 2 x ack timeout the fixed path keeps a pending probe for a
+     * late ACK, so an ACK inside it still forwards to the
+     * requester; expiring one sends nothing, suspects nobody and
+     * touches no member — it only frees the slot and counts the
+     * expiry, so a relay that keeps being asked about a dead peer
+     * keeps relaying instead of going quiet. Runs in both modes:
+     * relaying is the receiver thread's job, independent of how
+     * this node judges its own peers. */
+    for (int i = 0; i < MAX_PENDING; i++) {
+        if (g_indirect[i].active &&
+            now - g_indirect[i].sent_ms >= 2 * g_cfg.ack_timeout_ms) {
+            g_indirect[i].active = 0;
+            metrics_note_indirect_expired(&g_metrics);
+        }
+    }
     /* Mark suspects now, while holding the lock. Detection latency is
      * measured from the peer's last direct contact to now; a gossip
      * suspicion has no local heartbeat to measure against, so the

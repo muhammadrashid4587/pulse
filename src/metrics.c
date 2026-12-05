@@ -111,6 +111,10 @@ void metrics_note_adaptive_fast(pulse_metrics_t *m) {
     m->adaptive_fast_cycles++;
 }
 
+void metrics_note_indirect_expired(pulse_metrics_t *m) {
+    m->indirect_expired++;
+}
+
 void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms) {
     if (rtt_ms < 0) return;
     m->rtt_samples++;
@@ -296,12 +300,14 @@ void metrics_format(const pulse_metrics_t *m, char *buf, size_t len) {
              "seed_last_rejoin_ms_by_seed=%s "
              "seed_rejoin_backoff_ms_by_seed=%s "
              "adaptive_fast_cycles=%lld suspect_refuted=%lld "
+             "indirect_expired=%lld "
              "detect_latency_ms %s hist=[%s] suspect_to_dead_ms %s "
              "refute_latency_ms %s probe_rtt_ms %s hist=[%s]",
              (long long)m->suspected, (long long)m->dead,
              (long long)m->refutes, (long long)m->joins,
              (long long)m->seed_rejoins, by_seed, last_rejoin, backoff,
              (long long)m->adaptive_fast_cycles,
-             (long long)m->suspect_refuted, detect, hist,
+             (long long)m->suspect_refuted,
+             (long long)m->indirect_expired, detect, hist,
              suspect_dead, refute, rtt, rtthist);
 }

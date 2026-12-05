@@ -276,6 +276,19 @@ int main(void) {
     CHECK(strstr(buf, "suspect_refuted=3") != NULL);
     CHECK(strstr(buf, "refute_latency_ms mean=210 max=300 samples=2") != NULL);
 
+    /* Relayed indirect probes expired (1.3.0): a PING_REQ this node
+     * took on as a relay whose target never answered, swept after
+     * 2 x the ack timeout. The counter starts at 0 and rides the
+     * METRICS line next to suspect_refuted. */
+    CHECK(m.indirect_expired == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_expired=0") != NULL);
+    metrics_note_indirect_expired(&m);
+    metrics_note_indirect_expired(&m);
+    CHECK(m.indirect_expired == 2);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_expired=2") != NULL);
+
     printf("test_metrics: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

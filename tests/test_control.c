@@ -546,6 +546,9 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
         out->seed_rejoins_by_seed[1].last_rejoin_unix_ms = 1700000200000LL;
         out->adaptive_fast_cycles = 5;
         out->suspect_refuted = 1;
+        /* Relayed indirect probes expired (1.3.0): three unanswered
+         * relays swept, so the PROMETHEUS gauge below reads 3. */
+        out->indirect_expired = 3;
         /* Two detection samples, 150 and 300 ms: mean 225, max 300,
          * one in the 100-249 bucket and one in the 250-499 bucket. */
         out->detect_samples = 2;
@@ -1971,6 +1974,7 @@ int main(void) {
             "seed_last_rejoin_ms_by_seed=- "
             "seed_rejoin_backoff_ms_by_seed=- "
             "adaptive_fast_cycles=0 suspect_refuted=0 "
+            "indirect_expired=0 "
             "detect_latency_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] suspect_to_dead_ms mean=- max=- "
             "samples=0 refute_latency_ms mean=- max=- samples=0 "
@@ -2667,6 +2671,9 @@ int main(void) {
                      "0\n") != NULL);
         CHECK(strstr(preply, "pulse_adaptive_fast_cycles_total 5\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_refuted_total 1\n") != NULL);
+        /* Relayed indirect probes expired (1.3.0): the canned 3
+         * expiries ride as the counter gauge. */
+        CHECK(strstr(preply, "pulse_indirect_expired_total 3\n") != NULL);
         /* Membership gauges from the canned table: 3 alive, 1 dead. */
         CHECK(strstr(preply, "# TYPE pulse_members_alive gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_members_alive 3\n") != NULL);
