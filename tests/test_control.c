@@ -553,6 +553,10 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
          * while the relay table was full, so the PROMETHEUS gauge
          * below reads 4. */
         out->indirect_dropped = 4;
+        /* Forwarded indirect probes (1.5.0): five relayed probes
+         * whose target answered, so the ACK was forwarded back to
+         * the requester and the PROMETHEUS gauge below reads 5. */
+        out->indirect_forwarded = 5;
         /* Two detection samples, 150 and 300 ms: mean 225, max 300,
          * one in the 100-249 bucket and one in the 250-499 bucket. */
         out->detect_samples = 2;
@@ -1979,6 +1983,7 @@ int main(void) {
             "seed_rejoin_backoff_ms_by_seed=- "
             "adaptive_fast_cycles=0 suspect_refuted=0 "
             "indirect_expired=0 indirect_dropped=0 "
+            "indirect_forwarded=0 "
             "detect_latency_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] suspect_to_dead_ms mean=- max=- "
             "samples=0 refute_latency_ms mean=- max=- samples=0 "
@@ -2139,6 +2144,12 @@ int main(void) {
      * but the delay in ms before the next re-JOIN to each seed
      * — {} here, since the canned metrics are all zeros. */
     CHECK(strstr(reply, "\"seed_rejoin_backoff_ms\":{}") != NULL);
+    /* Forwarded indirect probes (1.5.0): the metrics object
+     * carries "indirect_forwarded" right after
+     * "indirect_dropped" — both 0 here, since the canned
+     * metrics are all zeros in this mode. */
+    CHECK(strstr(reply,
+                 "\"indirect_dropped\":0,\"indirect_forwarded\":0") != NULL);
     /* The event ring capacity (0.36.0) rides in the "watch"
      * object: no hook is set in this harness, so it reports the
      * default 128. */
@@ -2681,6 +2692,9 @@ int main(void) {
         /* Dropped indirect probes (1.4.0): the canned 4 drops
          * ride as the counter gauge. */
         CHECK(strstr(preply, "pulse_indirect_dropped_total 4\n") != NULL);
+        /* Forwarded indirect probes (1.5.0): the canned 5
+         * forwards ride as the counter gauge. */
+        CHECK(strstr(preply, "pulse_indirect_forwarded_total 5\n") != NULL);
         /* Membership gauges from the canned table: 3 alive, 1 dead. */
         CHECK(strstr(preply, "# TYPE pulse_members_alive gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_members_alive 3\n") != NULL);

@@ -148,6 +148,16 @@ typedef struct {
      * dropped request leaves no member behind to count. Local
      * measurement, never gossiped, never persisted. */
     int64_t indirect_dropped;
+    /* Indirect probes forwarded (1.5.0): a PING_REQ this node
+     * took on as a relay whose target answered, so this node
+     * forwarded the target's ACK back to the requester — the
+     * indirect leg doing its job. Zero on a cluster whose
+     * indirect probes never get an answer; a climbing counter
+     * against flat indirect_expired is the only trace that the
+     * relay is actually saving peers from false suspicion,
+     * since a forwarded ACK leaves no member behind to count.
+     * Local measurement, never gossiped, never persisted. */
+    int64_t indirect_forwarded;
     /* Probe-RTT histogram (0.48.0): the round-trip time of every
      * answered direct probe, bucketed alongside the mean/max — the
      * same shape as the detection-latency histogram, but over probe
@@ -216,6 +226,10 @@ void metrics_note_indirect_expired(pulse_metrics_t *m);
  * this node could not take it on as a relay and dropped it — the
  * target got no indirect probe from this node. */
 void metrics_note_indirect_dropped(pulse_metrics_t *m);
+/* A relayed indirect probe was answered: the target's ACK matched
+ * a pending relay entry, so this node forwarded the ACK back to
+ * the requester that asked it to probe. */
+void metrics_note_indirect_forwarded(pulse_metrics_t *m);
 /* A direct probe was answered. rtt_ms is the PING-to-ACK round-trip
  * in ms (>= 0); every answer adds one sample to the mean/max and
  * one count to the RTT histogram bucket it falls in. */
@@ -227,7 +241,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           seed_last_rejoin_ms_by_seed=<id>=N,<id>=N|->
  *           seed_rejoin_backoff_ms_by_seed=<id>=N,<id>=N|->
  *           adaptive_fast_cycles=N suspect_refuted=N
- *           indirect_expired=N indirect_dropped=N
+ *           indirect_expired=N indirect_dropped=N indirect_forwarded=N
  *           detect_latency_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           suspect_to_dead_ms mean=X max=Y samples=N
  *           refute_latency_ms mean=X max=Y samples=N

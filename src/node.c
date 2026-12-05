@@ -1586,6 +1586,19 @@ static void handle_message(const gmsg_t *msg) {
                 /* Forward the ACK to the node that asked us to probe. */
                 gossip_send_ack(g_send_sock, &requester, msg->seq,
                                 msg->from_id, msg->from_inc);
+                /* Forwarded indirect probe (1.5.0): the target
+                 * answered the relayed probe, so the indirect leg
+                 * did its job — the requester gets its ACK and the
+                 * target gets its chance to refute instead of
+                 * being suspected on a missed direct probe. Before
+                 * this the success was silent: expired (1.3.0)
+                 * and dropped (1.4.0) were counted, but a relay
+                 * that kept saving peers looked exactly like one
+                 * whose targets never answered. Count it, so a
+                 * climbing counter against flat indirect_expired
+                 * is the trace that the relay is actually saving
+                 * peers from false suspicion. */
+                metrics_note_indirect_forwarded(&g_metrics);
                 /* Gossip traffic counters (0.80.0): the forwarded
                  * ACK counts against the requester, not the target
                  * — the requester is the peer this datagram went

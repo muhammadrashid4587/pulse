@@ -1581,6 +1581,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_last_rejoin_ms\":%s,\"seed_rejoin_backoff_ms\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
+        "\"indirect_forwarded\":%lld,"
         "\"suspect_refuted\":%lld,\"slow_peers\":%d,\"quiet_peers\":%d,"
         "\"gossip_stall_peers\":%d,"
         "\"low_probe_rate_peers\":%d,\"flap_rate_peers\":%d,"
@@ -1599,6 +1600,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.adaptive_fast_cycles,
         (long long)m.indirect_expired,
         (long long)m.indirect_dropped,
+        (long long)m.indirect_forwarded,
         (long long)m.suspect_refuted,
         member_count_slow(&t, hooks->slow_rtt_threshold_ms),
         member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now),
@@ -1897,6 +1899,19 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         "# TYPE pulse_indirect_dropped_total counter\n"
         "pulse_indirect_dropped_total %lld\n",
         (long long)m.indirect_dropped) == 0;
+    /* Forwarded indirect probes (1.5.0): the target answered a
+     * relayed probe, so this node forwarded the ACK back to the
+     * requester — the indirect leg doing its job. A climbing
+     * counter against flat indirect_expired is the trace that
+     * the relay is saving peers from false suspicion instead
+     * of watching them go quiet. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_indirect_forwarded_total Relayed indirect "
+        "probes whose target answered, so the ACK was forwarded "
+        "back to the requester.\n"
+        "# TYPE pulse_indirect_forwarded_total counter\n"
+        "pulse_indirect_forwarded_total %lld\n",
+        (long long)m.indirect_forwarded) == 0;
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_suspect_refuted_total SUSPECT to ALIVE "
         "transitions: suspicions that turned out wrong.\n"

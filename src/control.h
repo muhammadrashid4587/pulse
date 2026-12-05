@@ -93,6 +93,12 @@
  *       its target (see "Dropped indirect probes"). JSON carries
  *       the same count as "indirect_dropped" in the metrics
  *       object, and PROMETHEUS as pulse_indirect_dropped_total.
+ *       indirect_forwarded (1.5.0) counts relayed indirect probes
+ *       whose target answered, so this node forwarded the ACK
+ *       back to the requester (see "Forwarded indirect probes").
+ *       JSON carries the same count as "indirect_forwarded" in
+ *       the metrics object, and PROMETHEUS as
+ *       pulse_indirect_forwarded_total.
  *       Transitions learned from gossip bump the counts but add no
  *       latency sample, so samples can be smaller than the counts.
  *       slow_peers is how many members currently count as slow: mean

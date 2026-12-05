@@ -303,6 +303,19 @@ int main(void) {
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_dropped=3") != NULL);
 
+    /* Forwarded indirect probes (1.5.0): a PING_REQ this node
+     * took on as a relay whose target answered, so the ACK was
+     * forwarded back to the requester. The counter starts at 0
+     * and rides the METRICS line next to indirect_dropped. */
+    CHECK(m.indirect_forwarded == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_forwarded=0") != NULL);
+    metrics_note_indirect_forwarded(&m);
+    metrics_note_indirect_forwarded(&m);
+    CHECK(m.indirect_forwarded == 2);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_forwarded=2") != NULL);
+
     printf("test_metrics: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
