@@ -34,6 +34,15 @@ building block, not a production service mesh.
   suspected when its phi — -log10 of the probability of a gap this
   long — crosses a configurable threshold (default 8.0), instead of
   after a fixed ack timeout. The fixed-timeout path stays the default.
+- Adaptive phi threshold (opt-in, `--phi-adaptive`, requires
+  `--phi-accrual`): the suspicion threshold per peer rises above the
+  configured floor to the peer's own healthy phi envelope — the
+  highest phi it showed while answering — plus a 2.0 margin, so a
+  jittery peer is judged against its own history instead of the flat
+  floor, and is not false-suspected for routine excursions past it.
+  The effective threshold rides per member as
+  `phi_threshold_effective` in `JSON`. See "Adaptive phi threshold"
+  below.
 - TCP control plane (opt-in, `--control-port`): a line-based protocol
   for asking a running node for its membership (`MEMBERS`), its status
   (`STATUS`), its failure-detector metrics (`METRICS`), the whole
@@ -714,6 +723,7 @@ scripts/demo.sh
 | `--dead-retention` | 60 | Seconds a DEAD entry stays in the table before GC |
 | `--phi-accrual` | off | Suspect on phi instead of the fixed ack timeout |
 | `--phi-threshold` | 8.0 | Phi value at which a peer is suspected (phi mode only) |
+| `--phi-adaptive` | off | Judge each peer against its own healthy phi envelope plus a 2.0 margin instead of the flat `--phi-threshold` (phi mode only; requires `--phi-accrual`) |
 | `--sync-interval-ms` | 10000 | How often to exchange full tables (anti-entropy SYNC) with a random peer |
 | `--control-port` | — (disabled) | TCP port for the control plane (`MEMBERS`, `STATUS`, `PEERS`, `LEAVE`, `RELOAD`, `WATCH`) |
 | `--event-log-cap` | 128 | How many membership events the `WATCH` event ring holds for replay (see "Control-plane event stream (WATCH)") |
@@ -4134,6 +4144,63 @@ both dominated by the fixed timeouts, not by how many peers there
 are. The numbers are loopback numbers; on a real ward network the
 probe RTTs, not the timeouts, would move them.
 
+## Adaptive phi threshold (`--phi-adaptive`)
+
+A fixed phi threshold has one blind spot: it judges every peer by
+the same number, but peers do not all have the same heartbeat
+timing. A peer on a jittery link — a ward device on congested wifi,
+a node sharing a loaded host — routinely shows phi 2 or 3 while it
+is alive and answering, because its heartbeat gaps vary widely; a
+node with `--phi-threshold 2.0` false-suspects it over and over,
+flapping it SUSPECT and ALIVE, while a node with the threshold
+raised to 8.0 to tolerate it is slow to suspect a genuinely dead
+peer on a stable link.
+
+With `--phi-adaptive` (which requires `--phi-accrual`), each peer
+gets its own threshold: the configured `--phi-threshold` is the
+floor, and the effective threshold for a peer is the floor or the
+peer's healthy envelope plus a 2.0 margin, whichever is higher. The
+envelope is the highest live phi the peer showed while it was ALIVE
+and answering, decayed 1% per probe cycle so a one-off excursion
+washes out in seconds while a peer that keeps peaking
+re-establishes its envelope just as fast. Only samples below the
+floor count toward the envelope: a sample at or above the floor is
+the climb toward a suspicion, not evidence of health, and letting
+it raise the envelope would let the threshold chase phi upward and
+delay a real suspicion. A suspicion resets the envelope outright,
+so the climb that preceded it does not inflate the threshold the
+next suspicion is judged against.
+
+The cost is bounded and small. Phi is steep in the gap — a dead
+peer's phi climbs by more than the 2.0 margin within a probe cycle
+or two of crossing the floor — so a real death is suspected at
+most a cycle or two later than under the flat threshold, while a
+jittery peer that never goes quiet is never suspected at all. A
+peer that never peaks keeps the floor exactly, so the default
+behaviour is unchanged unless a peer has actually shown jitter.
+
+The effective threshold is visible per member as
+`"phi_threshold_effective"` in `JSON` (two decimals) — `null` when
+the node does not adapt, and for self, which has no phi; a peer
+with no heartbeat history yet carries the floor, not a fabricated
+zero. The top-level `"phi_threshold"` stays the configured floor,
+and the `START` line reports `adaptive=on` when adaptation is on.
+The threshold a suspicion fired at is also the one the event log
+records the phi against: a `SUSPECTED` event carries the phi only
+when it crossed the peer's effective threshold. `--phi-adaptive`
+without `--phi-accrual` is a clean startup error, since without
+phi-accrual suspicion comes from the fixed ack timeout and there
+is no phi to adapt against.
+
+Measured Dec 4, 2026, loopback on this machine: two separate
+2-node clusters at a 0.3 floor, each peer on a jittery 250 ms
+±90% probe interval — the plain observer false-suspected its peer
+95–150 times in 25 s, the adaptive observer (effective threshold
+about 2.2, learned from the peer's own routine excursions) never
+suspected its peer once, and a SIGKILLed peer was still SUSPECTED
+with a phi and marked DEAD within 10 s. See
+`tests/test_phi_adaptive.sh`.
+
 ## Tests
 
 ```sh
@@ -4204,11 +4271,26 @@ make test
   histogram (0.52.0) buckets the samples cumulatively at 0.5, 1, 2, 4
   and 8 — a sample exactly at a bound lands in that bucket — with the
   `+Inf` bucket holding every sample and the sum of the sampled
-  values.
+  values. The adaptive threshold (1.1.0) is the floor or the healthy
+  envelope plus the 2.0 margin, whichever is higher; the envelope
+  learns only from samples below the floor, decays one step per call,
+  and resets on suspicion.
 - `tests/test_phi.sh`: integration test for phi-accrual — a 3-node
   cluster in `--phi-accrual` mode converges, a killed node is SUSPECTED
   with a phi value and then marked DEAD by both survivors, and a
   restarted node comes back ALIVE.
+- `tests/test_phi_adaptive.sh`: integration test for the adaptive phi
+  threshold (1.1.0) — two separate 2-node clusters at a 0.3 floor, so
+  no gossip crosses between them: the adaptive observer's peer and the
+  plain observer's peer both run a jittery probe interval (250 ms
+  ±90%), so their heartbeat gaps routinely push phi past the floor
+  while the peer is alive. The adaptive node's `JSON` reports the
+  peer's effective threshold above the floor (about 2.2), the plain
+  node's reports null, the plain node false-suspects its peer ~100
+  times in 25 s while the adaptive node never suspects its peer, and
+  a SIGKILLed peer is still SUSPECTED with a phi and then marked DEAD
+  by the adaptive node within 10 s. `--phi-adaptive` without
+  `--phi-accrual` is a clean startup error.
 - `tests/test_phi_watch.sh`: integration test for the phi threshold
   crossing in the event log (0.60.0) — a 2-node cluster in
   `--phi-accrual` mode converges with a `WATCH` open on the survivor,
@@ -5059,3 +5141,4 @@ Done in 0.50.0.
 - ~~Detection-latency aggregates in the event log: the mean and worst locally measured detection latency and how many suspicions the mean is over, and the mean and worst locally swept SUSPECT-to-DEAD duration and how many deaths the mean is over, that `JSON` already reports as `detect_mean_ms` / `detect_max_ms` / `detect_samples` and `suspect_dead_mean_ms` / `suspect_dead_max_ms` / `suspect_dead_samples` (0.81.0) and `METRICS` already carries as `DETECT` / `SUSPECTDEAD` lines, are now also frozen onto every `WATCH` `EVENT` line — trailing ` detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>` after the ` suspect_dead_ms` field when it is present, and trailing ` suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms> suspect_dead_samples=<n>` after the ` detect_samples` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member this node has locally measured, so a replayed `SUSPECTED` still shows how long detection usually takes for this peer, not only how long this one suspicion took, and a `DEAD` shows how long suspicions usually last for it; the two triples are independent, under the same gates as the last values, so a peer suspected but not yet swept dead carries a detect triple and no suspect-dead triple, and a suspicion or death learned from gossip directly adds no sample to either, like the global latencies; self, a member never suspected or swept dead by this node, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with neither triple; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new triples, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0, 0.96.0 and 0.97.0; covered by unit tests for a `FLAP` line round-tripping with both triples through save/load (mean 225 ms, worst 300 ms over 2 suspicions; mean 301 ms, worst 302 ms over 2 swept deaths) and for old-format lines loading with neither triple, and an integration test that kills a peer and checks the `SUSPECTED` carries the frozen detect triple agreeing with `JSON` and no suspect-dead triple, the `DEAD` carries the same frozen detect triple and the frozen suspect-dead triple agreeing with `JSON`, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.98.0.
 - ~~Member source and metadata in the event log: where this node learned each member from (`source` — `self`, `seed`, `peer-file` or `discovered`) and the member's annotations (`meta`), that `JSON` already reports as `source` and the `meta` object (0.20.0/0.28.0) and `PEERS` already prints, are now also frozen onto every `WATCH` `EVENT` line — trailing ` source=<word>` after the ` phi_hist_list` field when it is present, and trailing ` meta=<k=v,k=v>` after the ` source` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member is still in the table when the event is recorded, so a replayed `SUSPECTED` still shows how this node found the peer and what it was tagged with when the suspicion fired, and a `DEAD` shows the same provenance frozen at the death; the two are independent, so a member in the table always carries a source, with or without annotations, while a member already gone from the table carries neither and a member with no annotations carries no `meta` field, never a fabricated empty one, and old-format lines without the fields still load with an empty source and no metadata; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0, 0.96.0, 0.97.0 and 0.98.0; covered by unit tests for a `FLAP` line round-tripping with a source and two annotations through save/load (learned from a seed, tagged `role=api` and `zone=us-east-1`) and for old-format lines loading with neither, and an integration test that starts three nodes from one peer file — one tagged, one untagged — and checks the `SUSPECTED` and `DEAD` for the tagged peer carry the frozen ` source=peer-file meta=role=api,zone=us-east-1` agreeing with `JSON`, the `SUSPECTED` and `DEAD` for the untagged peer carry the frozen ` source=peer-file` and no `meta` field, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` lines.~~ Done in 0.99.0.
 - ~~Detection-latency benchmark: the freeze pattern is exhausted — every per-member value worth freezing is already frozen onto the event log — so the next thing is to measure the claim the project makes instead of surfacing one more value: `scripts/bench_detect.sh` starts real clusters of 3, 5 and 9 nodes on loopback with the default timings, SIGKILLs one node, and measures crash to SUSPECT and crash to DEAD as seen by the worst survivor (local detection or gossip-learned, whichever the cluster knew first), exiting non-zero if any survivor misses DEAD within 5 s, with `make bench` as the entry point — and the README's new "Detection-latency benchmark" section records the measured numbers (worst survivor, two runs: 300–487 ms to SUSPECT, 618–692 ms to DEAD, nearly flat in cluster size because both legs are dominated by the fixed timeouts, not by the peer count), so the sub-second detection promise is a measured number instead of a design note; 1.0.0, not 0.100.0, because the roadmap is now complete — every item listed is done — and a benchmark that verifies the project's core promise is the milestone that closes it.~~ Done in 1.0.0.
+- ~~Adaptive phi threshold: the freeze pattern is exhausted and the roadmap is closed at 1.0.0, so the next real thing is a new detector capability, not another value frozen onto the event log: `--phi-adaptive` (requires `--phi-accrual`) judges each peer against its own healthy phi envelope — the highest phi it showed while answering, decayed 1% per probe cycle — plus a 2.0 margin, instead of the flat `--phi-threshold` floor, so a jittery peer whose phi routinely peaks past the floor is not false-suspected for routine excursions, while a peer that actually dies is still suspected within a cycle or two (phi is steep in the gap); only samples below the floor count toward the envelope, and a suspicion resets it outright, so the climb toward a suspicion never raises the bar for that suspicion; the effective threshold rides per member as `"phi_threshold_effective"` in `JSON` (`null` when not adapting, and for self), the top-level `"phi_threshold"` stays the configured floor, the `START` line reports `adaptive=on`, and the `SUSPECTED` event carries its phi against the effective threshold that fired it; `--phi-adaptive` without `--phi-accrual` is a clean startup error; measured Dec 4, 2026, loopback: at a 0.3 floor with jittery 250 ms ±90% peers, the plain observer false-suspected its peer 95–150 times in 25 s while the adaptive observer (effective threshold about 2.2) never suspected its peer, and a SIGKILLed peer was still SUSPECTED with a phi and marked DEAD within 10 s; covered by unit tests for the threshold math, envelope learning, decay and reset, and an integration test in `tests/test_phi_adaptive.sh`; 1.1.0, the first minor after 1.0.0 closed the roadmap — a new capability on a closed roadmap, not a patch.~~ Done in 1.1.0.

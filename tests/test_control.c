@@ -774,7 +774,15 @@ static int metrics_wait_contains(int port, const char *needle,
  * racing a single read. Returns 1 when found. */
 static int json_wait_contains(int port, const char *needle,
                               int timeout_ms) {
-    char reply[4096];
+    /* 8 KB, not 4: the reply holds every member object whole —
+     * each with its phi history, probe-rate history and traffic —
+     * plus the metrics and the watch streams at the end, and the
+     * needles here live in that trailing watch object. A per-member
+     * field (1.1.0 added "phi_threshold_effective", ~30 bytes a
+     * member) pushed the reply past 4 KB, so send_cmd stopped
+     * reading before the watch object and these polls timed out
+     * looking for sessions that were there all along. */
+    char reply[8192];
     int64_t deadline = pulse_now_ms() + timeout_ms;
     for (;;) {
         if (send_cmd(port, "JSON\n", reply, sizeof reply) > 0 &&

@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Integration test for the adaptive phi threshold (1.1.0): a node
+# started with --phi-adaptive judges each peer against the peer's
+# own healthy phi envelope plus a 2.0 margin, instead of the flat
+# --phi-threshold floor — so a peer whose heartbeat timing is
+# jittery is not false-suspected for routine excursions past the
+# floor, while a peer that actually dies is still suspected.
+#
+# Two separate 2-node clusters, so no gossip crosses between them:
+#   Cluster A: observer A1 (--phi-adaptive, floor 0.3) + peer C1.
+#   Cluster B: observer B1 (plain, floor 0.3) + peer C2.
+# The peers run a jittery probe interval (250 ms +/-90%), so their
+# heartbeat gaps to the observer routinely push phi past the 0.3
+# floor while the peer is alive and answering — the exact false
+# suspicion the adaptive threshold exists to prevent.
+#  1. --phi-adaptive without --phi-accrual is a clean startup error.
+#  2. Both clusters converge on alive=2; A1's START line reports
+#     adaptive=on and B1's does not.
+#  3. A1's JSON reports C1's effective threshold above the 0.3 floor
+#     (the envelope was learned from C1's routine excursions), while
+#     B1's JSON reports null for C2 (no adaptation, no field).
+#  4. Over ~25 s of jittery operation B1 false-suspects C2 at least
+#     once, while A1 never suspects C1.
+#  5. Killing C1 outright is still detected by A1: SUSPECT (with a
+#     phi) then DEAD within 10 s — adaptation delays a real
+#     suspicion by a cycle or two at most, it never suppresses it.
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/pulse-node"
+CTL="$ROOT/pulse-ctl"
+TMP="$(mktemp -d "${TMPDIR:-$HOME/tmp}/pulse-phi-adaptive-test.XXXXXX")"
+PASS=0
+FAIL=0
+
+cleanup() {
+    for f in "$TMP"/*.pid; do
+        [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+    done
+    sleep 0.2
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+note() {
+    if [ "$1" = "ok" ]; then PASS=$((PASS + 1)); echo "ok - $2";
+    else FAIL=$((FAIL + 1)); echo "FAIL - $2"; fi
+}
+
+# wait_for <logfile> <pattern> <timeout-seconds>
+wait_for() {
+    local log="$1" pat="$2" timeout="$3" i
+    for i in $(seq 1 $((timeout * 5))); do
+        if grep -q "$pat" "$log" 2>/dev/null; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+
+# ctl <control-port> <command...>: run pulse-ctl against a node.
+ctl() {
+    local port="$1"; shift
+    "$CTL" "127.0.0.1:$port" "$@"
+}
+
+# eff_threshold <control-port>: the peer's phi_threshold_effective
+# from the node's JSON reply. Prints nothing when the field is null
+# or absent (a non-adaptive node, or self).
+eff_threshold() {
+    ctl "$1" JSON | sed -n '1p' | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+for m in d['members']:
+    v=m.get('phi_threshold_effective')
+    if v is not None: print(v)
+"
+}
+
+# 0. --phi-adaptive without --phi-accrual is a clean startup error,
+# not a silently ignored flag.
+if "$BIN" --port 17999 --phi-adaptive --data-dir "$TMP" 2> "$TMP/err.log"; then
+    note fail "--phi-adaptive without --phi-accrual exits non-zero"
+else
+    if grep -q "requires --phi-accrual" "$TMP/err.log"; then
+        note ok "--phi-adaptive without --phi-accrual is a clean startup error"
+    else
+        note fail "--phi-adaptive without --phi-accrual is a clean startup error"
+        cat "$TMP/err.log"
+    fi
+fi
+
+mkdir -p "$TMP/a1" "$TMP/c1" "$TMP/b1" "$TMP/c2"
+
+# Ports 17331-17334 (gossip) and 18331/18333 (control) so this test
+# never clashes with the other suites. The peers run a jittery probe
+# interval: 250 ms +/-90% (25-475 ms cycles), so their heartbeat
+# gaps to the observer routinely push phi past the 0.3 floor while
+# the peer is alive — the false suspicion the adaptive threshold
+# exists to prevent.
+(cd "$TMP/a1" && exec "$BIN" --port 17331 --phi-accrual --phi-threshold 0.3 --phi-adaptive --control-port 18331 > "$TMP/a1.log" 2>&1 & echo $! > "$TMP/a1.pid")
+(cd "$TMP/c1" && exec "$BIN" --port 17332 --seed 127.0.0.1:17331 --phi-accrual --phi-threshold 0.3 --probe-interval-ms 250 --probe-jitter-frac 0.9 > "$TMP/c1.log" 2>&1 & echo $! > "$TMP/c1.pid")
+(cd "$TMP/b1" && exec "$BIN" --port 17333 --phi-accrual --phi-threshold 0.3 --control-port 18333 > "$TMP/b1.log" 2>&1 & echo $! > "$TMP/b1.pid")
+(cd "$TMP/c2" && exec "$BIN" --port 17334 --seed 127.0.0.1:17333 --phi-accrual --phi-threshold 0.3 --probe-interval-ms 250 --probe-jitter-frac 0.9 > "$TMP/c2.log" 2>&1 & echo $! > "$TMP/c2.pid")
+
+# 1. Both clusters converge on alive=2.
+if wait_for "$TMP/a1.log" "STATUS alive=2" 10 \
+   && wait_for "$TMP/c1.log" "STATUS alive=2" 10 \
+   && wait_for "$TMP/b1.log" "STATUS alive=2" 10 \
+   && wait_for "$TMP/c2.log" "STATUS alive=2" 10; then
+    note ok "both clusters converge on alive=2 (phi mode, floor 0.3)"
+else
+    note fail "both clusters converge on alive=2 (phi mode, floor 0.3)"
+    for f in a1 c1 b1 c2; do echo "--- $f.log"; tail -5 "$TMP/$f.log"; done
+fi
+
+# 2. The START lines say which node adapts.
+if grep -q "START .* phi=on threshold=0.3.* adaptive=on" "$TMP/a1.log" \
+   && ! grep -q "adaptive=on" "$TMP/b1.log"; then
+    note ok "adaptive node reports adaptive=on in START, plain node does not"
+else
+    note fail "adaptive node reports adaptive=on in START, plain node does not"
+    grep "START" "$TMP/a1.log" "$TMP/b1.log" | head -4
+fi
+
+# 3. Learning: after ~8 s of jittery operation A1's JSON reports
+# C1's effective threshold above the 0.3 floor — the envelope was
+# learned from C1's routine excursions — while B1's JSON reports
+# null for C2 (no adaptation, no field).
+sleep 8
+EFF="$(eff_threshold 18331)"
+if [ -n "$EFF" ] && python3 -c "import sys; sys.exit(0 if float('$EFF') > 0.5 else 1)"; then
+    note ok "adaptive JSON reports C1's effective threshold above 0.5 ($EFF, floor 0.3)"
+else
+    note fail "adaptive JSON reports C1's effective threshold above the floor (got '$EFF')"
+    ctl 18331 JSON | sed -n '1p'
+fi
+
+EFF_B="$(eff_threshold 18333)"
+if [ -z "$EFF_B" ]; then
+    note ok "plain JSON reports no effective threshold for C2 (null)"
+else
+    note fail "plain JSON reports no effective threshold for C2 (got '$EFF_B')"
+fi
+
+# 4. Protection: observe until ~25 s of operation. The plain node
+# must false-suspect its jittery peer at least once (the floor is
+# 0.3 and the peer's gaps routinely push phi past it), while the
+# adaptive node — whose threshold learned the peer's envelope —
+# must never suspect its peer.
+sleep 17
+B_COUNT="$(grep -c 'SUSPECT 127.0.0.1:17334' "$TMP/b1.log")"
+A_COUNT="$(grep -c 'SUSPECT 127.0.0.1:17332' "$TMP/a1.log")"
+if [ "$B_COUNT" -ge 1 ]; then
+    note ok "plain node false-suspects its jittery peer ($B_COUNT times)"
+else
+    note fail "plain node false-suspects its jittery peer (0 times in ~25 s)"
+    echo "--- b1.log"; tail -10 "$TMP/b1.log"
+fi
+if [ "$A_COUNT" -eq 0 ]; then
+    note ok "adaptive node never suspects its jittery peer"
+else
+    note fail "adaptive node never suspects its jittery peer ($A_COUNT times)"
+    grep 'SUSPECT 127.0.0.1:17332' "$TMP/a1.log" | head -3
+fi
+
+# 5. A real death is still detected by the adaptive node: SIGKILL
+# C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
+# 10 s — adaptation delays a real suspicion by a cycle or two at
+# most, it never suppresses it.
+kill -9 "$(cat "$TMP/c1.pid")"
+if wait_for "$TMP/a1.log" "SUSPECT 127.0.0.1:17332 phi=" 10 \
+   && wait_for "$TMP/a1.log" "DEAD 127.0.0.1:17332" 10; then
+    note ok "adaptive node still detects a real death (SUSPECT with phi, then DEAD)"
+else
+    note fail "adaptive node still detects a real death (SUSPECT with phi, then DEAD)"
+    echo "--- a1.log"; tail -10 "$TMP/a1.log"
+fi
+
+echo "test_phi_adaptive: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

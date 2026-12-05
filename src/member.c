@@ -496,6 +496,12 @@ int member_merge(member_table_t *t, const char *self_id, const char *id,
         m->state_since_ms = now;
         if (addr) m->addr = *addr;
         flap_on_transition(m, old, state, now);
+        /* Adaptive phi threshold (1.1.0): a suspicion learned
+         * from gossip resets the envelope like a local one —
+         * the climb that preceded it must not inflate the
+         * threshold the next suspicion is judged against. */
+        if (old == MEMBER_ALIVE && state == MEMBER_SUSPECT)
+            phi_healthy_reset(&m->phi);
         note_change(t, m);
         return MERGE_CHANGED;
     }
@@ -504,6 +510,8 @@ int member_merge(member_table_t *t, const char *self_id, const char *id,
         m->state = state;
         m->state_since_ms = now;
         flap_on_transition(m, old, state, now);
+        if (old == MEMBER_ALIVE && state == MEMBER_SUSPECT)
+            phi_healthy_reset(&m->phi);
         note_change(t, m);
         return MERGE_CHANGED;
     }
@@ -1013,6 +1021,11 @@ int member_mark_suspect(member_table_t *t, const char *id, int64_t now) {
     flap_on_transition(m, MEMBER_ALIVE, MEMBER_SUSPECT, now);
     m->state = MEMBER_SUSPECT;
     m->state_since_ms = now;
+    /* Adaptive phi threshold (1.1.0): the climb that preceded this
+     * suspicion must not inflate the healthy envelope the next
+     * suspicion is judged against — the peer re-learns it from
+     * scratch after it comes back. */
+    phi_healthy_reset(&m->phi);
     note_change(t, m);
     return 1;
 }

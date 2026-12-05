@@ -224,6 +224,48 @@ int main(void) {
     CHECK(counts[5] == 1);
     CHECK(sum == 1.0);
 
+    /* Adaptive phi threshold (1.1.0): the effective threshold is
+     * the configured floor, or the peer's healthy envelope plus
+     * the 2.0 margin, whichever is higher — a peer that never
+     * peaks keeps the floor exactly. */
+    CHECK(phi_adaptive_threshold(8.0, 0.0) == 8.0);
+    CHECK(phi_adaptive_threshold(8.0, 5.0) == 8.0);
+    CHECK(phi_adaptive_threshold(8.0, 6.0) == 8.0);
+    CHECK(phi_adaptive_threshold(8.0, 6.5) == 8.5);
+    CHECK(phi_adaptive_threshold(2.0, 0.0) == 2.0);
+    CHECK(phi_adaptive_threshold(2.0, 1.5) == 3.5);
+    CHECK(phi_adaptive_threshold(0.5, 0.6) == 2.6);
+
+    /* Healthy-envelope learning: samples below the floor fold
+     * into the envelope (the max wins), samples at or above the
+     * floor are the climb toward a suspicion and are ignored,
+     * and the envelope decays one step per call so a one-off
+     * excursion washes out instead of raising the bar forever. */
+    phi_accrual_t ad;
+    phi_init(&ad);
+    CHECK(ad.healthy_max == 0.0); /* phi_init starts the envelope empty */
+    phi_note_healthy(&ad, 1.5, 8.0);
+    CHECK(ad.healthy_max == 1.5);
+    phi_note_healthy(&ad, 1.0, 8.0);
+    CHECK(ad.healthy_max > 1.0 && ad.healthy_max < 1.5); /* decayed, not replaced */
+    phi_note_healthy(&ad, 3.0, 8.0);
+    CHECK(ad.healthy_max == 3.0); /* a higher healthy peak raises it */
+    phi_note_healthy(&ad, 8.0, 8.0);
+    CHECK(ad.healthy_max == 3.0); /* at the floor: not evidence of health */
+    phi_note_healthy(&ad, 30.0, 8.0);
+    CHECK(ad.healthy_max == 3.0); /* above the floor: ignored too */
+    /* Decay: a hundred quiet cycles at phi 1.0 pull a 3.0 envelope
+     * most of the way down toward 1.0 (0.99^100 ~= 0.37). */
+    for (int i = 0; i < 100; i++) phi_note_healthy(&ad, 1.0, 8.0);
+    CHECK(ad.healthy_max > 1.0 && ad.healthy_max < 1.5);
+    /* A suspicion forgets the envelope outright: the climb that
+     * preceded it must not inflate the next threshold. */
+    phi_note_healthy(&ad, 2.5, 8.0);
+    CHECK(ad.healthy_max == 2.5);
+    phi_healthy_reset(&ad);
+    CHECK(ad.healthy_max == 0.0);
+    CHECK(phi_adaptive_threshold(8.0, ad.healthy_max) == 8.0);
+
     printf("test_phi: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

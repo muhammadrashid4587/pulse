@@ -25,6 +25,27 @@
 #define PULSE_PHI_MIN_SAMPLES 2
 #define PULSE_PHI_MAX 30.0 /* cap: erfc underflows to 0 for large z */
 #define PULSE_PHI_THRESHOLD_DEFAULT 8.0 /* --phi-threshold default */
+/* Adaptive phi threshold (1.1.0): how far above a peer's own healthy
+ * phi envelope the suspicion threshold sits. The effective threshold
+ * for a peer is max(configured threshold, healthy_max + margin), so
+ * a peer whose phi routinely peaks at 3 while answering is suspected
+ * at 5, not at the configured 2 — while a peer that never peaks
+ * above 0.5 keeps the configured threshold exactly. Two phi units
+ * is 100x less likely than the peak itself, so the headroom is
+ * generous against routine jitter and small against a real death:
+ * phi is steep in the gap, so a dead peer crosses the extra 2.0
+ * within a probe cycle or two of crossing the configured threshold.
+ * See phi_adaptive_threshold. */
+#define PULSE_PHI_ADAPTIVE_MARGIN 2.0
+/* Healthy-envelope decay (1.1.0): per probe cycle, the remembered
+ * healthy maximum is multiplied by this before the current phi is
+ * folded in, so a one-off excursion washes out — half-life ~69
+ * cycles, ~7 s at the default 100 ms probe interval — while a
+ * peer that keeps peaking re-establishes its envelope within
+ * seconds. A suspicion resets the envelope outright (see
+ * phi_healthy_reset): the climb that precedes a suspicion must
+ * not inflate the envelope the next suspicion is judged against. */
+#define PULSE_PHI_HEALTHY_DECAY 0.99
 /* Phi history (0.47.0): how many recent phi samples each peer keeps,
  * so JSON can show how suspicion evolved instead of only the live
  * value. One sample per probe cycle (~100 ms by default), so 16
@@ -49,6 +70,14 @@ typedef struct {
     int64_t hist_ms[PULSE_PHI_HISTORY];
     int hist_count; /* samples in the history (<= PULSE_PHI_HISTORY) */
     int hist_head;  /* next slot to overwrite */
+    /* Healthy phi envelope (1.1.0, --phi-adaptive): the highest live
+     * phi observed while this peer was answering, decayed per probe
+     * cycle (see PULSE_PHI_HEALTHY_DECAY) — the peer's own normal
+     * operating range, against which the adaptive suspicion
+     * threshold is set. 0.0 until the peer has shown any phi at all,
+     * and reset to 0.0 when the peer is suspected. Only maintained
+     * when the node runs with --phi-adaptive; otherwise stays 0. */
+    double healthy_max;
 } phi_accrual_t;
 
 void phi_init(phi_accrual_t *p);
@@ -62,6 +91,30 @@ double phi_value(const phi_accrual_t *p, int64_t now_ms);
  * sample in the same millisecond is skipped, so a burst of calls
  * cannot fill the ring with duplicates. */
 void phi_sample(phi_accrual_t *p, int64_t now_ms);
+/* The effective suspicion threshold for a peer under --phi-adaptive:
+ * the configured floor, or the peer's healthy envelope plus the
+ * adaptive margin, whichever is higher. A peer that never peaks
+ * keeps the floor exactly; a jittery peer is judged against its
+ * own history instead of the floor. Pure function of its inputs,
+ * so the threshold a suspicion fired at is reproducible from the
+ * floor and the envelope at that moment. */
+double phi_adaptive_threshold(double floor_threshold, double healthy_max);
+/* Fold one live phi sample into the peer's healthy envelope: only
+ * samples below the configured floor count — a sample at or above
+ * the floor is the climb toward a suspicion, not evidence of
+ * health, and letting it raise the envelope would let the
+ * threshold chase phi upward and delay a real suspicion. The
+ * remembered maximum decays one step per call, so the envelope
+ * tracks the peer's recent behaviour instead of its worst moment
+ * ever. Call once per probe cycle, for ALIVE peers only: a SUSPECT
+ * peer's phi is climbing by definition. */
+void phi_note_healthy(phi_accrual_t *p, double phi_now,
+                      double floor_threshold);
+/* Forget the healthy envelope: call when the peer is suspected, so
+ * the climb that preceded this suspicion does not inflate the
+ * threshold the next suspicion is judged against — the peer
+ * re-learns its envelope from scratch after it comes back. */
+void phi_healthy_reset(phi_accrual_t *p);
 /* Write the history as a JSON array of [age_ms, phi] pairs, oldest
  * first — age_ms is ms since start_ms (the node's start, monotonic
  * ms), phi to two decimals like the live value. "[]" when no sample

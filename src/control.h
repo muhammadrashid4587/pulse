@@ -964,6 +964,14 @@ typedef struct {
      * the suspicion, instead of hard-coding 8.0. NULL reports
      * the default 8.0. */
     double (*phi_threshold)(void *ctx);
+    /* 1 when the per-peer suspicion threshold adapts to the peer's
+     * own healthy phi envelope (1.1.0, --phi-adaptive): JSON then
+     * reports each member's effective threshold as
+     * "phi_threshold_effective", so an operator can see the bar a
+     * jittery peer is actually judged against instead of only the
+     * configured floor. NULL (or 0) reports the threshold as
+     * fixed: no per-member field is emitted. */
+    int (*phi_adaptive)(void *ctx);
     const char *self_id;
     int64_t start_ms; /* monotonic ms when the node started */
 } control_hooks_t;

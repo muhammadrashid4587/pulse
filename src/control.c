@@ -1373,6 +1373,26 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
             snprintf(sdeadmaxbuf, sizeof sdeadmaxbuf, "%lld",
                      (long long)mem->suspect_dead_max_ms);
         }
+        /* Effective phi threshold (1.1.0): the threshold this peer
+         * is actually judged against when --phi-adaptive is on —
+         * the configured floor, or the peer's healthy envelope
+         * plus the adaptive margin, whichever is higher. Null
+         * when the node does not adapt, and for self (which has
+         * no phi and is never suspected): a consumer that wants
+         * the flat threshold reads the top-level "phi_threshold"
+         * instead. A peer with no heartbeat history yet carries
+         * the floor, not a fabricated zero — its envelope is
+         * empty, so the floor is the threshold that would fire. */
+        char effthreshbuf[32];
+        if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+            phi_on && strcmp(mem->id, hooks->self_id) != 0) {
+            snprintf(effthreshbuf, sizeof effthreshbuf, "%.2f",
+                     phi_adaptive_threshold(
+                         phi_threshold_or_default(hooks),
+                         mem->phi.healthy_max));
+        } else {
+            snprintf(effthreshbuf, sizeof effthreshbuf, "null");
+        }
         w = snprintf(buf + used, sizeof buf - used,
                      "%s{\"id\":\"%s\",\"incarnation\":%u,\"state\":\"%s\","
                      "\"phi\":%s,\"phi_history\":%s,\"meta\":%s,\"rtt_ms\":%s,"
@@ -1389,7 +1409,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"detect_max_ms\":%s,\"detect_samples\":%lld,"
                      "\"suspect_dead_ms\":%s,\"suspect_dead_mean_ms\":%s,"
                      "\"suspect_dead_max_ms\":%s,"
-                     "\"suspect_dead_samples\":%lld}",
+                     "\"suspect_dead_samples\":%lld,\"phi_threshold_effective\":%s}",
                      i == 0 ? "" : ",", mem->id, mem->incarnation,
                      member_state_name(mem->state), phibuf, histbuf, metajson,
                      rttbuf, rttmeanbuf, rttmaxbuf, rtthistbuf,
@@ -1429,7 +1449,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      detectbuf, detectmeanbuf, detectmaxbuf,
                      (long long)mem->detect_samples,
                      sdeadbuf, sdeadmeanbuf, sdeadmaxbuf,
-                     (long long)mem->suspect_dead_samples);
+                     (long long)mem->suspect_dead_samples,
+                     effthreshbuf);
         if (w < 0 || (size_t)w >= sizeof buf - used) return;
         used += (size_t)w;
     }

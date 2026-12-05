@@ -13,6 +13,28 @@ void phi_init(phi_accrual_t *p) {
     p->have_last = 0;
     p->hist_count = 0;
     p->hist_head = 0;
+    p->healthy_max = 0.0;
+}
+
+double phi_adaptive_threshold(double floor_threshold, double healthy_max) {
+    double adapted = healthy_max + PULSE_PHI_ADAPTIVE_MARGIN;
+    return adapted > floor_threshold ? adapted : floor_threshold;
+}
+
+void phi_note_healthy(phi_accrual_t *p, double phi_now,
+                      double floor_threshold) {
+    /* At or above the floor this sample is the climb toward a
+     * suspicion, not evidence of health: leave the envelope alone
+     * (and do not decay it either — a suspicion is about to fire
+     * and reset it outright). Below the floor, fold it in over
+     * the decayed memory of past peaks. */
+    if (phi_now >= floor_threshold) return;
+    double decayed = p->healthy_max * PULSE_PHI_HEALTHY_DECAY;
+    p->healthy_max = phi_now > decayed ? phi_now : decayed;
+}
+
+void phi_healthy_reset(phi_accrual_t *p) {
+    p->healthy_max = 0.0;
 }
 
 void phi_heartbeat(phi_accrual_t *p, int64_t now_ms) {

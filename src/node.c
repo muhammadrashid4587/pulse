@@ -86,6 +86,12 @@ typedef struct {
     int64_t dead_retention_ms; /* how long a DEAD entry stays in the table */
     int phi_accrual;           /* suspect on phi instead of fixed timeouts */
     double phi_threshold;      /* phi at which a peer is suspected */
+    int phi_adaptive;          /* --phi-adaptive (1.1.0): the suspicion
+                                  threshold per peer rises above
+                                  --phi-threshold to the peer's own
+                                  healthy phi envelope plus the
+                                  adaptive margin, so a jittery peer
+                                  is judged against its own history */
     int control_port;          /* TCP control plane port, -1 = disabled */
     int sync_interval_ms;      /* how often to exchange full tables
                                   (anti-entropy SYNC) with a random peer */
@@ -2232,8 +2238,16 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
     int n_actions = 0;
     char suspect_ids[8][PULSE_ID_LEN];
     double suspect_phi[8]; /* phi at suspicion, or -1 (fixed-timeout path) */
+    /* Threshold each suspicion fired at (1.1.0): the configured
+     * --phi-threshold, or the peer's adaptive threshold when
+     * --phi-adaptive is on — so the event log records the phi
+     * against the threshold that actually fired it, not the floor
+     * it may have been judged against. -1 on the fixed-timeout
+     * path, like suspect_phi. */
+    double suspect_threshold[8];
     int n_suspect = 0;
     for (int i = 0; i < 8; i++) suspect_phi[i] = -1;
+    for (int i = 0; i < 8; i++) suspect_threshold[i] = -1;
     pthread_mutex_lock(&g_lock);
     /* Probe-rate history (0.71.0): sample the windowed probe
      * success rate every probe cycle for ALIVE and SUSPECT peers,
@@ -2264,9 +2278,24 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                 phi_sample(&m->phi, now);
             if (m->state != MEMBER_ALIVE) continue;
             double phi = phi_value(&m->phi, now);
+            /* Adaptive phi threshold (1.1.0): while the peer is
+             * ALIVE, fold this cycle's phi into its healthy
+             * envelope — only samples below the configured floor
+             * count, so the climb toward a suspicion never raises
+             * the bar for that suspicion — and judge this cycle
+             * against the envelope plus the margin, not the flat
+             * floor. A peer that never peaks keeps the floor
+             * exactly, so the default behaviour is unchanged
+             * unless a peer has actually shown jitter. */
+            double eff_threshold = g_cfg.phi_threshold;
+            if (g_cfg.phi_adaptive) {
+                phi_note_healthy(&m->phi, phi, g_cfg.phi_threshold);
+                eff_threshold = phi_adaptive_threshold(
+                    g_cfg.phi_threshold, m->phi.healthy_max);
+            }
             int no_history = !m->phi.have_last;
             int64_t silent_for = now - m->state_since_ms;
-            if (phi >= g_cfg.phi_threshold ||
+            if (phi >= eff_threshold ||
                 (no_history &&
                  silent_for >=
                      (int64_t)PHI_NO_HISTORY_INTERVALS * g_cfg.probe_interval_ms)) {
@@ -2274,6 +2303,7 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                     snprintf(suspect_ids[n_suspect], PULSE_ID_LEN, "%s",
                              m->id);
                     suspect_phi[n_suspect] = phi;
+                    suspect_threshold[n_suspect] = eff_threshold;
                     n_suspect++;
                 }
             }
@@ -2900,7 +2930,8 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
          * node never measured it. */
         record_event_phi(PULSE_EVENT_SUSPECTED, suspect_ids[idx],
                          changed_inc[i],
-                         suspect_phi[idx] >= g_cfg.phi_threshold
+                         suspect_threshold[idx] > 0 &&
+                             suspect_phi[idx] >= suspect_threshold[idx]
                              ? suspect_phi[idx]
                              : -1);
     }
@@ -3236,6 +3267,15 @@ static double phi_threshold_hook(void *ctx) {
     return g_cfg.phi_threshold;
 }
 
+/* Adaptive phi threshold (1.1.0): whether this node judges each
+ * peer against its own healthy phi envelope instead of the flat
+ * configured threshold — JSON reports the per-member effective
+ * threshold when this is on. */
+static int phi_adaptive_hook(void *ctx) {
+    (void)ctx;
+    return g_cfg.phi_adaptive;
+}
+
 /* Set one annotation on this node itself (control plane META): update
  * the self entry, stamp it changed so the next digest gossips it, and
  * persist the set to the data dir so it survives a restart. Returns
@@ -3353,7 +3393,7 @@ static void usage(const char *prog) {
             "       [--flap-rate-threshold N]\n"
             "       [--gossip-stall-ms N]\n"
             "       [--dead-retention SECONDS]\n"
-            "       [--phi-accrual] [--phi-threshold N]\n"
+            "       [--phi-accrual] [--phi-threshold N] [--phi-adaptive]\n"
             "       [--sync-interval-ms N]\n"
             "       [--control-port PORT]\n"
             "       [--event-log-cap N]\n"
@@ -3432,6 +3472,8 @@ int main(int argc, char **argv) {
             g_cfg.dead_retention_ms = (int64_t)secs * 1000;
         } else if (strcmp(argv[i], "--phi-accrual") == 0) {
             g_cfg.phi_accrual = 1;
+        } else if (strcmp(argv[i], "--phi-adaptive") == 0) {
+            g_cfg.phi_adaptive = 1;
         } else if (strcmp(argv[i], "--phi-threshold") == 0 && i + 1 < argc) {
             g_cfg.phi_threshold = atof(argv[++i]);
             if (g_cfg.phi_threshold <= 0) {
@@ -3626,6 +3668,16 @@ int main(int argc, char **argv) {
     }
     if (g_cfg.port <= 0 || g_cfg.port > 65535) {
         usage(argv[0]);
+        return 2;
+    }
+    /* Adaptive phi threshold (1.1.0): it only means anything in
+     * phi-accrual mode — without --phi-accrual suspicion comes
+     * from the fixed ack timeout and there is no phi to adapt
+     * against — so the combination is a clean startup error
+     * instead of a silently ignored flag. */
+    if (g_cfg.phi_adaptive && !g_cfg.phi_accrual) {
+        fprintf(stderr,
+                "--phi-adaptive requires --phi-accrual\\n");
         return 2;
     }
 
@@ -3949,10 +4001,15 @@ int main(int argc, char **argv) {
                  (long long)g_cfg.flap_rate_threshold);
     else
         flapratebuf[0] = '\0';
+    /* Adaptive phi threshold (1.1.0): the START line says whether
+     * the per-peer threshold adapts, so a log reader can tell a
+     * node that judges a jittery peer against its own envelope
+     * from one that holds the configured threshold flat. */
+    const char *adaptivebuf = g_cfg.phi_adaptive ? " adaptive=on" : "";
     if (g_cfg.phi_accrual) {
-        log_line("START %s inc=%u port=%d phi=on threshold=%.1f%s%s%s%s%s%s", g_self_id,
+        log_line("START %s inc=%u port=%d phi=on threshold=%.1f%s%s%s%s%s%s%s", g_self_id,
                  g_incarnation, g_cfg.port, g_cfg.phi_threshold, sec, v6,
-                 slowbuf, quietbuf, lowratebuf, flapratebuf);
+                 slowbuf, quietbuf, lowratebuf, flapratebuf, adaptivebuf);
     } else {
         log_line("START %s inc=%u port=%d%s%s%s%s%s%s", g_self_id, g_incarnation,
                  g_cfg.port, sec, v6, slowbuf, quietbuf, lowratebuf,
@@ -4022,6 +4079,7 @@ int main(int argc, char **argv) {
         g_hooks.event_log_cap = watch_event_log_cap_hook;
         g_hooks.gossip_digest_size = gossip_digest_size_hook;
         g_hooks.phi_threshold = phi_threshold_hook;
+        g_hooks.phi_adaptive = phi_adaptive_hook;
         g_hooks.set_meta = set_meta_hook;
         g_hooks.phi_enabled = phi_enabled_hook;
         g_hooks.peer_source = peer_source_hook;
