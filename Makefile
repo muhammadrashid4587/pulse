@@ -5,7 +5,10 @@ LDFLAGS ?= -pthread -lm
 NODE_SRC = src/node.c src/member.c src/gossip.c src/phi.c src/secret.c src/control.c src/metrics.c src/persist.c src/adaptive.c src/peerfile.c src/events.c
 HEADERS = src/member.h src/gossip.h src/phi.h src/secret.h src/control.h src/metrics.h src/persist.h src/adaptive.h src/peerfile.h src/events.h
 
-.PHONY: all test clean
+.PHONY: all test bench clean
+
+bench: pulse-node
+	bash scripts/bench_detect.sh
 
 all: pulse-node pulse-ctl test_member test_phi test_secret test_ipv6 test_gossip test_join_retry test_metrics test_persist test_adaptive test_meta test_peerfile test_control
 

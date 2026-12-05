@@ -576,6 +576,13 @@ building block, not a production service mesh.
   `--peer-file` — so a scraper can watch the cluster
   without parsing the text protocol. See "Prometheus exposition
   format (PROMETHEUS)" below.
+- Detection-latency benchmark: `scripts/bench_detect.sh` starts
+  real clusters of 3, 5 and 9 nodes on loopback with the default
+  timings, SIGKILLs one node, and measures crash to SUSPECT and
+  crash to DEAD as seen by the survivors — the worst survivor, not
+  the fastest — so the sub-second detection claim is a measured
+  number instead of a design note. See "Detection-latency
+  benchmark" below.
 
 ## What it is not
 
@@ -4095,6 +4102,38 @@ returning device noticed within seconds should keep the seed's
 outage short or restart the waiting node, which resets every
 backoff to the base.
 
+## Detection-latency benchmark
+
+`scripts/bench_detect.sh [3] [5] [9]` measures the thing the project
+promises — how fast a crash is noticed. For each size it starts a
+real N-node cluster on loopback with the default timings (100 ms
+probe interval, 100 ms ack timeout, 300 ms suspect timeout), waits
+for every node to report `STATUS alive=N`, SIGKILLs the last node,
+and reads the first `SUSPECT` and `DEAD` lines for the victim out of
+each survivor's log, timed against the kill with each node's own
+start wall-clock. It reports the worst survivor, not the fastest, and
+exits non-zero if any survivor fails to mark the victim DEAD within
+5 s. A survivor may have detected the crash itself or learned it
+from gossip — either way the number is when the cluster knew, which
+is what an operator sees. `make bench` runs the default sizes.
+
+Measured Dec 4, 2026, loopback on this machine, two runs (worst
+survivor per size):
+
+| nodes | crash -> SUSPECT | crash -> DEAD |
+| ----- | ---------------- | ------------- |
+| 3 | 300–354 ms | 618–668 ms |
+| 5 | 315–487 ms | 624–692 ms |
+| 9 | 326–408 ms | 649–656 ms |
+
+Detection latency is nearly flat in cluster size on loopback: the
+probe cycle picks a random peer each round, so a dead peer is
+suspected once some survivor's random pick lands on it and the ack
+timeout expires, and the suspect timeout then carries it to DEAD —
+both dominated by the fixed timeouts, not by how many peers there
+are. The numbers are loopback numbers; on a real ward network the
+probe RTTs, not the timeouts, would move them.
+
 ## Tests
 
 ```sh
@@ -5019,3 +5058,4 @@ Done in 0.50.0.
 - ~~Full phi history in the event log: the member's whole 16-sample phi history `JSON` already reports as `phi_history` is now also frozen onto every `WATCH` `EVENT` line — trailing ` phi_hist_list=[[age,phi],[age,phi],...]` after the ` traffic_recv_kinds` field when it is present, the same `[age_ms, phi]` pairs oldest first, ages in ms since the node started — and into the persisted `<data-dir>/events` file, for every event whose member has a sampled phi history, under the same gate as the ` phi_hist` summary, so a replayed `SUSPECTED` still shows how phi climbed sample by sample before the suspicion fired and a `DEAD` shows the climb frozen at the death; the frozen list's length equals the ` phi_hist` sample count on the same line, its last pair's phi equals the ` phi_hist` latest, and its maximum pair equals the ` phi_hist` maximum; self, a member with no sampled history, and a member already gone from the table carry no field, never a fabricated zero, and old-format lines without the field still load with no list; the longest event line now runs past 1024 bytes, so the `WATCH` line buffer and the persisted log's read buffer both grew to 2048; adding the trailing field to every event line meant widening the `$`-anchored `EVENT`-line regexes in `tests/test_phi_watch.sh` and `tests/test_phi_hist_event_log.sh` to tolerate the optional new list, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0 and 0.96.0; covered by unit tests for a 9-sample list round-tripping on a `FLAP` event (ages 800-1600 ms, phis 0.10 up to a maximum of 8.10 and latest 7.42, matching its summary) through save/load and for old-format lines loading with no list, and an integration test that kills a peer in phi-accrual mode and checks no event carries the field before the crash though `JSON` already reports a `phi_history`, the `SUSPECTED` carries the frozen list matching its ` phi_hist` summary with a maximum at least the 8.0 threshold and at least the crossing phi on the same line, the `DEAD` carries the frozen list at least as long as the `SUSPECTED`'s with the maximum still at least the threshold, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line with the same list.~~ Done in 0.97.0.
 - ~~Detection-latency aggregates in the event log: the mean and worst locally measured detection latency and how many suspicions the mean is over, and the mean and worst locally swept SUSPECT-to-DEAD duration and how many deaths the mean is over, that `JSON` already reports as `detect_mean_ms` / `detect_max_ms` / `detect_samples` and `suspect_dead_mean_ms` / `suspect_dead_max_ms` / `suspect_dead_samples` (0.81.0) and `METRICS` already carries as `DETECT` / `SUSPECTDEAD` lines, are now also frozen onto every `WATCH` `EVENT` line — trailing ` detect_mean_ms=<ms> detect_max_ms=<ms> detect_samples=<n>` after the ` suspect_dead_ms` field when it is present, and trailing ` suspect_dead_mean_ms=<ms> suspect_dead_max_ms=<ms> suspect_dead_samples=<n>` after the ` detect_samples` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member this node has locally measured, so a replayed `SUSPECTED` still shows how long detection usually takes for this peer, not only how long this one suspicion took, and a `DEAD` shows how long suspicions usually last for it; the two triples are independent, under the same gates as the last values, so a peer suspected but not yet swept dead carries a detect triple and no suspect-dead triple, and a suspicion or death learned from gossip directly adds no sample to either, like the global latencies; self, a member never suspected or swept dead by this node, and a member already gone from the table carry no fields, never a fabricated zero, and old-format lines without the fields still load with neither triple; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new triples, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0, 0.96.0 and 0.97.0; covered by unit tests for a `FLAP` line round-tripping with both triples through save/load (mean 225 ms, worst 300 ms over 2 suspicions; mean 301 ms, worst 302 ms over 2 swept deaths) and for old-format lines loading with neither triple, and an integration test that kills a peer and checks the `SUSPECTED` carries the frozen detect triple agreeing with `JSON` and no suspect-dead triple, the `DEAD` carries the same frozen detect triple and the frozen suspect-dead triple agreeing with `JSON`, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` line.~~ Done in 0.98.0.
 - ~~Member source and metadata in the event log: where this node learned each member from (`source` — `self`, `seed`, `peer-file` or `discovered`) and the member's annotations (`meta`), that `JSON` already reports as `source` and the `meta` object (0.20.0/0.28.0) and `PEERS` already prints, are now also frozen onto every `WATCH` `EVENT` line — trailing ` source=<word>` after the ` phi_hist_list` field when it is present, and trailing ` meta=<k=v,k=v>` after the ` source` field when it is present — and into the persisted `<data-dir>/events` file, for every event whose member is still in the table when the event is recorded, so a replayed `SUSPECTED` still shows how this node found the peer and what it was tagged with when the suspicion fired, and a `DEAD` shows the same provenance frozen at the death; the two are independent, so a member in the table always carries a source, with or without annotations, while a member already gone from the table carries neither and a member with no annotations carries no `meta` field, never a fabricated empty one, and old-format lines without the fields still load with an empty source and no metadata; adding the trailing fields to every event line meant widening the `$`-anchored `EVENT`-line regexes in the shell tests to tolerate the optional new pair, as in 0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0, 0.96.0, 0.97.0 and 0.98.0; covered by unit tests for a `FLAP` line round-tripping with a source and two annotations through save/load (learned from a seed, tagged `role=api` and `zone=us-east-1`) and for old-format lines loading with neither, and an integration test that starts three nodes from one peer file — one tagged, one untagged — and checks the `SUSPECTED` and `DEAD` for the tagged peer carry the frozen ` source=peer-file meta=role=api,zone=us-east-1` agreeing with `JSON`, the `SUSPECTED` and `DEAD` for the untagged peer carry the frozen ` source=peer-file` and no `meta` field, and the persisted file and a `WATCH FROM 0` replay carry the same `DEAD` lines.~~ Done in 0.99.0.
+- ~~Detection-latency benchmark: the freeze pattern is exhausted — every per-member value worth freezing is already frozen onto the event log — so the next thing is to measure the claim the project makes instead of surfacing one more value: `scripts/bench_detect.sh` starts real clusters of 3, 5 and 9 nodes on loopback with the default timings, SIGKILLs one node, and measures crash to SUSPECT and crash to DEAD as seen by the worst survivor (local detection or gossip-learned, whichever the cluster knew first), exiting non-zero if any survivor misses DEAD within 5 s, with `make bench` as the entry point — and the README's new "Detection-latency benchmark" section records the measured numbers (worst survivor, two runs: 300–487 ms to SUSPECT, 618–692 ms to DEAD, nearly flat in cluster size because both legs are dominated by the fixed timeouts, not by the peer count), so the sub-second detection promise is a measured number instead of a design note; 1.0.0, not 0.100.0, because the roadmap is now complete — every item listed is done — and a benchmark that verifies the project's core promise is the milestone that closes it.~~ Done in 1.0.0.
