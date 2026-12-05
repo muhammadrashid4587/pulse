@@ -4290,6 +4290,34 @@ across `METRICS`, `JSON` and `PROMETHEUS` and kept climbing. The
 counter is covered at the unit level in `tests/test_metrics.c`
 and end to end in `tests/test_indirect_expiry.sh`.
 
+## Dropped indirect probes
+
+The 1.3.0 sweep keeps the relay table draining, but a relay can
+still be asked faster than it drains: a `PING_REQ` that arrives
+while all 32 relay slots are taken gets no relay at all — the
+target receives no indirect probe from this node, and before
+1.4.0 the drop was silent, with no log line and no counter, so a
+relay under more indirect load than its table could drain looked
+exactly like a relay with nothing to do. The handler now counts
+each such drop as `indirect_dropped` in `METRICS`, as
+`"indirect_dropped"` in the `JSON` metrics object, and as
+`pulse_indirect_dropped_total` in `PROMETHEUS`. Dropping one
+sends nothing, suspects nobody, and touches no member — it only
+records that the request had nowhere to go, so a climbing
+counter against a flat relay table is the shed-load signal: the
+cluster is asking this node to relay faster than its table
+drains, and the indirect leg is the bottleneck, not the target.
+
+Measured Dec 5, 2026, loopback on this machine, in
+`tests/test_indirect_dropped.sh`: a lone relay blasted with 40
+`PING_REQ`s in a few milliseconds — far inside the 200 ms sweep
+window, so no slot could drain mid-blast — dropped exactly 8,
+the 40 requests minus the 32 slots, and `indirect_dropped`
+agreed across `METRICS`, `JSON` and `PROMETHEUS` at 8. The
+counter is covered at the unit level in `tests/test_metrics.c`,
+on all three surfaces in `tests/test_control.c`, and end to end
+in `tests/test_indirect_dropped.sh`.
+
 ## Tests
 
 ```sh
@@ -5233,3 +5261,4 @@ Done in 0.50.0.
 - ~~Adaptive phi threshold: the freeze pattern is exhausted and the roadmap is closed at 1.0.0, so the next real thing is a new detector capability, not another value frozen onto the event log: `--phi-adaptive` (requires `--phi-accrual`) judges each peer against its own healthy phi envelope — the highest phi it showed while answering, decayed 1% per probe cycle — plus a 2.0 margin, instead of the flat `--phi-threshold` floor, so a jittery peer whose phi routinely peaks past the floor is not false-suspected for routine excursions, while a peer that actually dies is still suspected within a cycle or two (phi is steep in the gap); only samples below the floor count toward the envelope, and a suspicion resets it outright, so the climb toward a suspicion never raises the bar for that suspicion; the effective threshold rides per member as `"phi_threshold_effective"` in `JSON` (`null` when not adapting, and for self), the top-level `"phi_threshold"` stays the configured floor, the `START` line reports `adaptive=on`, and the `SUSPECTED` event carries its phi against the effective threshold that fired it; `--phi-adaptive` without `--phi-accrual` is a clean startup error; measured Dec 4, 2026, loopback: at a 0.3 floor with jittery 250 ms ±90% peers, the plain observer false-suspected its peer 95–150 times in 25 s while the adaptive observer (effective threshold about 2.2) never suspected its peer, and a SIGKILLed peer was still SUSPECTED with a phi and marked DEAD within 10 s; covered by unit tests for the threshold math, envelope learning, decay and reset, and an integration test in `tests/test_phi_adaptive.sh`; 1.1.0, the first minor after 1.0.0 closed the roadmap — a new capability on a closed roadmap, not a patch.~~ Done in 1.1.0.
 - ~~Indirect probes prefer live relays: the relay pick for a `PING_REQ` drew two random peers with no regard to state, so in a cluster with several peers already SUSPECT both relay slots could go to peers this node already believes are unresponsive — the indirect leg then contributed nothing except traffic to a peer that was never going to answer, and the target got no chance to refute. The pick now draws ALIVE peers first — up to two distinct ALIVE peers, excluding self and the target, in random order — with a SUSPECT peer filling a slot only when no ALIVE peer can, so a tiny cluster where the only other peer is SUSPECT still sends the indirect probe instead of skipping the leg, and a DEAD peer is never a relay, as before; the relay count never drops, so detection latency is unchanged — the suspicion still fires on the fixed timeout when the indirect leg fails — and a target that is alive but briefly unreachable keeps its chance to refute, now through a peer that answers; covered by unit tests for the pick (`member_pick_relays`: ALIVE first, SUSPECT fallback, DEAD never, self and target excluded, no duplicates) and an integration test in `tests/test_ping_req_relays.sh` that measures, over 5 s with two never-started peers sitting SUSPECT, 54 and 55 `PING_REQ`s to the two ALIVE relays and none to either SUSPECT peer; 1.2.0, the second minor after 1.0.0 closed the roadmap — a protocol improvement, not a patch.~~ Done in 1.2.0.
 - ~~Relayed indirect probes expire: taking on a `PING_REQ` as a relay left a pending entry that only an ACK from the target closed — when the target never answered, nothing ever cleared it, so after 32 unanswered relays the table was full and the node silently stopped relaying anything, forever, with no log line and no counter; the probe cycle now sweeps relay entries older than 2 x the ack timeout — the same window the fixed path keeps a pending probe for a late ACK, so an ACK inside it still forwards — and counts each expiry as `indirect_expired` in `METRICS`, `JSON` and `PROMETHEUS`, so a relay that keeps being asked about a dead peer keeps relaying instead of going quiet; the sweep runs in both modes and detection latency is unchanged, since the requester still suspects on its own fixed timeout; covered by unit tests for the counter in `tests/test_metrics.c` and an integration test in `tests/test_indirect_expiry.sh` that measures, with a silent stand-in target that counts PINGs by sender id and never answers, 33 expiries on the relay within seconds of the target going SUSPECT — a full 32-slot table drained — and PINGs from the relay to the target still growing 63 to 110 over the next 3 s; 1.3.0, the third minor after 1.0.0 closed the roadmap — a protocol fix for a silent failure mode, not a patch.~~ Done in 1.3.0.
+- ~~Dropped indirect probes: the 1.3.0 sweep keeps the relay table draining, but a `PING_REQ` that arrives while all 32 relay slots are taken still gets no relay at all — the target receives no indirect probe from this node, and the drop was silent, with no log line and no counter, so a relay under more indirect load than its table could drain looked exactly like a relay with nothing to do; the handler now counts each such drop as `indirect_dropped` in `METRICS`, `JSON` and `PROMETHEUS`, so a climbing counter against a flat relay table is the shed-load signal; dropping one sends nothing, suspects nobody and touches no member — it only records that the request had nowhere to go; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_dropped.sh` that blasts 40 `PING_REQ`s at a lone relay in a few milliseconds — far inside the 200 ms sweep window, so no slot can drain mid-blast — and reads at least 8 drops, the 40 requests minus the 32 slots, with the three surfaces agreeing; 1.4.0, the fourth minor after 1.0.0 closed the roadmap — a missing counter for a silent failure mode, not a patch.~~ Done in 1.4.0.

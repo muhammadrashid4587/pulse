@@ -87,6 +87,12 @@
  *       table forever (see "Relayed indirect probes expire"). JSON
  *       carries the same count as "indirect_expired" in the metrics
  *       object, and PROMETHEUS as pulse_indirect_expired_total.
+ *       indirect_dropped (1.4.0) counts PING_REQs this node could
+ *       not take on as a relay because all 32 relay slots were
+ *       taken — each one dropped with no indirect probe sent to
+ *       its target (see "Dropped indirect probes"). JSON carries
+ *       the same count as "indirect_dropped" in the metrics
+ *       object, and PROMETHEUS as pulse_indirect_dropped_total.
  *       Transitions learned from gossip bump the counts but add no
  *       latency sample, so samples can be smaller than the counts.
  *       slow_peers is how many members currently count as slow: mean

@@ -289,6 +289,20 @@ int main(void) {
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_expired=2") != NULL);
 
+    /* Dropped indirect probes (1.4.0): a PING_REQ that arrived
+     * while the 32-slot relay table was full, so the node could
+     * not take it on and dropped it. The counter starts at 0 and
+     * rides the METRICS line next to indirect_expired. */
+    CHECK(m.indirect_dropped == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_dropped=0") != NULL);
+    metrics_note_indirect_dropped(&m);
+    metrics_note_indirect_dropped(&m);
+    metrics_note_indirect_dropped(&m);
+    CHECK(m.indirect_dropped == 3);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_dropped=3") != NULL);
+
     printf("test_metrics: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

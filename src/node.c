@@ -1618,6 +1618,17 @@ static void handle_message(const gmsg_t *msg) {
                          msg->target_id);
                 g_indirect[slot].requester = from_addr;
                 g_indirect[slot].sent_ms = pulse_now_ms();
+            } else {
+                /* Dropped indirect probe (1.4.0): all 32 relay
+                 * slots are taken, so this PING_REQ gets no relay
+                 * at all — the target receives no indirect probe
+                 * from this node. Before this the drop was silent:
+                 * the requester kept asking, the relay kept
+                 * dropping, and nothing anywhere said so. Count
+                 * it, so a relay under more indirect load than its
+                 * table can drain shows up in METRICS, JSON and
+                 * PROMETHEUS instead of going quiet. */
+                metrics_note_indirect_dropped(&g_metrics);
             }
             pthread_mutex_unlock(&g_lock);
             if (slot >= 0) {

@@ -549,6 +549,10 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
         /* Relayed indirect probes expired (1.3.0): three unanswered
          * relays swept, so the PROMETHEUS gauge below reads 3. */
         out->indirect_expired = 3;
+        /* Dropped indirect probes (1.4.0): four PING_REQs arrived
+         * while the relay table was full, so the PROMETHEUS gauge
+         * below reads 4. */
+        out->indirect_dropped = 4;
         /* Two detection samples, 150 and 300 ms: mean 225, max 300,
          * one in the 100-249 bucket and one in the 250-499 bucket. */
         out->detect_samples = 2;
@@ -1974,7 +1978,7 @@ int main(void) {
             "seed_last_rejoin_ms_by_seed=- "
             "seed_rejoin_backoff_ms_by_seed=- "
             "adaptive_fast_cycles=0 suspect_refuted=0 "
-            "indirect_expired=0 "
+            "indirect_expired=0 indirect_dropped=0 "
             "detect_latency_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] suspect_to_dead_ms mean=- max=- "
             "samples=0 refute_latency_ms mean=- max=- samples=0 "
@@ -2674,6 +2678,9 @@ int main(void) {
         /* Relayed indirect probes expired (1.3.0): the canned 3
          * expiries ride as the counter gauge. */
         CHECK(strstr(preply, "pulse_indirect_expired_total 3\n") != NULL);
+        /* Dropped indirect probes (1.4.0): the canned 4 drops
+         * ride as the counter gauge. */
+        CHECK(strstr(preply, "pulse_indirect_dropped_total 4\n") != NULL);
         /* Membership gauges from the canned table: 3 alive, 1 dead. */
         CHECK(strstr(preply, "# TYPE pulse_members_alive gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_members_alive 3\n") != NULL);

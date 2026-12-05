@@ -139,6 +139,15 @@ typedef struct {
      * relaying leaves no member behind to count. Local
      * measurement, never gossiped, never persisted. */
     int64_t indirect_expired;
+    /* Indirect probes dropped for a full relay table (1.4.0): a
+     * PING_REQ arrived while all 32 relay slots were taken, so
+     * this node could not take it on and silently dropped it —
+     * the target got no indirect probe at all. Zero on a cluster
+     * whose relays never fill; a climbing counter is the only
+     * trace that the indirect leg is shedding load, since a
+     * dropped request leaves no member behind to count. Local
+     * measurement, never gossiped, never persisted. */
+    int64_t indirect_dropped;
     /* Probe-RTT histogram (0.48.0): the round-trip time of every
      * answered direct probe, bucketed alongside the mean/max — the
      * same shape as the detection-latency histogram, but over probe
@@ -203,6 +212,10 @@ void metrics_note_adaptive_fast(pulse_metrics_t *m);
  * to relay a PING_REQ, the target never answered, and the pending
  * relay entry was swept after 2 x the ack timeout. */
 void metrics_note_indirect_expired(pulse_metrics_t *m);
+/* A PING_REQ arrived while the 32-slot relay table was full, so
+ * this node could not take it on as a relay and dropped it — the
+ * target got no indirect probe from this node. */
+void metrics_note_indirect_dropped(pulse_metrics_t *m);
 /* A direct probe was answered. rtt_ms is the PING-to-ACK round-trip
  * in ms (>= 0); every answer adds one sample to the mean/max and
  * one count to the RTT histogram bucket it falls in. */
@@ -214,7 +227,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           seed_last_rejoin_ms_by_seed=<id>=N,<id>=N|->
  *           seed_rejoin_backoff_ms_by_seed=<id>=N,<id>=N|->
  *           adaptive_fast_cycles=N suspect_refuted=N
- *           indirect_expired=N
+ *           indirect_expired=N indirect_dropped=N
  *           detect_latency_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           suspect_to_dead_ms mean=X max=Y samples=N
  *           refute_latency_ms mean=X max=Y samples=N
