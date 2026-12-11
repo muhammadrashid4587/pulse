@@ -4527,6 +4527,54 @@ The counter is covered at the unit level in
 `tests/test_control.c`, and end to end in
 `tests/test_indirect_relayless.sh`.
 
+## Per-member indirect counters
+
+The 1.6.0–1.9.0 counters close the requester-side ledger for the
+indirect leg in total — requested, answered, unanswered,
+relay-less — but not per peer: a node escalating against two
+flaky peers could not say which one keeps needing relays, which
+one answers after escalation, and which one only ever expires
+with nobody to ask. The same four counts now ride per target
+member: one `INDIRECT <id> <requested> <answered> <unanswered>
+<relayless>` line per member with any indirect count in
+`METRICS` (after the `SUSPECTDEAD` lines), the four fields per
+member in `JSON` right after `probes_answered` (always numbers,
+0 for self and for a peer never escalated about), and labelled
+`pulse_member_indirect_requested_total` /
+`pulse_member_indirect_answered_total` /
+`pulse_member_indirect_unanswered_total` /
+`pulse_member_indirect_relayless_total` counters in
+`PROMETHEUS`, one sample per member with any indirect count.
+Requested counts PING_REQs sent for that peer, one per relay
+asked, like the global counter; answered plus unanswered plus
+relay-less is every resolved escalation about that peer. A
+relay-less-only member still gets its line and samples with
+requested 0 — that is the interesting case — and a DEAD member
+keeps its counts until GC. Detection latency is unchanged, and
+in `--phi-accrual` mode all four stay 0 per member, since phi
+mode never escalates.
+
+One honest caveat: the per-member counts sum to the global
+counters only while the target stays in the table. A count whose
+target was garbage-collected between the escalation and its
+resolution still lands on the global counter but has no member
+left to land on, so after a GC the member sum can trail the
+global total by that much — the same rule the traffic counters
+already live with.
+
+Measured Dec 11, 2026, loopback on this machine, in
+`tests/test_indirect_member.sh`: a lone node seeded only with a
+dead target read an `INDIRECT` line of `0 0 0 67` for the target
+after 6 s of probing — every escalation relay-less, none
+requested, answered or unanswered — with the per-member
+relay-less exactly equal to the global `indirect_relayless` in
+the same `METRICS` reply, no `INDIRECT` line for self, and
+`JSON` (68) and `PROMETHEUS` (71) agreeing a moment later, still
+climbing. The counters are covered at the unit level in
+`tests/test_member.c`, on all three surfaces in
+`tests/test_control.c`, and end to end in
+`tests/test_indirect_member.sh`.
+
 ## Tests
 
 ```sh
@@ -5476,3 +5524,4 @@ Done in 0.50.0.
 - ~~Answered indirect probes: the 1.6.0 counter counts the escalations a requester sends, but not whether they end in an answer, so a node whose escalations kept saving peers from false suspicion looked exactly like one whose escalations all ended in suspicion; the probe cycle now counts each ACK that matches a pending direct probe it had already escalated — the ack timeout fired, the PING_REQs went out, and the answer still arrived before the suspect timeout — as `indirect_answered` in `METRICS`, `JSON` and `PROMETHEUS`, one count per answered escalation, so requested against answered is the requester-side ledger for the indirect leg; the ACK may have arrived direct (a late direct answer) or via a relay — the wire format carries no marker — so the counter records that the probe was answered after escalation, not which path the ACK took, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_answered.sh` that seeds a node with one live relay and one target answering every PING after 150 ms and reads 16 answered escalations in 6 s of probing with the three surfaces agreeing and `indirect_requested` at 16 as well; 1.7.0, the seventh minor after 1.0.0 closed the roadmap — the missing requester-side success counter for the indirect leg, not a patch.~~ Done in 1.7.0.
 - ~~Unanswered indirect probes: the 1.7.0 counter counts the escalations that end in an answer, but not the ones that end in suspicion, so a node whose escalations all died looked exactly like one whose escalations were still in flight; the probe cycle now counts each escalated pending direct probe that expires unanswered at twice the ack timeout — the ack timeout fired, the PING_REQs went out, and no answer arrived before the suspect timeout, so the peer was suspected — as `indirect_unanswered` in `METRICS`, `JSON` and `PROMETHEUS`, one count per unanswered escalation, so answered plus unanswered is every escalation that resolved and requested against the two is the whole requester-side ledger for the indirect leg; a pending probe that was never escalated adds nothing, an answer arriving after the suspect timeout counts as unanswered since the probe had already expired, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_unanswered.sh` that seeds a node with one live relay and one dead target and reads 52 unanswered escalations in 6 s of probing with the three surfaces agreeing, `indirect_requested` at 54 — the two ahead being escalations still inside the suspect window — and `indirect_answered` at 0; 1.8.0, the eighth minor after 1.0.0 closed the roadmap — the missing requester-side failure counter for the indirect leg, not a patch.~~ Done in 1.8.0.
 - ~~Relay-less indirect probes: the 1.8.0 counter counts the escalations that end in suspicion with a relay behind them, but not the ones that never had a relay at all, so a lone node escalating against its only peer looked exactly like one whose escalations were still in flight, since requested, answered and unanswered all stayed 0; the probe cycle now counts each escalated pending direct probe that expires with no relay picked — the ack timeout fired, the escalation was attempted, but the relay pick found no peer to ask, so no PING_REQ went out — as `indirect_relayless` in `METRICS`, `JSON` and `PROMETHEUS`, one count per relay-less escalation, so answered plus unanswered plus relay-less is every escalation that resolved and the three counters together close the requester-side ledger for the indirect leg; a pending probe that was never escalated adds nothing, an escalation with at least one relay counts as unanswered instead, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_relayless.sh` that seeds a lone node with only a dead target and reads 109 relay-less escalations in 6 s of probing with the three surfaces agreeing and `indirect_requested`, `indirect_answered` and `indirect_unanswered` all at 0; 1.9.0, the ninth minor after 1.0.0 closed the roadmap — the missing requester-side relay-less counter for the indirect leg, not a patch.~~ Done in 1.9.0.
+- ~~Per-member indirect counters: the 1.6.0-1.9.0 counters close the requester-side ledger for the indirect leg in total, but not per peer, so a node escalating against two flaky peers could not say which one keeps needing relays, which answers after escalation, and which only ever expires with nobody to ask; the same four counts now ride per target member — one `INDIRECT <id> <requested> <answered> <unanswered> <relayless>` line per member with any indirect count in `METRICS`, the four fields per member in `JSON` right after `probes_answered` (always numbers, 0 for self and a peer never escalated about), and labelled `pulse_member_indirect_*_total` counters in `PROMETHEUS` — requested counting PING_REQs sent for that peer (one per relay asked), answered plus unanswered plus relay-less every resolved escalation about it, a relay-less-only member still getting its line and samples with requested 0, and a DEAD member keeping its counts until GC; the member sum can trail the global total by counts whose target was GC'd between escalation and resolution, and in phi-accrual mode all four stay 0 since phi mode never escalates; detection latency is unchanged; covered by unit tests in `tests/test_member.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_member.sh` that seeds a lone node with only a dead target and reads an `INDIRECT` line of `0 0 0 67` in 6 s of probing, exactly equal to the global `indirect_relayless` in the same reply, with no line for self and `JSON` / `PROMETHEUS` agreeing; 1.10.0, the tenth minor after 1.0.0 closed the roadmap — the per-member split of the indirect ledger, not a patch.~~ Done in 1.10.0.

@@ -383,6 +383,27 @@ int main(void) {
     CHECK(m3->rtt_samples == 0);
     CHECK(member_rtt_mean_ms(m3) == -1);
 
+    /* Per-member indirect counters (1.10.0): the four
+     * requester-side counts split by target start at 0, each
+     * kind moves only its own counter, an unknown id and an
+     * out-of-range kind are ignored, and counting is not a
+     * gossip-visible change. */
+    CHECK(m2->indirect_requested == 0 && m2->indirect_answered == 0 &&
+          m2->indirect_unanswered == 0 && m2->indirect_relayless == 0);
+    member_note_indirect(&t, "127.0.0.1:17102", PULSE_INDIRECT_REQUESTED);
+    member_note_indirect(&t, "127.0.0.1:17102", PULSE_INDIRECT_REQUESTED);
+    member_note_indirect(&t, "127.0.0.1:17102", PULSE_INDIRECT_ANSWERED);
+    member_note_indirect(&t, "127.0.0.1:17102", PULSE_INDIRECT_UNANSWERED);
+    member_note_indirect(&t, "127.0.0.1:17103", PULSE_INDIRECT_RELAYLESS);
+    member_note_indirect(&t, "127.0.0.1:17999", PULSE_INDIRECT_ANSWERED);
+    member_note_indirect(&t, "127.0.0.1:17102", 99);
+    member_note_indirect(&t, "127.0.0.1:17102", -1);
+    CHECK(m2->indirect_requested == 2 && m2->indirect_answered == 1 &&
+          m2->indirect_unanswered == 1 && m2->indirect_relayless == 0);
+    CHECK(m3->indirect_requested == 0 && m3->indirect_answered == 0 &&
+          m3->indirect_unanswered == 0 && m3->indirect_relayless == 1);
+    CHECK(t.version == v_before); /* counts are local, not gossip */
+
     /* Per-member probe-RTT histogram (0.83.0): every answered
      * probe buckets one sample into the same five buckets the
      * global probe-RTT histogram uses — <1, 1-4, 5-9, 10-49,

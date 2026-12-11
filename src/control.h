@@ -130,6 +130,16 @@
  *       "Indirect probes with no relay"). JSON carries the same
  *       count as "indirect_relayless" in the metrics object,
  *       and PROMETHEUS as pulse_indirect_relayless_total.
+ *       Per-member indirect counters (1.10.0): the same four
+ *       requester-side counts split by target member — one
+ *       "INDIRECT <id> <requested> <answered> <unanswered>
+ *       <relayless>" line per member with any indirect count
+ *       after the SUSPECTDEAD lines in METRICS, the four fields
+ *       per member in JSON right after probes_answered (always
+ *       numbers, 0 for self and a peer never escalated about),
+ *       and labelled pulse_member_indirect_*_total counters in
+ *       PROMETHEUS under the same any-count rule (see
+ *       "Per-member indirect counters").
  *       Transitions learned from gossip bump the counts but add no
  *       latency sample, so samples can be smaller than the counts.
  *       slow_peers is how many members currently count as slow: mean

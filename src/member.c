@@ -325,6 +325,10 @@ member_t *member_add(member_table_t *t, const char *id,
     m->suspect_dead_max_ms = -1;
     m->probes_sent = 0;
     m->probes_answered = 0;
+    m->indirect_requested = 0;
+    m->indirect_answered = 0;
+    m->indirect_unanswered = 0;
+    m->indirect_relayless = 0;
     phi_init(&m->phi);
     note_change(t, m);
     return m;
@@ -572,6 +576,18 @@ void member_note_traffic(member_table_t *t, const char *id, int kind,
         m->traffic_sent[kind]++;
     else
         m->traffic_recv[kind]++;
+}
+
+void member_note_indirect(member_table_t *t, const char *id, int kind) {
+    member_t *m = member_find(t, id);
+    if (!m) return;
+    switch (kind) {
+        case PULSE_INDIRECT_REQUESTED: m->indirect_requested++; break;
+        case PULSE_INDIRECT_ANSWERED: m->indirect_answered++; break;
+        case PULSE_INDIRECT_UNANSWERED: m->indirect_unanswered++; break;
+        case PULSE_INDIRECT_RELAYLESS: m->indirect_relayless++; break;
+        default: break;
+    }
 }
 
 int64_t member_traffic_total(const member_t *m) {

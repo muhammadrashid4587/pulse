@@ -59,6 +59,19 @@
  * to its kind with a switch, not by assuming the orders stay in
  * step. */
 #define PULSE_TRAFFIC_KINDS 6
+/* Per-member indirect-probe counters (1.10.0): the four
+ * requester-side indirect counters (1.6.0-1.9.0) broken down by
+ * the target member the escalation was about, in ledger order —
+ * PING_REQs sent for it, escalations answered after escalation,
+ * escalations that expired unanswered with a relay, and
+ * escalations that expired with no relay to ask. */
+typedef enum {
+    PULSE_INDIRECT_REQUESTED = 0,
+    PULSE_INDIRECT_ANSWERED = 1,
+    PULSE_INDIRECT_UNANSWERED = 2,
+    PULSE_INDIRECT_RELAYLESS = 3
+} pulse_indirect_kind_t;
+
 typedef enum {
     PULSE_TRAFFIC_PING = 0,
     PULSE_TRAFFIC_ACK = 1,
@@ -185,6 +198,25 @@ typedef struct {
      * not a table-version change, like the RTT itself. */
     int64_t probes_sent;
     int64_t probes_answered;
+    /* Per-member indirect-probe counters (1.10.0): the global
+     * requester-side ledger split by target — how many PING_REQs
+     * this node sent asking relays to probe this peer
+     * (indirect_requested, one per relay asked, so one escalation
+     * to two relays counts two), how many escalations about this
+     * peer were answered after escalation (indirect_answered),
+     * how many expired unanswered with at least one relay picked
+     * (indirect_unanswered), and how many expired with no relay
+     * available to ask (indirect_relayless). Answered plus
+     * unanswered plus relay-less is every resolved escalation
+     * about this peer, and the four sum across members to the
+     * global counters of the same names. A peer never escalated
+     * about reads 0 on all four; self is never a target. Local
+     * measurement only — never gossiped, never persisted, and not
+     * a table-version change, like the probe counts. */
+    int64_t indirect_requested;
+    int64_t indirect_answered;
+    int64_t indirect_unanswered;
+    int64_t indirect_relayless;
     /* Gossip traffic counters (0.80.0): how many messages of
      * each kind this node sent to the peer and received from it
      * — PING, ACK, PING_REQ, JOIN, GOSSIP, SYNC — the whole
@@ -555,6 +587,12 @@ const char *pulse_traffic_kind_name(int kind);
  * content. */
 void member_note_traffic(member_table_t *t, const char *id, int kind,
                          int is_sent);
+/* Record one requester-side indirect-probe count against its
+ * target member (1.10.0): kind is a pulse_indirect_kind_t.
+ * Unknown ids and out-of-range kinds are ignored. Does not bump
+ * the table version: the counters are local measurement, not
+ * gossip content. */
+void member_note_indirect(member_table_t *t, const char *id, int kind);
 /* How many gossip-protocol messages this node has exchanged with
  * the member in total — sent plus received, all kinds — 0 for a
  * member never exchanged with. The control plane uses it to

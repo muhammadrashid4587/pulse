@@ -1175,6 +1175,18 @@ static void note_traffic_sent(const char *id, int kind) {
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Count one PING_REQ against its target member (1.10.0): the
+ * per-member split of indirect_requested. Takes the lock itself,
+ * like note_traffic_sent, since the send loop runs unlocked; an
+ * unknown id (target GC'd since the escalation was built) is
+ * ignored, so the per-member sum can trail the global count by
+ * escalations whose target left the table in between. */
+static void note_indirect_requested(const char *target_id) {
+    pthread_mutex_lock(&g_lock);
+    member_note_indirect(&g_table, target_id, PULSE_INDIRECT_REQUESTED);
+    pthread_mutex_unlock(&g_lock);
+}
+
 /* Direct contact with a member: it is alive. Logs JOIN for a first sighting
  * and ALIVE when a suspected/dead member comes back. The address stored is
  * the one the member advertises in its id, never the datagram source. */
@@ -1566,8 +1578,13 @@ static void handle_message(const gmsg_t *msg) {
                  * or via a relay — the wire format carries no
                  * marker — so the counter records the answer
                  * after escalation, not which path it took. */
-                if (escalated)
+                if (escalated) {
                     metrics_note_indirect_answered(&g_metrics);
+                    /* Per-member split (1.10.0): the same count
+                     * against the target that answered. */
+                    member_note_indirect(&g_table, msg->from_id,
+                                         PULSE_INDIRECT_ANSWERED);
+                }
                 /* Probe-RTT histogram (0.48.0): every answered
                  * direct probe adds one sample to the global RTT
                  * mean/max/histogram, next to the per-peer numbers
@@ -2433,10 +2450,17 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                      * suspicion below actually marks — the probe
                      * outcome is what the counter records, not
                      * the mark. */
-                    if (g_pending[i].indirect_relays == 0)
+                    if (g_pending[i].indirect_relays == 0) {
                         metrics_note_indirect_relayless(&g_metrics);
-                    else
+                        member_note_indirect(&g_table,
+                                             g_pending[i].target_id,
+                                             PULSE_INDIRECT_RELAYLESS);
+                    } else {
                         metrics_note_indirect_unanswered(&g_metrics);
+                        member_note_indirect(&g_table,
+                                             g_pending[i].target_id,
+                                             PULSE_INDIRECT_UNANSWERED);
+                    }
                 }
                 if (n_suspect < 8) {
                     snprintf(suspect_ids[n_suspect],
@@ -3016,6 +3040,7 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
              * where expired/dropped/forwarded only ever count
              * what other nodes asked this node to relay. */
             metrics_note_indirect_requested(&g_metrics);
+            note_indirect_requested(actions[i].target_id);
             /* Gossip traffic counters (0.80.0): the PING_REQ counts
              * against the intermediary it went to — its id is the
              * address the probe cycle picked from the table. */

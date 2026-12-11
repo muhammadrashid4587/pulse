@@ -391,6 +391,16 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         m->rtt_hist[2] = 1;
         m->probes_sent = 5;
         m->probes_answered = 4;
+        /* Per-member indirect counters (1.10.0): 6 PING_REQs sent
+         * for this peer (two relays each for three escalations),
+         * 2 answered after escalation, 1 expired unanswered with
+         * a relay, none relay-less. Set directly, like the probe
+         * counts; the real counting is covered in test_member.c
+         * and end to end in tests/test_indirect_member.sh. */
+        m->indirect_requested = 6;
+        m->indirect_answered = 2;
+        m->indirect_unanswered = 1;
+        m->indirect_relayless = 0;
         /* Phi history (0.42.0): two 100 ms intervals, last
          * heartbeat ~9.8 s ago — so the live phi at scrape time
          * is pinned at the 30.00 cap (the gap is ~97 floored
@@ -448,6 +458,11 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         m->rtt_hist[0] = 1;
         m->probes_sent = 2;
         m->probes_answered = 1;
+        /* Per-member indirect counters (1.10.0): relay-less only —
+         * 3 escalations expired with no relay to ask, so this
+         * member still gets an INDIRECT line and Prometheus
+         * samples with requested 0. */
+        m->indirect_relayless = 3;
     }
     m = member_add(out, "127.0.0.1:17902", &addr, 1);
     if (m) {
@@ -2059,8 +2074,17 @@ int main(void) {
         const char *want_suspectdead[2] = {
             "SUSPECTDEAD 127.0.0.1:17901 301 301 302 2",
             "SUSPECTDEAD 127.0.0.1:17902 1000 1000 1000 1"};
+        /* Per-member indirect counters in METRICS (1.10.0): the
+         * INDIRECT lines ride after the SUSPECTDEAD lines, in
+         * table order — 17901 (6 requested, 2 answered, 1
+         * unanswered, 0 relay-less) and the relay-less-only
+         * 17903 (0 / 0 / 0 / 3); self and the never-escalated
+         * 17902 have none. */
+        const char *want_indirect[2] = {
+            "INDIRECT 127.0.0.1:17901 6 2 1 0",
+            "INDIRECT 127.0.0.1:17903 0 0 0 3"};
         int nseen = 0, ngossip = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
-        int ndetect = 0, nsuspectdead = 0;
+        int ndetect = 0, nsuspectdead = 0, nindirect = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2102,12 +2126,15 @@ int main(void) {
             } else if (ndetect < 1) {
                 CHECK(strcmp(line, want_detect[ndetect]) == 0);
                 ndetect++;
-            } else {
-                CHECK(nsuspectdead < 2);
-                if (nsuspectdead < 2)
-                    CHECK(strcmp(line,
-                                 want_suspectdead[nsuspectdead]) == 0);
+            } else if (nsuspectdead < 2) {
+                CHECK(strcmp(line,
+                             want_suspectdead[nsuspectdead]) == 0);
                 nsuspectdead++;
+            } else {
+                CHECK(nindirect < 2);
+                if (nindirect < 2)
+                    CHECK(strcmp(line, want_indirect[nindirect]) == 0);
+                nindirect++;
             }
             line = strtok_r(NULL, "\n", &save);
         }
@@ -2120,6 +2147,7 @@ int main(void) {
         CHECK(nflap == 2);
         CHECK(ndetect == 1);
         CHECK(nsuspectdead == 2);
+        CHECK(nindirect == 2);
         CHECK(line != NULL && strcmp(line, "END") == 0);
     }
 
@@ -2324,6 +2352,35 @@ int main(void) {
                      ? strstr(peer, "\"probes_sent\":0,\"probes_answered\":0")
                      : NULL;
         next_id = peer ? strstr(peer + 1, "\"id\":") : NULL;
+        CHECK(peer != NULL && counts != NULL &&
+              (next_id == NULL || counts < next_id));
+    }
+    /* Per-member indirect counters in JSON (1.10.0): each member
+     * carries the four counts right after probes_answered —
+     * always numbers, never null: 6 / 2 / 1 / 0 for the canned
+     * 17901, 0 / 0 / 0 / 3 for the relay-less-only 17903, and
+     * 0 / 0 / 0 / 0 for self and the never-escalated 17902, each
+     * checked inside its own member object. */
+    {
+        const char *peer = strstr(reply, "\"id\":\"127.0.0.1:17901\"");
+        const char *counts = peer ? strstr(peer,
+            "\"indirect_requested\":6,\"indirect_answered\":2,"
+            "\"indirect_unanswered\":1,\"indirect_relayless\":0") : NULL;
+        const char *next_id = peer ? strstr(peer + 1, "\"id\":") : NULL;
+        CHECK(peer != NULL && counts != NULL &&
+              (next_id == NULL || counts < next_id));
+        peer = strstr(reply, "\"id\":\"127.0.0.1:17903\"");
+        counts = peer ? strstr(peer,
+            "\"indirect_requested\":0,\"indirect_answered\":0,"
+            "\"indirect_unanswered\":0,\"indirect_relayless\":3") : NULL;
+        next_id = peer ? strstr(peer + 1, "\"id\":") : NULL;
+        CHECK(peer != NULL && counts != NULL &&
+              (next_id == NULL || counts < next_id));
+        peer = strstr(reply, "\"members\":[{\"id\":\"127.0.0.1:17999\"");
+        counts = peer ? strstr(peer,
+            "\"indirect_requested\":0,\"indirect_answered\":0,"
+            "\"indirect_unanswered\":0,\"indirect_relayless\":0") : NULL;
+        next_id = peer ? strstr(peer, "\"id\":\"127.0.0.1:17901\"") : NULL;
         CHECK(peer != NULL && counts != NULL &&
               (next_id == NULL || counts < next_id));
     }
@@ -2908,6 +2965,20 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_probes_answered_total{member=\"127.0.0.1:17903\"} 1\n") != NULL);
         CHECK(strstr(preply, "pulse_member_probes_answered_total{member=\"127.0.0.1:17999\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_probes_answered_total{member=\"127.0.0.1:17902\"}") == NULL);
+        /* Per-member indirect counters (1.10.0): four labelled
+         * counters, one sample per member with any indirect
+         * count — 17901 reads 6 / 2 / 1 / 0, the relay-less-only
+         * 17903 reads 0 / 0 / 0 / 3, and self and the
+         * never-escalated 17902 have no sample on any of them. */
+        CHECK(strstr(preply, "# TYPE pulse_member_indirect_requested_total counter\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_requested_total{member=\"127.0.0.1:17901\"} 6\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_requested_total{member=\"127.0.0.1:17903\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_answered_total{member=\"127.0.0.1:17901\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_unanswered_total{member=\"127.0.0.1:17901\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_relayless_total{member=\"127.0.0.1:17901\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_relayless_total{member=\"127.0.0.1:17903\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_requested_total{member=\"127.0.0.1:17999\"}") == NULL);
+        CHECK(strstr(preply, "pulse_member_indirect_relayless_total{member=\"127.0.0.1:17902\"}") == NULL);
         /* Probe-rate history in PROMETHEUS (0.74.0): the last 16
          * sampled rates ride as latest / min / samples gauges —
          * the canned 17901 (history [1.00, 0.80]) reads latest

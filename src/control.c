@@ -1020,6 +1020,32 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)mem->suspect_dead_samples);
         if (send_all(fd, sdline) != 0) return;
     }
+    /* Per-member indirect-probe counters (1.10.0): the global
+     * requester-side ledger split by target, as one "INDIRECT
+     * <id> <requested> <answered> <unanswered> <relayless>" line
+     * per member with any indirect count, after the SUSPECTDEAD
+     * lines — requested is PING_REQs sent for that peer (one per
+     * relay asked), the other three are how its escalations
+     * resolved, so answered + unanswered + relayless is every
+     * resolved escalation about it. A member never escalated
+     * about (self included) has no line; a relay-less-only member
+     * still has one, requested 0 and all, because that is the
+     * interesting case. A DEAD member keeps its counts until GC.
+     * The same values ride per member in JSON and as labelled
+     * pulse_member_indirect_*_total counters in PROMETHEUS. */
+    for (int i = 0; i < t.count; i++) {
+        const member_t *mem = &t.members[i];
+        if (mem->indirect_requested == 0 && mem->indirect_answered == 0 &&
+            mem->indirect_unanswered == 0 && mem->indirect_relayless == 0)
+            continue;
+        char indline[160];
+        snprintf(indline, sizeof indline, "\nINDIRECT %s %lld %lld %lld %lld",
+                 mem->id, (long long)mem->indirect_requested,
+                 (long long)mem->indirect_answered,
+                 (long long)mem->indirect_unanswered,
+                 (long long)mem->indirect_relayless);
+        if (send_all(fd, indline) != 0) return;
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -1401,7 +1427,10 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"suspect_ms\":%s,"
                      "\"last_seen_ms\":%s,\"last_gossip_ms\":%s,"
                      "\"source\":\"%s\",\"probes_sent\":%lld,"
-                     "\"probes_answered\":%lld,\"low_probe_rate\":%s,"
+                     "\"probes_answered\":%lld,"
+                     "\"indirect_requested\":%lld,\"indirect_answered\":%lld,"
+                     "\"indirect_unanswered\":%lld,\"indirect_relayless\":%lld,"
+                     "\"low_probe_rate\":%s,"
                      "\"probe_rate\":%s,\"probe_rate_history\":%s,"
                      "\"flap_count\":%lld,\"flaps_10m\":%d,"
                      "\"flap_rate\":%s,\"traffic\":%s,"
@@ -1431,6 +1460,10 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      peer_source_str(hooks, mem->id),
                      (long long)mem->probes_sent,
                      (long long)mem->probes_answered,
+                     (long long)mem->indirect_requested,
+                     (long long)mem->indirect_answered,
+                     (long long)mem->indirect_unanswered,
+                     (long long)mem->indirect_relayless,
                      (strcmp(mem->id, hooks->self_id) != 0 &&
                       member_is_low_probe_rate(mem,
                                                hooks->low_probe_rate_frac))
@@ -2922,6 +2955,50 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 "pulse_member_flaps_10m{member=\"%s\"} %d\n",
                 t.members[i].id,
                 member_flaps_recent(&t.members[i], now)) == 0;
+        }
+    }
+    /* Per-member indirect-probe counters (1.10.0): the global
+     * requester-side ledger split by target, as four labelled
+     * counters — one sample per member with any indirect count
+     * on each, under the same rule as METRICS's INDIRECT line:
+     * a member never escalated about (self included) has no
+     * sample, a relay-less-only member reads requested 0 with a
+     * climbing relayless, and a DEAD member keeps its samples
+     * until GC. The four sum across members to the unlabelled
+     * pulse_indirect_*_total counters above, modulo a target
+     * GC'd between an escalation and its count. */
+    {
+        static const char *names[4] = {
+            "pulse_member_indirect_requested_total",
+            "pulse_member_indirect_answered_total",
+            "pulse_member_indirect_unanswered_total",
+            "pulse_member_indirect_relayless_total"
+        };
+        static const char *helps[4] = {
+            "PING_REQ probes sent for this member as target.",
+            "Escalations about this member answered after escalation.",
+            "Escalations about this member expired unanswered with a relay.",
+            "Escalations about this member expired with no relay to ask."
+        };
+        for (int k = 0; k < 4; k++) {
+            ok &= prom_add(&buf, &cap, &used,
+                "# HELP %s %s\n# TYPE %s counter\n",
+                names[k], helps[k], names[k]) == 0;
+            for (int i = 0; i < t.count; i++) {
+                const member_t *mem = &t.members[i];
+                if (mem->indirect_requested == 0 &&
+                    mem->indirect_answered == 0 &&
+                    mem->indirect_unanswered == 0 &&
+                    mem->indirect_relayless == 0)
+                    continue;
+                int64_t v = k == 0 ? mem->indirect_requested
+                          : k == 1 ? mem->indirect_answered
+                          : k == 2 ? mem->indirect_unanswered
+                                   : mem->indirect_relayless;
+                ok &= prom_add(&buf, &cap, &used,
+                    "%s{member=\"%s\"} %lld\n",
+                    names[k], mem->id, (long long)v) == 0;
+            }
         }
     }
     /* Peer-file state (0.28.0): only when the node runs with
