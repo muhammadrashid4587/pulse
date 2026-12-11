@@ -432,7 +432,8 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
 /* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0, phi/probe-rate
  * 1.17.0, per-kind traffic 1.18.0, suspect-age/histories
  * 1.19.0, last-gossip age 1.20.0, member metadata 1.21.0,
- * phi-history list 1.22.0):
+ * phi-history list 1.22.0, probe-rate-history list
+ * 1.23.0):
  * the PEERS shape
  * plus the member's live counters as trailing key=value fields,
  * in the same order and under the same names the WATCH EVENT log
@@ -440,7 +441,8 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * RTT, flaps, traffic totals, RTT histogram, probe-rate
  * history, last-gossip age, last/worst RTT, detection latency and its
  * aggregates, suspect-to-dead and its aggregates, phi history,
- * per-kind traffic, phi-history list, member metadata,
+ * per-kind traffic, phi-history list, probe-rate-history
+ * list, member metadata,
  * indirect, relay, seed
  * re-JOINs), so a watcher
  * connecting mid-incident
@@ -493,6 +495,15 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * same phi gate as phi_hist (phi mode, heartbeat history,
  * at least one sample), so a watcher sees how phi climbed
  * sample by sample, not only its latest/max summary. The
+ * probe-rate-history list (1.23.0) is
+ * probe_rate_hist_list=[[age_ms,rate],...] — every sampled
+ * pair, oldest first, age_ms since node start, the pairs
+ * JSON reports as probe_rate_history — after the phi-history
+ * list and before the metadata, only after a probe cycle
+ * sampled the rate (the probe_rate_hist gate, a DEAD member
+ * keeping its frozen history), so a watcher sees how the
+ * rate fell and recovered sample by sample, not only its
+ * latest/min summary. The
  * detect and suspect_dead groups are
  * independent, like the EVENT log's: a peer suspected but not
  * yet swept dead carries detect fields and no suspect_dead
@@ -633,6 +644,12 @@ static void format_snapshot_line(char *line, size_t cap,
             APPEND_COUNTERS("%s[%lld,%.2f]", i == 0 ? "" : ",",
                             (long long)ages[i], phis[i]);
         APPEND_COUNTERS("]");
+    }
+    if (m->probe_rate_hist_count > 0) {
+        char list[PULSE_PROBE_RATE_HISTORY * 24];
+        if (member_probe_rate_history_json(m, hooks->start_ms,
+                                           list, sizeof list) >= 0)
+            APPEND_COUNTERS(" probe_rate_hist_list=%s", list);
     }
     append_snapshot_meta(line, cap, &used, m);
     if (m->indirect_requested > 0 || m->indirect_answered > 0 ||

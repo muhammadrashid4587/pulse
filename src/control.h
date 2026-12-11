@@ -671,7 +671,11 @@
  *       the one field self does carry); 1.22.0 adds
  *       phi_hist_list=[[age_ms,phi],...] (every sampled pair,
  *       oldest first, the phi_hist gate) after the per-kind
- *       traffic and before the metadata, in EVENT-log
+ *       traffic and before the metadata; 1.23.0 adds
+ *       probe_rate_hist_list=[[age_ms,rate],...] (every
+ *       sampled pair, oldest first, the probe_rate_hist gate)
+ *       after the phi-history list and before the metadata,
+ *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
  *       zero, self carrying no counters — the same names and order the

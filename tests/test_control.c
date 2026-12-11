@@ -3539,8 +3539,8 @@ int main(void) {
                 char *end = NULL;
                 long age = strtol(num, &end, 10);
                 CHECK(end != num && age >= 0 && age < 10000);
-                CHECK(end && strncmp(end, " rtt_ms=0 rtt_max_ms=0"
-                                          " indirect_requested=0", 43) == 0);
+                CHECK(end && strncmp(end, " rtt_ms=0 rtt_max_ms=0",
+                                     22) == 0);
             }
             int ngossip = 0;
             const char *scan = wbuf;
@@ -3565,8 +3565,9 @@ int main(void) {
          * snapshot — the seed peer's three samples ending
          * at the 0.80 latest,
          * oldest first, between the traffic kinds and the
-         * metadata; the peer-file peer (no heartbeat
-         * history), the DEAD peer and self carry none. */
+         * probe-rate-history list; the peer-file peer (no
+         * heartbeat history), the DEAD peer and self carry
+         * none. */
         {
             int nlist = 0;
             const char *scan = wbuf;
@@ -3578,8 +3579,7 @@ int main(void) {
             const char *lp = strstr(wbuf, " phi_hist_list=[[");
             CHECK(lp != NULL);
             if (lp) {
-                const char *close = strstr(lp, "]] meta=role=worker,"
-                                               "zone=us-east-1");
+                const char *close = strstr(lp, "]] probe_rate_hist_list=[[");
                 CHECK(close != NULL);
                 int npairs = close ? 1 : 0;
                 for (const char *q = lp; close && q < close; q++)
@@ -3588,6 +3588,36 @@ int main(void) {
                 CHECK(close && close >= lp + 6 &&
                       strncmp(close - 5, ",0.80", 5) == 0);
             }
+        }
+        /* Probe-rate-history list (1.23.0): exactly three in
+         * the snapshot — the seed peer's two 0.80 samples
+         * between its phi-history list and its metadata, the
+         * peer-file peer's two 0.20 samples, and the DEAD
+         * peer's one frozen 0.00 sample before its metadata;
+         * self carries none. */
+        {
+            int nlist = 0;
+            const char *scan = wbuf;
+            while ((scan = strstr(scan, " probe_rate_hist_list=")) != NULL) {
+                nlist++;
+                scan++;
+            }
+            CHECK(nlist == 3);
+            const char *lp = strstr(wbuf, " probe_rate_hist_list=[[");
+            CHECK(lp != NULL);
+            if (lp) {
+                const char *close = strstr(lp, "]] meta=role=worker,"
+                                               "zone=us-east-1");
+                CHECK(close != NULL);
+                int npairs = close ? 1 : 0;
+                for (const char *q = lp; close && q < close; q++)
+                    if (strncmp(q, "],[", 3) == 0) npairs++;
+                CHECK(npairs == 2);
+                CHECK(close && close >= lp + 6 &&
+                      strncmp(close - 5, ",0.80", 5) == 0);
+            }
+            CHECK(strstr(wbuf, ",0.20]] indirect_requested=0") != NULL);
+            CHECK(strstr(wbuf, ",0.00]] meta=role=api\n") != NULL);
         }
         CHECK(strstr(wbuf, " meta=role=worker,zone=us-east-1"
                            " indirect_requested=6 indirect_answered=2"
@@ -3602,8 +3632,7 @@ int main(void) {
                            " rtt_mean_ms=0 rtt_hist=[1,0,0,0,0]"
                            " probe_rate_hist=0.20 0.20 2"
                            " last_gossip_ms=") != NULL);
-        CHECK(strstr(wbuf, " rtt_ms=0 rtt_max_ms=0"
-                           " indirect_requested=0 indirect_answered=0"
+        CHECK(strstr(wbuf, " indirect_requested=0 indirect_answered=0"
                            " indirect_unanswered=0 indirect_relayless=3"
                            " relay_forwarded=0 relay_expired=0"
                            " relay_dropped=5\n") != NULL);
@@ -4255,7 +4284,10 @@ int main(void) {
                            " suspect_dead_mean_ms=1000"
                            " suspect_dead_max_ms=1000"
                            " suspect_dead_samples=1"
-                           " meta=role=api\n") != NULL);
+                           " probe_rate_hist_list=[[") != NULL);
+        /* Its frozen probe-rate list (1.23.0) ends at the
+         * 0.00 sample, before its metadata. */
+        CHECK(strstr(vbuf, ",0.00]] meta=role=api\n") != NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17901") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17903") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17999") == NULL);
