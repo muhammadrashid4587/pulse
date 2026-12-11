@@ -404,6 +404,25 @@ int main(void) {
           m3->indirect_unanswered == 0 && m3->indirect_relayless == 1);
     CHECK(t.version == v_before); /* counts are local, not gossip */
 
+    /* Per-member relay counters (1.12.0): the relay-side counts
+     * split by target start at 0, each kind moves only its own
+     * counter and never the requester-side four, an unknown id
+     * is ignored, and counting is not a gossip-visible change. */
+    CHECK(m2->relay_forwarded == 0 && m2->relay_expired == 0 &&
+          m2->relay_dropped == 0);
+    member_note_indirect(&t, "127.0.0.1:17102", PULSE_RELAY_FORWARDED);
+    member_note_indirect(&t, "127.0.0.1:17102", PULSE_RELAY_FORWARDED);
+    member_note_indirect(&t, "127.0.0.1:17102", PULSE_RELAY_EXPIRED);
+    member_note_indirect(&t, "127.0.0.1:17103", PULSE_RELAY_DROPPED);
+    member_note_indirect(&t, "127.0.0.1:17999", PULSE_RELAY_DROPPED);
+    CHECK(m2->relay_forwarded == 2 && m2->relay_expired == 1 &&
+          m2->relay_dropped == 0);
+    CHECK(m3->relay_forwarded == 0 && m3->relay_expired == 0 &&
+          m3->relay_dropped == 1);
+    CHECK(m2->indirect_requested == 2 && m2->indirect_answered == 1 &&
+          m2->indirect_unanswered == 1 && m2->indirect_relayless == 0);
+    CHECK(t.version == v_before); /* counts are local, not gossip */
+
     /* Per-member probe-RTT histogram (0.83.0): every answered
      * probe buckets one sample into the same five buckets the
      * global probe-RTT histogram uses — <1, 1-4, 5-9, 10-49,

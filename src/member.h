@@ -69,7 +69,12 @@ typedef enum {
     PULSE_INDIRECT_REQUESTED = 0,
     PULSE_INDIRECT_ANSWERED = 1,
     PULSE_INDIRECT_UNANSWERED = 2,
-    PULSE_INDIRECT_RELAYLESS = 3
+    PULSE_INDIRECT_RELAYLESS = 3,
+    /* Relay-side kinds (1.12.0): this node as the relay, split
+     * by the target member the relayed probe was about. */
+    PULSE_RELAY_FORWARDED = 4,
+    PULSE_RELAY_EXPIRED = 5,
+    PULSE_RELAY_DROPPED = 6
 } pulse_indirect_kind_t;
 
 typedef enum {
@@ -217,6 +222,24 @@ typedef struct {
     int64_t indirect_answered;
     int64_t indirect_unanswered;
     int64_t indirect_relayless;
+    /* Per-member relay counters (1.12.0): the relay-side ledger
+     * (indirect_forwarded 1.5.0, indirect_expired 1.3.0,
+     * indirect_dropped 1.4.0) split by the target member the
+     * relayed probe was about — how many relayed probes about
+     * this peer this node forwarded an ACK for, how many expired
+     * unanswered in its relay table, and how many PING_REQs about
+     * it were dropped because all 32 relay slots were taken.
+     * Forwarded plus expired plus dropped is every PING_REQ about
+     * this peer that resolved here; the three sum across members
+     * to the global counters of the corresponding names, modulo a
+     * target GC'd (or never in the table) before its count landed.
+     * A peer nobody asked this node to relay about reads 0 on all
+     * three; self is never a relay target. Local measurement
+     * only — never gossiped, never persisted, and not a
+     * table-version change, like the indirect counters. */
+    int64_t relay_forwarded;
+    int64_t relay_expired;
+    int64_t relay_dropped;
     /* Gossip traffic counters (0.80.0): how many messages of
      * each kind this node sent to the peer and received from it
      * — PING, ACK, PING_REQ, JOIN, GOSSIP, SYNC — the whole
@@ -587,8 +610,9 @@ const char *pulse_traffic_kind_name(int kind);
  * content. */
 void member_note_traffic(member_table_t *t, const char *id, int kind,
                          int is_sent);
-/* Record one requester-side indirect-probe count against its
- * target member (1.10.0): kind is a pulse_indirect_kind_t.
+/* Record one indirect-probe count against its target member:
+ * requester-side kinds (1.10.0) or relay-side kinds (1.12.0);
+ * kind is a pulse_indirect_kind_t.
  * Unknown ids and out-of-range kinds are ignored. Does not bump
  * the table version: the counters are local measurement, not
  * gossip content. */

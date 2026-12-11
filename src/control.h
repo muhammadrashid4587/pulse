@@ -139,7 +139,19 @@
  *       numbers, 0 for self and a peer never escalated about),
  *       and labelled pulse_member_indirect_*_total counters in
  *       PROMETHEUS under the same any-count rule (see
- *       "Per-member indirect counters").
+ *       "Per-member indirect counters"). Per-member relay
+ *       counters (1.12.0): the relay-side counts
+ *       (indirect_forwarded / indirect_expired /
+ *       indirect_dropped) split by the target member the
+ *       relayed probe was about — one "RELAY <id> <forwarded>
+ *       <expired> <dropped>" line per member with any relay
+ *       count after the INDIRECT lines in METRICS, the three
+ *       relay_* fields per member in JSON right after
+ *       indirect_relayless (always numbers, 0 for self and a
+ *       peer nobody asked this node to relay about), and
+ *       labelled pulse_member_relay_*_total counters in
+ *       PROMETHEUS under the same any-count rule (see
+ *       "Per-member relay counters").
  *       Transitions learned from gossip bump the counts but add no
  *       latency sample, so samples can be smaller than the counts.
  *       slow_peers is how many members currently count as slow: mean

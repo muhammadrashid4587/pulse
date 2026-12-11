@@ -329,6 +329,9 @@ member_t *member_add(member_table_t *t, const char *id,
     m->indirect_answered = 0;
     m->indirect_unanswered = 0;
     m->indirect_relayless = 0;
+    m->relay_forwarded = 0;
+    m->relay_expired = 0;
+    m->relay_dropped = 0;
     phi_init(&m->phi);
     note_change(t, m);
     return m;
@@ -586,6 +589,9 @@ void member_note_indirect(member_table_t *t, const char *id, int kind) {
         case PULSE_INDIRECT_ANSWERED: m->indirect_answered++; break;
         case PULSE_INDIRECT_UNANSWERED: m->indirect_unanswered++; break;
         case PULSE_INDIRECT_RELAYLESS: m->indirect_relayless++; break;
+        case PULSE_RELAY_FORWARDED: m->relay_forwarded++; break;
+        case PULSE_RELAY_EXPIRED: m->relay_expired++; break;
+        case PULSE_RELAY_DROPPED: m->relay_dropped++; break;
         default: break;
     }
 }

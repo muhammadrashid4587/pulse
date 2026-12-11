@@ -1222,6 +1222,21 @@ static void note_indirect_requested(const char *target_id) {
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Count one relay-side outcome against its target member
+ * (1.12.0): the per-member split of indirect_forwarded /
+ * indirect_expired / indirect_dropped. Takes the lock itself,
+ * like note_indirect_requested, for call sites that run
+ * unlocked; call sites already holding the lock call
+ * member_note_indirect directly. An unknown id (a target never
+ * in the table, or GC'd since the PING_REQ arrived) is ignored,
+ * so the per-member sum can trail the global count by relayed
+ * probes about peers this node does not track. */
+static void note_indirect_relay(const char *target_id, int kind) {
+    pthread_mutex_lock(&g_lock);
+    member_note_indirect(&g_table, target_id, kind);
+    pthread_mutex_unlock(&g_lock);
+}
+
 /* Direct contact with a member: it is alive. Logs JOIN for a first sighting
  * and ALIVE when a suspected/dead member comes back. The address stored is
  * the one the member advertises in its id, never the datagram source. */
@@ -1681,6 +1696,9 @@ static void handle_message(const gmsg_t *msg) {
                  * is the trace that the relay is actually saving
                  * peers from false suspicion. */
                 metrics_note_indirect_forwarded(&g_metrics);
+                /* Per-member split (1.12.0): the same count
+                 * against the target that answered. */
+                note_indirect_relay(msg->from_id, PULSE_RELAY_FORWARDED);
                 /* Gossip traffic counters (0.80.0): the forwarded
                  * ACK counts against the requester, not the target
                  * — the requester is the peer this datagram went
@@ -1724,6 +1742,11 @@ static void handle_message(const gmsg_t *msg) {
                  * table can drain shows up in METRICS, JSON and
                  * PROMETHEUS instead of going quiet. */
                 metrics_note_indirect_dropped(&g_metrics);
+                /* Per-member split (1.12.0): the same count
+                 * against the target nobody relayed for. The
+                 * lock is already held here. */
+                member_note_indirect(&g_table, msg->target_id,
+                                     PULSE_RELAY_DROPPED);
             }
             pthread_mutex_unlock(&g_lock);
             if (slot >= 0) {
@@ -2548,6 +2571,11 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
             now - g_indirect[i].sent_ms >= 2 * g_cfg.ack_timeout_ms) {
             g_indirect[i].active = 0;
             metrics_note_indirect_expired(&g_metrics);
+            /* Per-member split (1.12.0): the same count against
+             * the target that never answered. The probe cycle
+             * holds the lock here. */
+            member_note_indirect(&g_table, g_indirect[i].target_id,
+                                 PULSE_RELAY_EXPIRED);
         }
     }
     /* Mark suspects now, while holding the lock. Detection latency is

@@ -526,6 +526,16 @@ building block, not a production service mesh.
   member never escalated about, and a member already gone from
   the table carry no fields. See "Indirect counters in the
   event log" below.
+- Per-member relay counters: the relay-side ledger —
+  `indirect_forwarded`, `indirect_expired` and
+  `indirect_dropped` — split by the target member the relayed
+  probe was about, as one `RELAY <id> <forwarded> <expired>
+  <dropped>` line per member with any relay count in `METRICS`
+  (after the `INDIRECT` lines), the three `relay_*` fields per
+  member in `JSON`, and labelled `pulse_member_relay_*_total`
+  counters in `PROMETHEUS`, so a relay shedding load for one
+  dead target is distinguishable from one shedding it for every
+  peer. See "Per-member relay counters" below.
 - Phi history in the event log: every `WATCH` `EVENT` line for a
   member with a sampled phi history carries trailing
   ` phi_hist=<latest> <max> <samples>` — the latest and maximum
@@ -4632,6 +4642,54 @@ fields. The counters are covered at the unit level in
 its meta through save/load, and old-format lines loading with
 none — and end to end in `tests/test_indirect_event_log.sh`.
 
+## Per-member relay counters
+
+Since 1.12.0 the relay-side ledger is also split by target.
+The 1.3.0–1.5.0 counters say how this node's relaying resolved
+in total — forwarded, expired, dropped — and 1.10.0 split the
+requester side per peer, but the relay side was still global:
+a relay whose table kept filling with probes about one dead
+target, shedding everything else, looked exactly like a relay
+under even load from every peer. The same three counts now
+ride per target member: one `RELAY <id> <forwarded> <expired>
+<dropped>` line per member with any relay count in `METRICS`
+(after the `INDIRECT` lines), the three fields per member in
+`JSON` right after `indirect_relayless` (always numbers, 0
+for self and for a peer nobody asked this node to relay
+about), and labelled `pulse_member_relay_forwarded_total` /
+`pulse_member_relay_expired_total` /
+`pulse_member_relay_dropped_total` counters in `PROMETHEUS`,
+one sample per member with any relay count. Forwarded plus
+expired plus dropped is every `PING_REQ` about that peer that
+resolved here. A dropped-only member still gets its line and
+samples with forwarded 0 — that is the shed-load case — and a
+DEAD member keeps its counts until GC. Detection latency is
+unchanged; relaying runs in both modes, so unlike the
+requester-side counters these move in `--phi-accrual` mode
+too, whenever another node asks this one to relay.
+
+One honest caveat, the same rule the per-member indirect and
+traffic counters already live with: the per-member counts sum
+to the global counters only while the target stays in the
+table. A relayed probe about a peer this node does not track
+— never in the table, or garbage-collected before it resolved
+— still lands on the global counter but has no member left to
+land on, so the member sum can trail the global total by that
+much.
+
+Measured Dec 11, 2026, loopback on this machine, in
+`tests/test_indirect_relay_member.sh`: a node seeded with a
+dead target, blasted with 40 `PING_REQ`s about that target,
+read a `RELAY` line of `0 32 8` for it — none forwarded, the
+32 accepted probes expired unanswered, the 8 that found the
+table full dropped — with expired and dropped exactly equal
+to the global `indirect_expired` / `indirect_dropped` in the
+same `METRICS` reply, no `RELAY` line for self, and `JSON`
+and `PROMETHEUS` agreeing at 8 dropped. The counters
+are covered at the unit level in `tests/test_member.c`, on all
+three surfaces in `tests/test_control.c`, and end to end in
+`tests/test_indirect_relay_member.sh`.
+
 ## Tests
 
 ```sh
@@ -5583,3 +5641,4 @@ Done in 0.50.0.
 - ~~Relay-less indirect probes: the 1.8.0 counter counts the escalations that end in suspicion with a relay behind them, but not the ones that never had a relay at all, so a lone node escalating against its only peer looked exactly like one whose escalations were still in flight, since requested, answered and unanswered all stayed 0; the probe cycle now counts each escalated pending direct probe that expires with no relay picked — the ack timeout fired, the escalation was attempted, but the relay pick found no peer to ask, so no PING_REQ went out — as `indirect_relayless` in `METRICS`, `JSON` and `PROMETHEUS`, one count per relay-less escalation, so answered plus unanswered plus relay-less is every escalation that resolved and the three counters together close the requester-side ledger for the indirect leg; a pending probe that was never escalated adds nothing, an escalation with at least one relay counts as unanswered instead, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_relayless.sh` that seeds a lone node with only a dead target and reads 109 relay-less escalations in 6 s of probing with the three surfaces agreeing and `indirect_requested`, `indirect_answered` and `indirect_unanswered` all at 0; 1.9.0, the ninth minor after 1.0.0 closed the roadmap — the missing requester-side relay-less counter for the indirect leg, not a patch.~~ Done in 1.9.0.
 - ~~Per-member indirect counters: the 1.6.0-1.9.0 counters close the requester-side ledger for the indirect leg in total, but not per peer, so a node escalating against two flaky peers could not say which one keeps needing relays, which answers after escalation, and which only ever expires with nobody to ask; the same four counts now ride per target member — one `INDIRECT <id> <requested> <answered> <unanswered> <relayless>` line per member with any indirect count in `METRICS`, the four fields per member in `JSON` right after `probes_answered` (always numbers, 0 for self and a peer never escalated about), and labelled `pulse_member_indirect_*_total` counters in `PROMETHEUS` — requested counting PING_REQs sent for that peer (one per relay asked), answered plus unanswered plus relay-less every resolved escalation about it, a relay-less-only member still getting its line and samples with requested 0, and a DEAD member keeping its counts until GC; the member sum can trail the global total by counts whose target was GC'd between escalation and resolution, and in phi-accrual mode all four stay 0 since phi mode never escalates; detection latency is unchanged; covered by unit tests in `tests/test_member.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_member.sh` that seeds a lone node with only a dead target and reads an `INDIRECT` line of `0 0 0 67` in 6 s of probing, exactly equal to the global `indirect_relayless` in the same reply, with no line for self and `JSON` / `PROMETHEUS` agreeing; 1.10.0, the tenth minor after 1.0.0 closed the roadmap — the per-member split of the indirect ledger, not a patch.~~ Done in 1.10.0.
 - ~~Indirect counters in the event log: the per-member indirect counters (1.10.0) say how this node's escalations about each peer resolved live, but a replayed `SUSPECTED` could not say how many escalations about the peer had already failed when the suspicion fired; the same four counts now ride frozen on every `WATCH` `EVENT` line whose member has any indirect count — trailing ` indirect_requested=<n> indirect_answered=<n> indirect_unanswered=<n> indirect_relayless=<n>` after the ` meta` field when it is present — and in the persisted `<data-dir>/events` file, a relay-less-only member carrying requested 0, self and a member never escalated about or already gone from the table carrying none, never a fabricated zero, and no event carrying them in phi-accrual mode since phi mode never escalates; old lines without the fields still load with none, the `meta` value stops before them so a line carrying both parses its annotations whole, and the `$`-anchored `EVENT`-line regexes in the shell tests were widened to tolerate the optional quad, as in 0.99.0; covered by unit tests in `tests/test_control.c` for a `FLAP` line round-tripping with 8/1/2/1 after its meta and old-format lines loading with none, and an integration test in `tests/test_indirect_event_log.sh` that seeds a lone node with only a dead target and replays a `SUSPECTED` carrying `0 0 0 1` and a `DEAD` carrying `0 0 0 4`, with the persisted file agreeing and self carrying no fields; 1.11.0, the eleventh minor after 1.0.0 closed the roadmap — the indirect ledger frozen into the event log, not a patch.~~ Done in 1.11.0.
+- ~~Per-member relay counters: the 1.10.0 split closed the requester-side ledger per peer, but the relay side (expired 1.3.0, dropped 1.4.0, forwarded 1.5.0) was still global, so a relay whose 32 slots kept filling with probes about one dead target — shedding every other peer's PING_REQs — looked exactly like a relay under even load; the same three counts now ride per target member — one `RELAY <id> <forwarded> <expired> <dropped>` line per member with any relay count in `METRICS` after the `INDIRECT` lines, the three `relay_*` fields per member in `JSON` right after `indirect_relayless` (always numbers, 0 for self and a peer nobody asked this node to relay about), and labelled `pulse_member_relay_*_total` counters in `PROMETHEUS` — forwarded plus expired plus dropped every PING_REQ about that peer that resolved here, a dropped-only member still getting its line and samples with forwarded 0, and a DEAD member keeping its counts until GC; the member sum can trail the global total by counts whose target was never in the table or was GC'd before resolution, relaying runs in both modes so the counters move in phi-accrual mode too, and detection latency is unchanged; covered by unit tests in `tests/test_member.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_relay_member.sh` that blasts 40 PING_REQs about a seeded dead target at a node and reads a `RELAY` line of `0 32 8`, expired and dropped exactly equal to the globals in the same reply, with no line for self and `JSON` / `PROMETHEUS` agreeing; 1.12.0, the twelfth minor after 1.0.0 closed the roadmap — the per-member split of the relay ledger, not a patch.~~ Done in 1.12.0.

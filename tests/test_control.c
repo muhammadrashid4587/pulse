@@ -401,6 +401,14 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         m->indirect_answered = 2;
         m->indirect_unanswered = 1;
         m->indirect_relayless = 0;
+        /* Per-member relay counters (1.12.0): 4 relayed probes
+         * about this peer forwarded, 1 expired, 2 dropped with
+         * the relay table full. Set directly, like the indirect
+         * counts; the real counting is covered in test_member.c
+         * and end to end in tests/test_indirect_relay_member.sh. */
+        m->relay_forwarded = 4;
+        m->relay_expired = 1;
+        m->relay_dropped = 2;
         /* Phi history (0.42.0): two 100 ms intervals, last
          * heartbeat ~9.8 s ago — so the live phi at scrape time
          * is pinned at the 30.00 cap (the gap is ~97 floored
@@ -463,6 +471,11 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
          * member still gets an INDIRECT line and Prometheus
          * samples with requested 0. */
         m->indirect_relayless = 3;
+        /* Per-member relay counters (1.12.0): dropped only — 5
+         * PING_REQs about this peer shed with the relay table
+         * full, so this member still gets a RELAY line and
+         * Prometheus samples with forwarded 0. */
+        m->relay_dropped = 5;
     }
     m = member_add(out, "127.0.0.1:17902", &addr, 1);
     if (m) {
@@ -2104,8 +2117,16 @@ int main(void) {
         const char *want_indirect[2] = {
             "INDIRECT 127.0.0.1:17901 6 2 1 0",
             "INDIRECT 127.0.0.1:17903 0 0 0 3"};
+        /* Per-member relay counters in METRICS (1.12.0): the
+         * RELAY lines ride after the INDIRECT lines, in table
+         * order — 17901 (4 forwarded, 1 expired, 2 dropped) and
+         * the dropped-only 17903 (0 / 0 / 5); self and the
+         * never-relayed-about 17902 have none. */
+        const char *want_relay[2] = {
+            "RELAY 127.0.0.1:17901 4 1 2",
+            "RELAY 127.0.0.1:17903 0 0 5"};
         int nseen = 0, ngossip = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
-        int ndetect = 0, nsuspectdead = 0, nindirect = 0;
+        int ndetect = 0, nsuspectdead = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2151,11 +2172,14 @@ int main(void) {
                 CHECK(strcmp(line,
                              want_suspectdead[nsuspectdead]) == 0);
                 nsuspectdead++;
-            } else {
-                CHECK(nindirect < 2);
-                if (nindirect < 2)
-                    CHECK(strcmp(line, want_indirect[nindirect]) == 0);
+            } else if (nindirect < 2) {
+                CHECK(strcmp(line, want_indirect[nindirect]) == 0);
                 nindirect++;
+            } else {
+                CHECK(nrelay < 2);
+                if (nrelay < 2)
+                    CHECK(strcmp(line, want_relay[nrelay]) == 0);
+                nrelay++;
             }
             line = strtok_r(NULL, "\n", &save);
         }
@@ -2169,6 +2193,7 @@ int main(void) {
         CHECK(ndetect == 1);
         CHECK(nsuspectdead == 2);
         CHECK(nindirect == 2);
+        CHECK(nrelay == 2);
         CHECK(line != NULL && strcmp(line, "END") == 0);
     }
 
@@ -2401,6 +2426,35 @@ int main(void) {
         counts = peer ? strstr(peer,
             "\"indirect_requested\":0,\"indirect_answered\":0,"
             "\"indirect_unanswered\":0,\"indirect_relayless\":0") : NULL;
+        next_id = peer ? strstr(peer, "\"id\":\"127.0.0.1:17901\"") : NULL;
+        CHECK(peer != NULL && counts != NULL &&
+              (next_id == NULL || counts < next_id));
+    }
+    /* Per-member relay counters in JSON (1.12.0): each member
+     * carries the three relay counts right after
+     * indirect_relayless — always numbers, never null: 4 / 1 / 2
+     * for the canned 17901, 0 / 0 / 5 for the dropped-only
+     * 17903, and 0 / 0 / 0 for self, each checked inside its own
+     * member object. */
+    {
+        const char *peer = strstr(reply, "\"id\":\"127.0.0.1:17901\"");
+        const char *counts = peer ? strstr(peer,
+            "\"indirect_relayless\":0,\"relay_forwarded\":4,"
+            "\"relay_expired\":1,\"relay_dropped\":2") : NULL;
+        const char *next_id = peer ? strstr(peer + 1, "\"id\":") : NULL;
+        CHECK(peer != NULL && counts != NULL &&
+              (next_id == NULL || counts < next_id));
+        peer = strstr(reply, "\"id\":\"127.0.0.1:17903\"");
+        counts = peer ? strstr(peer,
+            "\"indirect_relayless\":3,\"relay_forwarded\":0,"
+            "\"relay_expired\":0,\"relay_dropped\":5") : NULL;
+        next_id = peer ? strstr(peer + 1, "\"id\":") : NULL;
+        CHECK(peer != NULL && counts != NULL &&
+              (next_id == NULL || counts < next_id));
+        peer = strstr(reply, "\"members\":[{\"id\":\"127.0.0.1:17999\"");
+        counts = peer ? strstr(peer,
+            "\"relay_forwarded\":0,\"relay_expired\":0,"
+            "\"relay_dropped\":0") : NULL;
         next_id = peer ? strstr(peer, "\"id\":\"127.0.0.1:17901\"") : NULL;
         CHECK(peer != NULL && counts != NULL &&
               (next_id == NULL || counts < next_id));
@@ -3000,6 +3054,19 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_indirect_relayless_total{member=\"127.0.0.1:17903\"} 3\n") != NULL);
         CHECK(strstr(preply, "pulse_member_indirect_requested_total{member=\"127.0.0.1:17999\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_indirect_relayless_total{member=\"127.0.0.1:17902\"}") == NULL);
+        /* Per-member relay counters (1.12.0): three labelled
+         * counters, one sample per member with any relay count —
+         * 17901 reads 4 / 1 / 2, the dropped-only 17903 reads
+         * 0 / 0 / 5, and self and the never-relayed-about 17902
+         * have no sample on any of them. */
+        CHECK(strstr(preply, "# TYPE pulse_member_relay_forwarded_total counter\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_relay_forwarded_total{member=\"127.0.0.1:17901\"} 4\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_relay_forwarded_total{member=\"127.0.0.1:17903\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_relay_expired_total{member=\"127.0.0.1:17901\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_relay_dropped_total{member=\"127.0.0.1:17901\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_relay_dropped_total{member=\"127.0.0.1:17903\"} 5\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_relay_forwarded_total{member=\"127.0.0.1:17999\"}") == NULL);
+        CHECK(strstr(preply, "pulse_member_relay_dropped_total{member=\"127.0.0.1:17902\"}") == NULL);
         /* Probe-rate history in PROMETHEUS (0.74.0): the last 16
          * sampled rates ride as latest / min / samples gauges —
          * the canned 17901 (history [1.00, 0.80]) reads latest

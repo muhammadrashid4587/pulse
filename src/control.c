@@ -1046,6 +1046,32 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)mem->indirect_relayless);
         if (send_all(fd, indline) != 0) return;
     }
+    /* Per-member relay counters (1.12.0): the relay-side ledger
+     * split by target, as one "RELAY <id> <forwarded> <expired>
+     * <dropped>" line per member with any relay count, after the
+     * INDIRECT lines — forwarded is relayed probes about that
+     * peer whose ACK this node passed back, expired is relayed
+     * probes about it that timed out in the relay table, and
+     * dropped is PING_REQs about it shed with all 32 slots
+     * taken, so the three together are every PING_REQ about it
+     * that resolved here. A member nobody asked this node to
+     * relay about (self included) has no line; a dropped-only
+     * member still has one, because that is the shed-load case.
+     * A DEAD member keeps its counts until GC. The same values
+     * ride per member in JSON and as labelled
+     * pulse_member_relay_*_total counters in PROMETHEUS. */
+    for (int i = 0; i < t.count; i++) {
+        const member_t *mem = &t.members[i];
+        if (mem->relay_forwarded == 0 && mem->relay_expired == 0 &&
+            mem->relay_dropped == 0)
+            continue;
+        char relline[160];
+        snprintf(relline, sizeof relline, "\nRELAY %s %lld %lld %lld",
+                 mem->id, (long long)mem->relay_forwarded,
+                 (long long)mem->relay_expired,
+                 (long long)mem->relay_dropped);
+        if (send_all(fd, relline) != 0) return;
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -1430,6 +1456,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"probes_answered\":%lld,"
                      "\"indirect_requested\":%lld,\"indirect_answered\":%lld,"
                      "\"indirect_unanswered\":%lld,\"indirect_relayless\":%lld,"
+                     "\"relay_forwarded\":%lld,\"relay_expired\":%lld,"
+                     "\"relay_dropped\":%lld,"
                      "\"low_probe_rate\":%s,"
                      "\"probe_rate\":%s,\"probe_rate_history\":%s,"
                      "\"flap_count\":%lld,\"flaps_10m\":%d,"
@@ -1464,6 +1492,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)mem->indirect_answered,
                      (long long)mem->indirect_unanswered,
                      (long long)mem->indirect_relayless,
+                     (long long)mem->relay_forwarded,
+                     (long long)mem->relay_expired,
+                     (long long)mem->relay_dropped,
                      (strcmp(mem->id, hooks->self_id) != 0 &&
                       member_is_low_probe_rate(mem,
                                                hooks->low_probe_rate_frac))
@@ -2995,6 +3026,47 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                           : k == 1 ? mem->indirect_answered
                           : k == 2 ? mem->indirect_unanswered
                                    : mem->indirect_relayless;
+                ok &= prom_add(&buf, &cap, &used,
+                    "%s{member=\"%s\"} %lld\n",
+                    names[k], mem->id, (long long)v) == 0;
+            }
+        }
+    }
+    /* Per-member relay counters (1.12.0): the relay-side ledger
+     * split by target, as three labelled counters — one sample
+     * per member with any relay count on each, under the same
+     * rule as METRICS's RELAY line: a member nobody asked this
+     * node to relay about (self included) has no sample, a
+     * dropped-only member reads forwarded 0 with a climbing
+     * dropped, and a DEAD member keeps its samples until GC.
+     * The three sum across members to the unlabelled
+     * pulse_indirect_forwarded_total / _expired_total /
+     * _dropped_total counters above, modulo a target GC'd (or
+     * never in the table) before its count landed. */
+    {
+        static const char *names[3] = {
+            "pulse_member_relay_forwarded_total",
+            "pulse_member_relay_expired_total",
+            "pulse_member_relay_dropped_total"
+        };
+        static const char *helps[3] = {
+            "Relayed probes about this member whose ACK was forwarded.",
+            "Relayed probes about this member expired unanswered.",
+            "PING_REQs about this member dropped, relay table full."
+        };
+        for (int k = 0; k < 3; k++) {
+            ok &= prom_add(&buf, &cap, &used,
+                "# HELP %s %s\n# TYPE %s counter\n",
+                names[k], helps[k], names[k]) == 0;
+            for (int i = 0; i < t.count; i++) {
+                const member_t *mem = &t.members[i];
+                if (mem->relay_forwarded == 0 &&
+                    mem->relay_expired == 0 &&
+                    mem->relay_dropped == 0)
+                    continue;
+                int64_t v = k == 0 ? mem->relay_forwarded
+                          : k == 1 ? mem->relay_expired
+                                   : mem->relay_dropped;
                 ok &= prom_add(&buf, &cap, &used,
                     "%s{member=\"%s\"} %lld\n",
                     names[k], mem->id, (long long)v) == 0;
