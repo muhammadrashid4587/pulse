@@ -3601,7 +3601,7 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
         return;
     }
     int64_t now = pulse_now_ms();
-    /* 2048 bytes (0.97.0): the longest EVENT line — a FLAP for a
+    /* 4096 bytes (1.11.0, 2048 since 0.97.0): the longest EVENT line — a FLAP for a
      * peer that answered probes, with every trailing field frozen
      * — runs past 1024 bytes now that the full 16-sample phi
      * history rides at the end, and a 1024-byte buffer silently
@@ -3609,10 +3609,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * the next event onto the same line. 2048 covers the worst
      * case with room: every field at its widest is still under
      * 1900 now that the source and metadata (0.99.0) add at most
-     * ~530 bytes — eight annotations at their widest. The
+     * ~530 bytes — eight annotations at their widest — and the
+     * indirect counters (1.11.0) ~110 more, so 4096 covers it
+     * with room instead of truncating mid-field. The
      * SNAPSHOT lines above share this buffer; they are far
      * shorter. */
-    char line[2048];
+    char line[4096];
     for (int i = 0; i < t.count; i++) {
         if (!watch_filter_match_member(&filter, &t.members[i])) continue;
         format_peer_line(line, sizeof line, "SNAPSHOT", &t.members[i],
@@ -3918,7 +3920,14 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * is present; a member already gone from the table
              * carries neither, and a member with no annotations
              * carries no meta field, never a fabricated empty
-             * one. */
+             * one. Indirect counters (1.11.0): an event whose
+             * member has any indirect-probe count carries the
+             * four per-member counts as trailing
+             * " indirect_requested=<n> indirect_answered=<n>
+             * indirect_unanswered=<n> indirect_relayless=<n>"
+             * after the meta field when it is present, frozen
+             * at the event; self and a member never escalated
+             * about carry none, never a fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -4097,6 +4106,18 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                              " meta=%s", meta_buf);
                     used = strlen(line);
                 }
+            }
+            if (ev.indirect_requested >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " indirect_requested=%lld"
+                         " indirect_answered=%lld"
+                         " indirect_unanswered=%lld"
+                         " indirect_relayless=%lld",
+                         (long long)ev.indirect_requested,
+                         (long long)ev.indirect_answered,
+                         (long long)ev.indirect_unanswered,
+                         (long long)ev.indirect_relayless);
+                used = strlen(line);
             }
             if (used < sizeof line - 1) {
                 line[used++] = '\n';

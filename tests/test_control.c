@@ -1121,7 +1121,13 @@ static void test_event_log(void) {
      * round-trip with it too: every event for a peer still in
      * the table freezes where this node found it and what it was
      * tagged with, so a restart restores the provenance, not
-     * just the measurements. */
+     * just the measurements. The indirect counters at the
+     * completion (1.11.0) — 8 PING_REQs sent for the peer, 1
+     * escalation answered, 2 unanswered, 1 relay-less —
+     * round-trip with it too, after the meta, so a restart
+     * restores how the indirect leg had resolved for this peer,
+     * and the meta still parses whole with the counters
+     * behind it. */
     {
         int64_t hist[5] = {60, 5, 2, 1, 0};
         int64_t sent_kinds[6] = {40, 30, 2, 1, 25, 22};
@@ -1132,7 +1138,7 @@ static void test_event_log(void) {
                               8.10, 6.20, 7.42};
         meta_kv_t sm_meta[2] = {{"role", "api"},
                                 {"zone", "us-east-1"}};
-        pulse_event_record_source_meta(&saved, PULSE_EVENT_FLAP,
+        pulse_event_record_indirect(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1141,7 +1147,8 @@ static void test_event_log(void) {
                                        sent_kinds, recv_kinds,
                                        list_ms, list_phi, 9,
                                        225, 300, 2, 301, 302, 2,
-                                       "seed", sm_meta, 2);
+                                       "seed", sm_meta, 2,
+                                       8, 1, 2, 1);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1435,6 +1442,13 @@ static void test_event_log(void) {
     CHECK(strcmp(ev.meta[0].value, "api") == 0);
     CHECK(strcmp(ev.meta[1].key, "zone") == 0);
     CHECK(strcmp(ev.meta[1].value, "us-east-1") == 0);
+    /* The indirect counters recorded with the completion come
+     * back with it (1.11.0): 8 requested, 1 answered, 2
+     * unanswered, 1 relay-less. */
+    CHECK(ev.indirect_requested == 8);
+    CHECK(ev.indirect_answered == 1);
+    CHECK(ev.indirect_unanswered == 2);
+    CHECK(ev.indirect_relayless == 1);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1828,6 +1842,13 @@ static void test_event_log(void) {
      * an old log still loads. */
     CHECK(ev.source[0] == '\0');
     CHECK(ev.meta_count == -1);
+    /* A line without the indirect counters — the pre-1.11.0
+     * format — loads with all four -1, so an old log still
+     * loads. */
+    CHECK(ev.indirect_requested == -1);
+    CHECK(ev.indirect_answered == -1);
+    CHECK(ev.indirect_unanswered == -1);
+    CHECK(ev.indirect_relayless == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);

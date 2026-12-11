@@ -175,7 +175,11 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        const double *phi_hist_list_phi,
                        int64_t phi_hist_list_count,
                        const char *source,
-                       const meta_kv_t *meta, int meta_count) {
+                       const meta_kv_t *meta, int meta_count,
+                       int64_t indirect_requested,
+                       int64_t indirect_answered,
+                       int64_t indirect_unanswered,
+                       int64_t indirect_relayless) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -259,6 +263,10 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
             slot->meta[i].value[0] = '\0';
         }
     }
+    slot->indirect_requested = indirect_requested;
+    slot->indirect_answered = indirect_answered;
+    slot->indirect_unanswered = indirect_unanswered;
+    slot->indirect_relayless = indirect_relayless;
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
 }
@@ -733,27 +741,19 @@ uint64_t pulse_event_record_detect_stats(pulse_event_log_t *log,
                                          int64_t suspect_dead_mean_ms,
                                          int64_t suspect_dead_max_ms,
                                          int64_t suspect_dead_samples) {
-    pthread_mutex_lock(&log->lock);
-    uint64_t seq = log->next_seq++;
-    log_insert(log, seq, type, id, incarnation, unix_ts, phi,
-               last_seen_ms, probes_sent, probes_answered, probe_rate,
-               suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
-               traffic_sent, traffic_recv, rtt_hist,
-               probe_rate_hist_latest, probe_rate_hist_min,
-               probe_rate_hist_samples, last_gossip_ms, rtt_ms,
-               rtt_max_ms, detect_ms, suspect_dead_ms,
-               detect_mean_ms, detect_max_ms, detect_samples,
-               suspect_dead_mean_ms, suspect_dead_max_ms,
-               suspect_dead_samples,
-               phi_hist_latest, phi_hist_max, phi_hist_samples,
-               traffic_sent_kinds, traffic_recv_kinds,
-               phi_hist_list_ms, phi_hist_list_phi,
-               phi_hist_list_count, NULL, NULL, -1);
-    /* A waiter may be waiting for exactly this event; a broadcast
-     * wakes it, and it re-checks under the lock. */
-    pthread_cond_broadcast(&log->cond);
-    pthread_mutex_unlock(&log->lock);
-    return seq;
+    return pulse_event_record_source_meta(
+        log, type, id, incarnation, unix_ts, phi, last_seen_ms,
+        probes_sent, probes_answered, probe_rate, suspect_ms,
+        rtt_mean_ms, flaps_10m, flap_count, traffic_sent,
+        traffic_recv, rtt_hist, probe_rate_hist_latest,
+        probe_rate_hist_min, probe_rate_hist_samples,
+        last_gossip_ms, rtt_ms, rtt_max_ms, detect_ms,
+        suspect_dead_ms, phi_hist_latest, phi_hist_max,
+        phi_hist_samples, traffic_sent_kinds, traffic_recv_kinds,
+        phi_hist_list_ms, phi_hist_list_phi, phi_hist_list_count,
+        detect_mean_ms, detect_max_ms, detect_samples,
+        suspect_dead_mean_ms, suspect_dead_max_ms,
+        suspect_dead_samples, NULL, NULL, -1);
 }
 
 uint64_t pulse_event_record_source_meta(pulse_event_log_t *log,
@@ -797,6 +797,67 @@ uint64_t pulse_event_record_source_meta(pulse_event_log_t *log,
                                         const char *source,
                                         const meta_kv_t *meta,
                                         int meta_count) {
+    return pulse_event_record_indirect(
+        log, type, id, incarnation, unix_ts, phi, last_seen_ms,
+        probes_sent, probes_answered, probe_rate, suspect_ms,
+        rtt_mean_ms, flaps_10m, flap_count, traffic_sent,
+        traffic_recv, rtt_hist, probe_rate_hist_latest,
+        probe_rate_hist_min, probe_rate_hist_samples,
+        last_gossip_ms, rtt_ms, rtt_max_ms, detect_ms,
+        suspect_dead_ms, phi_hist_latest, phi_hist_max,
+        phi_hist_samples, traffic_sent_kinds, traffic_recv_kinds,
+        phi_hist_list_ms, phi_hist_list_phi, phi_hist_list_count,
+        detect_mean_ms, detect_max_ms, detect_samples,
+        suspect_dead_mean_ms, suspect_dead_max_ms,
+        suspect_dead_samples, source, meta, meta_count,
+        -1, -1, -1, -1);
+}
+
+uint64_t pulse_event_record_indirect(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples,
+                                     const int64_t *traffic_sent_kinds,
+                                     const int64_t *traffic_recv_kinds,
+                                     const int64_t *phi_hist_list_ms,
+                                     const double *phi_hist_list_phi,
+                                     int64_t phi_hist_list_count,
+                                     int64_t detect_mean_ms,
+                                     int64_t detect_max_ms,
+                                     int64_t detect_samples,
+                                     int64_t suspect_dead_mean_ms,
+                                     int64_t suspect_dead_max_ms,
+                                     int64_t suspect_dead_samples,
+                                     const char *source,
+                                     const meta_kv_t *meta,
+                                     int meta_count,
+                                     int64_t indirect_requested,
+                                     int64_t indirect_answered,
+                                     int64_t indirect_unanswered,
+                                     int64_t indirect_relayless) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -812,7 +873,9 @@ uint64_t pulse_event_record_source_meta(pulse_event_log_t *log,
                phi_hist_latest, phi_hist_max, phi_hist_samples,
                traffic_sent_kinds, traffic_recv_kinds,
                phi_hist_list_ms, phi_hist_list_phi,
-               phi_hist_list_count, source, meta, meta_count);
+               phi_hist_list_count, source, meta, meta_count,
+               indirect_requested, indirect_answered,
+               indirect_unanswered, indirect_relayless);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -1082,6 +1145,15 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
                                         sizeof meta_buf) >= 0)
                 fprintf(f, " meta=%s", meta_buf);
         }
+        if (held[i].indirect_requested >= 0)
+            fprintf(f, " indirect_requested=%lld"
+                       " indirect_answered=%lld"
+                       " indirect_unanswered=%lld"
+                       " indirect_relayless=%lld",
+                    (long long)held[i].indirect_requested,
+                    (long long)held[i].indirect_answered,
+                    (long long)held[i].indirect_unanswered,
+                    (long long)held[i].indirect_relayless);
         fputc('\n', f);
     }
     free(held);
@@ -1093,16 +1165,18 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
 int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return errno == ENOENT ? 0 : -1;
-    /* 2048 bytes (0.97.0): a persisted line is as long as the
+    /* 4096 bytes (1.11.0, 2048 since 0.97.0): a persisted line
+     * is as long as the
      * WATCH line it mirrors, and the longest — a FLAP for a peer
      * that answered probes, with every trailing field frozen —
      * runs past 1024 bytes now that the full 16-sample phi
      * history rides at the end; a shorter buffer would split the
      * line and lose the fields past the cut. The source and
      * metadata (0.99.0) add at most ~530 more bytes — eight
-     * annotations at their widest — so the longest line is still
-     * under 2048. */
-    char line[2048];
+     * annotations at their widest — and the indirect counters
+     * (1.11.0) ~110 more, so 4096 covers the longest line with
+     * room instead of splitting it mid-field. */
+    char line[4096];
     int loaded = 0;
     while (fgets(line, sizeof line, f)) {
         unsigned long long seq;
@@ -1574,6 +1648,15 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
         if (meta_at) {
             char tmp[PULSE_MAX_META * (PULSE_META_MAX_LEN + 1)];
             size_t vlen = strlen(meta_at + 6);
+            /* The indirect counters (1.11.0) ride after the meta,
+             * so the meta value stops before them instead of
+             * running to the end of the line as it did when meta
+             * was the last field. */
+            const char *ind_at =
+                strstr(meta_at + 6, " indirect_requested=");
+            if (ind_at &&
+                (size_t)(ind_at - (meta_at + 6)) < vlen)
+                vlen = (size_t)(ind_at - (meta_at + 6));
             while (vlen > 0 &&
                    (meta_at[6 + vlen - 1] == '\n' ||
                     meta_at[6 + vlen - 1] == '\r' ||
@@ -1592,6 +1675,42 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                     event_meta_count = n;
                 }
             }
+        }
+        /* An event whose member has any indirect-probe count
+         * carries trailing indirect counters (1.11.0) — after
+         * the meta when it is present. Parsed independently
+         * like the other trailing fields, so a line without
+         * them — written before 1.11.0, or any event whose
+         * member was never escalated about — loads with all
+         * four -1. */
+        int64_t indirect_requested = -1;
+        int64_t indirect_answered = -1;
+        int64_t indirect_unanswered = -1;
+        int64_t indirect_relayless = -1;
+        const char *ind_req_at = strstr(line, " indirect_requested=");
+        if (ind_req_at) {
+            long long v;
+            if (sscanf(ind_req_at + 20, "%lld", &v) == 1)
+                indirect_requested = (int64_t)v;
+        }
+        const char *ind_ans_at = strstr(line, " indirect_answered=");
+        if (ind_ans_at) {
+            long long v;
+            if (sscanf(ind_ans_at + 19, "%lld", &v) == 1)
+                indirect_answered = (int64_t)v;
+        }
+        const char *ind_unans_at =
+            strstr(line, " indirect_unanswered=");
+        if (ind_unans_at) {
+            long long v;
+            if (sscanf(ind_unans_at + 21, "%lld", &v) == 1)
+                indirect_unanswered = (int64_t)v;
+        }
+        const char *ind_rel_at = strstr(line, " indirect_relayless=");
+        if (ind_rel_at) {
+            long long v;
+            if (sscanf(ind_rel_at + 20, "%lld", &v) == 1)
+                indirect_relayless = (int64_t)v;
         }
         if (seq == 0) continue;
         pulse_event_type_t type;
@@ -1618,7 +1737,9 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        phi_hist_list_ms, phi_hist_list_phi,
                        phi_hist_list_count, event_source,
                        event_meta_count >= 0 ? event_meta : NULL,
-                       event_meta_count);
+                       event_meta_count, indirect_requested,
+                       indirect_answered, indirect_unanswered,
+                       indirect_relayless);
             log->next_seq = seq + 1;
             loaded++;
         }

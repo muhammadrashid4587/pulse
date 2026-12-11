@@ -513,6 +513,19 @@ building block, not a production service mesh.
   neither field, and a member with no annotations carries no
   `meta` field. See "Member source and metadata in the event
   log" below.
+- Indirect counters in the event log: every `WATCH` `EVENT`
+  line for a member with any indirect-probe count carries
+  trailing ` indirect_requested=<n> indirect_answered=<n>
+  indirect_unanswered=<n> indirect_relayless=<n>` — the four
+  per-member counts `JSON` reports (1.10.0), frozen at the
+  event instead of recomputed at replay time, after the
+  ` meta` field when it is present — so a replayed `SUSPECTED`
+  still shows how many escalations about the peer had already
+  failed before the suspicion fired, and a `DEAD` shows counts
+  that kept climbing while the peer sat SUSPECT. Self, a
+  member never escalated about, and a member already gone from
+  the table carry no fields. See "Indirect counters in the
+  event log" below.
 - Phi history in the event log: every `WATCH` `EVENT` line for a
   member with a sampled phi history carries trailing
   ` phi_hist=<latest> <max> <samples>` — the latest and maximum
@@ -4575,6 +4588,50 @@ climbing. The counters are covered at the unit level in
 `tests/test_control.c`, and end to end in
 `tests/test_indirect_member.sh`.
 
+## Indirect counters in the event log
+
+Since 1.11.0 the per-member indirect counters are also frozen
+onto every `WATCH` `EVENT` line — trailing
+` indirect_requested=<n> indirect_answered=<n>
+indirect_unanswered=<n> indirect_relayless=<n>` after the
+` meta` field when it is present — and into the persisted
+`<data-dir>/events` file, for every event whose member has any
+indirect count: a replayed `SUSPECTED` still shows how many
+escalations about the peer had already failed before the
+suspicion fired, and a `DEAD` shows the counts frozen at the
+death, since the values are read off the member at record time
+— later escalations cannot rewrite what an earlier event saw,
+and a dead peer keeps the counts it died with until it is
+garbage-collected. A relay-less-only member carries
+`indirect_requested=0` — that is the interesting case, a peer
+this node kept escalating about with nobody to ask. Self, a
+member never escalated about, and a member already gone from
+the table when the event is recorded carry no fields, never a
+fabricated zero, and in `--phi-accrual` mode no event carries
+them, since phi mode never escalates. Old lines without the
+fields still load with none, and the `meta` value now stops
+before them, so a line carrying both still parses its
+annotations whole. Adding the trailing fields to every event
+line meant widening the `$`-anchored `EVENT`-line regexes in
+the shell tests to tolerate the optional new quad, as in
+0.88.0, 0.91.0, 0.92.0, 0.93.0, 0.94.0, 0.95.0, 0.96.0, 0.97.0,
+0.98.0 and 0.99.0.
+
+Measured Dec 11, 2026, loopback on this machine, in
+`tests/test_indirect_event_log.sh`: a lone node seeded only
+with a dead target replayed a `SUSPECTED` carrying
+`indirect_requested=0 indirect_answered=0
+indirect_unanswered=0 indirect_relayless=1` — the first
+relay-less expiry, counted before the suspicion was recorded —
+and a `DEAD` carrying the same quad with
+`indirect_relayless=4`, with the persisted events file
+carrying the same `DEAD` quad and self carrying no indirect
+fields. The counters are covered at the unit level in
+`tests/test_control.c` — a `FLAP` line round-tripping with
+8 requested, 1 answered, 2 unanswered and 1 relay-less after
+its meta through save/load, and old-format lines loading with
+none — and end to end in `tests/test_indirect_event_log.sh`.
+
 ## Tests
 
 ```sh
@@ -5525,3 +5582,4 @@ Done in 0.50.0.
 - ~~Unanswered indirect probes: the 1.7.0 counter counts the escalations that end in an answer, but not the ones that end in suspicion, so a node whose escalations all died looked exactly like one whose escalations were still in flight; the probe cycle now counts each escalated pending direct probe that expires unanswered at twice the ack timeout — the ack timeout fired, the PING_REQs went out, and no answer arrived before the suspect timeout, so the peer was suspected — as `indirect_unanswered` in `METRICS`, `JSON` and `PROMETHEUS`, one count per unanswered escalation, so answered plus unanswered is every escalation that resolved and requested against the two is the whole requester-side ledger for the indirect leg; a pending probe that was never escalated adds nothing, an answer arriving after the suspect timeout counts as unanswered since the probe had already expired, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_unanswered.sh` that seeds a node with one live relay and one dead target and reads 52 unanswered escalations in 6 s of probing with the three surfaces agreeing, `indirect_requested` at 54 — the two ahead being escalations still inside the suspect window — and `indirect_answered` at 0; 1.8.0, the eighth minor after 1.0.0 closed the roadmap — the missing requester-side failure counter for the indirect leg, not a patch.~~ Done in 1.8.0.
 - ~~Relay-less indirect probes: the 1.8.0 counter counts the escalations that end in suspicion with a relay behind them, but not the ones that never had a relay at all, so a lone node escalating against its only peer looked exactly like one whose escalations were still in flight, since requested, answered and unanswered all stayed 0; the probe cycle now counts each escalated pending direct probe that expires with no relay picked — the ack timeout fired, the escalation was attempted, but the relay pick found no peer to ask, so no PING_REQ went out — as `indirect_relayless` in `METRICS`, `JSON` and `PROMETHEUS`, one count per relay-less escalation, so answered plus unanswered plus relay-less is every escalation that resolved and the three counters together close the requester-side ledger for the indirect leg; a pending probe that was never escalated adds nothing, an escalation with at least one relay counts as unanswered instead, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_relayless.sh` that seeds a lone node with only a dead target and reads 109 relay-less escalations in 6 s of probing with the three surfaces agreeing and `indirect_requested`, `indirect_answered` and `indirect_unanswered` all at 0; 1.9.0, the ninth minor after 1.0.0 closed the roadmap — the missing requester-side relay-less counter for the indirect leg, not a patch.~~ Done in 1.9.0.
 - ~~Per-member indirect counters: the 1.6.0-1.9.0 counters close the requester-side ledger for the indirect leg in total, but not per peer, so a node escalating against two flaky peers could not say which one keeps needing relays, which answers after escalation, and which only ever expires with nobody to ask; the same four counts now ride per target member — one `INDIRECT <id> <requested> <answered> <unanswered> <relayless>` line per member with any indirect count in `METRICS`, the four fields per member in `JSON` right after `probes_answered` (always numbers, 0 for self and a peer never escalated about), and labelled `pulse_member_indirect_*_total` counters in `PROMETHEUS` — requested counting PING_REQs sent for that peer (one per relay asked), answered plus unanswered plus relay-less every resolved escalation about it, a relay-less-only member still getting its line and samples with requested 0, and a DEAD member keeping its counts until GC; the member sum can trail the global total by counts whose target was GC'd between escalation and resolution, and in phi-accrual mode all four stay 0 since phi mode never escalates; detection latency is unchanged; covered by unit tests in `tests/test_member.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_member.sh` that seeds a lone node with only a dead target and reads an `INDIRECT` line of `0 0 0 67` in 6 s of probing, exactly equal to the global `indirect_relayless` in the same reply, with no line for self and `JSON` / `PROMETHEUS` agreeing; 1.10.0, the tenth minor after 1.0.0 closed the roadmap — the per-member split of the indirect ledger, not a patch.~~ Done in 1.10.0.
+- ~~Indirect counters in the event log: the per-member indirect counters (1.10.0) say how this node's escalations about each peer resolved live, but a replayed `SUSPECTED` could not say how many escalations about the peer had already failed when the suspicion fired; the same four counts now ride frozen on every `WATCH` `EVENT` line whose member has any indirect count — trailing ` indirect_requested=<n> indirect_answered=<n> indirect_unanswered=<n> indirect_relayless=<n>` after the ` meta` field when it is present — and in the persisted `<data-dir>/events` file, a relay-less-only member carrying requested 0, self and a member never escalated about or already gone from the table carrying none, never a fabricated zero, and no event carrying them in phi-accrual mode since phi mode never escalates; old lines without the fields still load with none, the `meta` value stops before them so a line carrying both parses its annotations whole, and the `$`-anchored `EVENT`-line regexes in the shell tests were widened to tolerate the optional quad, as in 0.99.0; covered by unit tests in `tests/test_control.c` for a `FLAP` line round-tripping with 8/1/2/1 after its meta and old-format lines loading with none, and an integration test in `tests/test_indirect_event_log.sh` that seeds a lone node with only a dead target and replays a `SUSPECTED` carrying `0 0 0 1` and a `DEAD` carrying `0 0 0 4`, with the persisted file agreeing and self carrying no fields; 1.11.0, the eleventh minor after 1.0.0 closed the roadmap — the indirect ledger frozen into the event log, not a patch.~~ Done in 1.11.0.

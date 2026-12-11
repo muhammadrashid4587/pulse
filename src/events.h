@@ -545,6 +545,34 @@ typedef struct {
     char source[16];
     meta_kv_t meta[PULSE_MAX_META];
     int meta_count;
+    /* Per-member indirect-probe counters at record time
+     * (1.11.0): how many PING_REQs this node had sent for the
+     * member (one per relay asked) and how its escalations had
+     * resolved — answered after escalation, unanswered, or
+     * relay-less — when the event was recorded, the same four
+     * counts JSON reports per member as "indirect_requested" /
+     * "indirect_answered" / "indirect_unanswered" /
+     * "indirect_relayless" (1.10.0) and METRICS as an INDIRECT
+     * line, frozen at the event instead of recomputed at replay
+     * time, so a replayed SUSPECTED event still shows how many
+     * escalations about the peer had already failed before the
+     * suspicion fired, and a DEAD event shows counts that kept
+     * climbing while the peer sat SUSPECT. Carried on every
+     * event whose member has any indirect count — a
+     * relay-less-only member carries requested 0, the
+     * interesting case. -1 for all four when the member was
+     * never escalated about, for self (it never escalates about
+     * itself), or when the member had already left the table
+     * when the event was recorded: an absent value, never a
+     * fabricated zero. A WATCH consumer reads them as trailing
+     * " indirect_requested=<n> indirect_answered=<n>
+     * indirect_unanswered=<n> indirect_relayless=<n>" on the
+     * EVENT line, after the meta field when it is present, and
+     * the persisted log carries the same trailing fields. */
+    int64_t indirect_requested;
+    int64_t indirect_answered;
+    int64_t indirect_unanswered;
+    int64_t indirect_relayless;
 } pulse_event_t;
 
 typedef struct {
@@ -1214,6 +1242,66 @@ uint64_t pulse_event_record_source_meta(pulse_event_log_t *log,
                                         const meta_kv_t *meta,
                                         int meta_count);
 
+/* The same, carrying the member's indirect-probe counters at
+ * record time (1.11.0) in addition to everything
+ * pulse_event_record_source_meta carries: the caller passes how
+ * many PING_REQs it had sent for the member and how its
+ * escalations had resolved — answered, unanswered, relay-less —
+ * the same four counts JSON reports per member (1.10.0), or -1
+ * for all four when the member was never escalated about, is
+ * self, or had already left the table when the event was
+ * recorded. The counters are frozen at the event: a replayed
+ * SUSPECTED event still shows how many escalations about the
+ * peer had already failed before the suspicion fired, and a
+ * DEAD event shows the counts frozen at the death — the live
+ * table only says what they are now, which for a GC'd peer is
+ * nothing at all. */
+uint64_t pulse_event_record_indirect(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples,
+                                     const int64_t *traffic_sent_kinds,
+                                     const int64_t *traffic_recv_kinds,
+                                     const int64_t *phi_hist_list_ms,
+                                     const double *phi_hist_list_phi,
+                                     int64_t phi_hist_list_count,
+                                     int64_t detect_mean_ms,
+                                     int64_t detect_max_ms,
+                                     int64_t detect_samples,
+                                     int64_t suspect_dead_mean_ms,
+                                     int64_t suspect_dead_max_ms,
+                                     int64_t suspect_dead_samples,
+                                     const char *source,
+                                     const meta_kv_t *meta,
+                                     int meta_count,
+                                     int64_t indirect_requested,
+                                     int64_t indirect_answered,
+                                     int64_t indirect_unanswered,
+                                     int64_t indirect_relayless);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -1297,7 +1385,12 @@ uint64_t pulse_event_record_source_meta(pulse_event_log_t *log,
  * " meta=<k=v,k=v>" on an event whose member carries at least
  * one annotation — 0.99.0, after the source when it is present:
  * the member's annotations, the same pairs JSON reports as the
- * "meta" object,
+ * "meta" object — and trailing
+ * " indirect_requested=<n> indirect_answered=<n>
+ * indirect_unanswered=<n> indirect_relayless=<n>" on an event
+ * whose member has any indirect-probe count — 1.11.0, after the
+ * meta when it is present: the per-member indirect counters at
+ * record time, the same four counts JSON reports per member,
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -1390,7 +1483,11 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * may carry a source with no meta, and a source word outside
  * the four the node knows ("self", "seed", "peer-file",
  * "discovered") loads as no source at all, never a value a
- * consumer cannot interpret. */
+ * consumer cannot interpret. A line without the trailing
+ * indirect counters — written before 1.11.0, or any event whose
+ * member was never escalated about — loads with all four -1;
+ * the meta value stops before them, so a line carrying both
+ * still parses its annotations whole. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

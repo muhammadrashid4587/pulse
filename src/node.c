@@ -592,6 +592,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     char event_source[16] = "";
     meta_kv_t event_meta[PULSE_MAX_META];
     int event_meta_count = -1;
+    /* Per-member indirect counters at record time (1.11.0):
+     * the four counts JSON reports per member (1.10.0), frozen
+     * on every event whose member has any of them — a
+     * relay-less-only member carries requested 0. Self never
+     * escalates about itself and a member never escalated
+     * about, or already gone from the table, has none: -1,
+     * never a fabricated zero. */
+    int64_t indirect_requested = -1;
+    int64_t indirect_answered = -1;
+    int64_t indirect_unanswered = -1;
+    int64_t indirect_relayless = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -884,6 +895,20 @@ static void record_event_phi_suspect(pulse_event_type_t type,
              * yields -1 from member_last_gossip_age_ms, never a
              * fabricated zero. */
             last_gossip_age = member_last_gossip_age_ms(m, now);
+            /* Every event (1.11.0): the indirect counters are
+             * frozen whatever its type, under the same any-count
+             * gate as the INDIRECT line, so a SUSPECTED or DEAD
+             * for a peer this node escalated about carries them
+             * too. */
+            if (m->indirect_requested > 0 ||
+                m->indirect_answered > 0 ||
+                m->indirect_unanswered > 0 ||
+                m->indirect_relayless > 0) {
+                indirect_requested = m->indirect_requested;
+                indirect_answered = m->indirect_answered;
+                indirect_unanswered = m->indirect_unanswered;
+                indirect_relayless = m->indirect_relayless;
+            }
         }
         pthread_mutex_unlock(&g_lock);
     }
@@ -903,7 +928,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_source_meta(
+    uint64_t seq = pulse_event_record_indirect(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -918,7 +943,8 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         suspect_dead_samples,
         event_source[0] != '\0' ? event_source : NULL,
         event_meta_count >= 0 ? event_meta : NULL,
-        event_meta_count);
+        event_meta_count, indirect_requested, indirect_answered,
+        indirect_unanswered, indirect_relayless);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1116,6 +1142,15 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                                         sizeof meta_buf) >= 0)
                 fprintf(f, " meta=%s", meta_buf);
         }
+        if (indirect_requested >= 0)
+            fprintf(f, " indirect_requested=%lld"
+                       " indirect_answered=%lld"
+                       " indirect_unanswered=%lld"
+                       " indirect_relayless=%lld",
+                    (long long)indirect_requested,
+                    (long long)indirect_answered,
+                    (long long)indirect_unanswered,
+                    (long long)indirect_relayless);
         fputc('\n', f);
         fclose(f);
     }
