@@ -2380,6 +2380,21 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                     n_actions++;
                 }
             } else if (age >= 2 * g_cfg.ack_timeout_ms) {
+                /* Unanswered after escalation (1.8.0): the
+                 * pending probe's ack timeout fired and the
+                 * PING_REQs went out, but no ACK arrived before
+                 * the suspect timeout, so the peer is suspected
+                 * — the mirror of the answered counter, which
+                 * counts the same escalated probes when the
+                 * answer does arrive. A pending probe that was
+                 * never escalated adds nothing: its ack timeout
+                 * never fired, so there was no escalation to
+                 * resolve. Counted here, at the expiry, whether
+                 * or not the suspicion below actually marks —
+                 * the probe outcome is what the counter records,
+                 * not the mark. */
+                if (g_pending[i].indirect_tried)
+                    metrics_note_indirect_unanswered(&g_metrics);
                 if (n_suspect < 8) {
                     snprintf(suspect_ids[n_suspect],
                              sizeof suspect_ids[n_suspect], "%s",

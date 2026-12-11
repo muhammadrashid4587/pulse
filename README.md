@@ -4426,6 +4426,55 @@ the unit level in `tests/test_metrics.c`, on all three surfaces
 in `tests/test_control.c`, and end to end in
 `tests/test_indirect_answered.sh`.
 
+## Indirect probes unanswered after escalation
+
+The 1.7.0 counter counts the escalations that end in an answer,
+but not the ones that end in suspicion: a node whose escalations
+all died looked exactly like one whose escalations were still in
+flight, since the only other outcome a requester could see was the
+`SUSPECT` line itself, which says nothing about whether the probe
+was escalated first. The probe cycle now counts each escalated
+pending direct probe that expires unanswered at twice the ack
+timeout — the ack timeout fired, the `PING_REQ`s went out, and no
+answer arrived before the suspect timeout, so the peer was
+suspected — as `indirect_unanswered` in `METRICS`, as
+`"indirect_unanswered"` in the `JSON` metrics object, and as
+`pulse_indirect_unanswered_total` in `PROMETHEUS`, one count per
+unanswered escalation. Answered plus unanswered is every
+escalation that resolved, so requested against the two is the
+whole requester-side ledger for the indirect leg: a climbing
+counter against flat `indirect_answered` is the trace that
+escalations keep ending in suspicion instead of answers, and the
+gap between requested and the sum of the two is the escalations
+still inside the suspect window. Detection latency is unchanged,
+since the requester still suspects on its own fixed timeout when
+the indirect leg fails, and the count is taken at the expiry
+whether or not the suspicion below it actually marks, so the
+probe outcome is what it records, not the mark.
+
+One honest caveat, the mirror of 1.7.0's: an escalation whose
+pending probe is answered after the suspect timeout — a very late
+direct answer — counts as unanswered, not answered, since the
+probe had already expired and the suspicion had already fired;
+the counter records that the escalation resolved without an
+answer inside the window, not that the peer never answered at
+all. In `--phi-accrual` mode the counter stays 0: phi mode never
+escalates, so there is nothing to leave unanswered.
+
+Measured Dec 11, 2026, loopback on this machine, in
+`tests/test_indirect_unanswered.sh`: a node seeded with one live
+relay and one dead target that never answers counted 52
+unanswered escalations in 6 s of probing, with
+`indirect_unanswered` agreeing across `METRICS`, `JSON` and
+`PROMETHEUS` at 52 — `PROMETHEUS` 55 a moment later, still
+climbing — and `indirect_requested` at 54, the two ahead being
+escalations still inside the suspect window when read, with
+`indirect_answered` at 0: every escalation ended in suspicion,
+none in an answer. The counter is covered at the unit level in
+`tests/test_metrics.c`, on all three surfaces in
+`tests/test_control.c`, and end to end in
+`tests/test_indirect_unanswered.sh`.
+
 ## Tests
 
 ```sh
@@ -5373,3 +5422,4 @@ Done in 0.50.0.
 - ~~Forwarded indirect probes: the 1.3.0 expiry and 1.4.0 drop counters cover the two ways a relayed probe ends badly, but the way it ends well was still silent — a target that answers the relayed PING gets its ACK forwarded back to the requester, the requester learns the target is alive, and nothing anywhere said the indirect leg had done its job, so a relay that kept saving peers from false suspicion looked exactly like one whose targets never answered; the handler now counts each forwarded ACK as `indirect_forwarded` in `METRICS`, `JSON` and `PROMETHEUS`, so a climbing counter against flat `indirect_expired` is the trace that the relay is actually saving peers, and the three counters together account for every relayed probe — forwarded, expired, or dropped; forwarding one closes the pending relay entry and sends the ACK the requester was waiting for, and detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_forwarded.sh` that sends 5 `PING_REQ`s from a stand-in requester at a lone relay, has the stand-in target answer all 5 PINGs, and reads 5 forwarded ACKs back at the requester with the three surfaces agreeing at 5; 1.5.0, the fifth minor after 1.0.0 closed the roadmap — the missing success counter for the indirect leg, not a patch.~~ Done in 1.5.0.
 - ~~Requested indirect probes: the 1.3.0, 1.4.0 and 1.5.0 counters all count the relay side of the indirect leg — what other nodes asked this node to relay — but the requester side was still silent, so a node whose direct probes kept going unanswered escalated to PING_REQs and nothing anywhere said how often it had to; the probe cycle now counts each PING_REQ it sends as a requester as `indirect_requested` in `METRICS`, `JSON` and `PROMETHEUS`, one count per PING_REQ datagram, so one escalation to two relays counts two, and the four counters together account for the indirect leg from both sides; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_requested.sh` that seeds a node with one live relay and one dead target and reads 61 requested PING_REQs in 6 s of probing with the three surfaces agreeing; 1.6.0, the sixth minor after 1.0.0 closed the roadmap — the missing requester-side counter for the indirect leg, not a patch.~~ Done in 1.6.0.
 - ~~Answered indirect probes: the 1.6.0 counter counts the escalations a requester sends, but not whether they end in an answer, so a node whose escalations kept saving peers from false suspicion looked exactly like one whose escalations all ended in suspicion; the probe cycle now counts each ACK that matches a pending direct probe it had already escalated — the ack timeout fired, the PING_REQs went out, and the answer still arrived before the suspect timeout — as `indirect_answered` in `METRICS`, `JSON` and `PROMETHEUS`, one count per answered escalation, so requested against answered is the requester-side ledger for the indirect leg; the ACK may have arrived direct (a late direct answer) or via a relay — the wire format carries no marker — so the counter records that the probe was answered after escalation, not which path the ACK took, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_answered.sh` that seeds a node with one live relay and one target answering every PING after 150 ms and reads 16 answered escalations in 6 s of probing with the three surfaces agreeing and `indirect_requested` at 16 as well; 1.7.0, the seventh minor after 1.0.0 closed the roadmap — the missing requester-side success counter for the indirect leg, not a patch.~~ Done in 1.7.0.
+- ~~Unanswered indirect probes: the 1.7.0 counter counts the escalations that end in an answer, but not the ones that end in suspicion, so a node whose escalations all died looked exactly like one whose escalations were still in flight; the probe cycle now counts each escalated pending direct probe that expires unanswered at twice the ack timeout — the ack timeout fired, the PING_REQs went out, and no answer arrived before the suspect timeout, so the peer was suspected — as `indirect_unanswered` in `METRICS`, `JSON` and `PROMETHEUS`, one count per unanswered escalation, so answered plus unanswered is every escalation that resolved and requested against the two is the whole requester-side ledger for the indirect leg; a pending probe that was never escalated adds nothing, an answer arriving after the suspect timeout counts as unanswered since the probe had already expired, and in phi-accrual mode it stays 0 since phi mode never escalates; detection latency is unchanged, since the requester still suspects on its own fixed timeout when the indirect leg fails; covered by unit tests for the counter in `tests/test_metrics.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_unanswered.sh` that seeds a node with one live relay and one dead target and reads 52 unanswered escalations in 6 s of probing with the three surfaces agreeing, `indirect_requested` at 54 — the two ahead being escalations still inside the suspect window — and `indirect_answered` at 0; 1.8.0, the eighth minor after 1.0.0 closed the roadmap — the missing requester-side failure counter for the indirect leg, not a patch.~~ Done in 1.8.0.

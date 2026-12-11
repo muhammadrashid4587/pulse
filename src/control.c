@@ -1582,7 +1582,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
         "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
-        "\"indirect_answered\":%lld,"
+        "\"indirect_answered\":%lld,\"indirect_unanswered\":%lld,"
         "\"suspect_refuted\":%lld,\"slow_peers\":%d,\"quiet_peers\":%d,"
         "\"gossip_stall_peers\":%d,"
         "\"low_probe_rate_peers\":%d,\"flap_rate_peers\":%d,"
@@ -1604,6 +1604,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.indirect_forwarded,
         (long long)m.indirect_requested,
         (long long)m.indirect_answered,
+        (long long)m.indirect_unanswered,
         (long long)m.suspect_refuted,
         member_count_slow(&t, hooks->slow_rtt_threshold_ms),
         member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now),
@@ -1942,6 +1943,21 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         "# TYPE pulse_indirect_answered_total counter\n"
         "pulse_indirect_answered_total %lld\n",
         (long long)m.indirect_answered) == 0;
+    /* Unanswered indirect probes (1.8.0): direct probes this node
+     * escalated to indirect probes that were never answered
+     * before the suspect timeout, so the peer was suspected.
+     * The mirror of indirect_answered: answered plus
+     * unanswered is every escalation that resolved, so a
+     * climbing counter against flat indirect_answered is the
+     * trace that escalations keep ending in suspicion instead
+     * of answers. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_indirect_unanswered_total Direct probes "
+        "never answered after this node escalated them to "
+        "indirect probes, so the peer was suspected.\n"
+        "# TYPE pulse_indirect_unanswered_total counter\n"
+        "pulse_indirect_unanswered_total %lld\n",
+        (long long)m.indirect_unanswered) == 0;
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_suspect_refuted_total SUSPECT to ALIVE "
         "transitions: suspicions that turned out wrong.\n"

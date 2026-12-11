@@ -565,6 +565,11 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
          * answered after this node escalated them, so the
          * PROMETHEUS gauge below reads 7. */
         out->indirect_answered = 7;
+        /* Unanswered indirect probes (1.8.0): eight direct probes
+         * never answered after this node escalated them, so the
+         * peer was suspected and the PROMETHEUS gauge below
+         * reads 8. */
+        out->indirect_unanswered = 8;
         /* Two detection samples, 150 and 300 ms: mean 225, max 300,
          * one in the 100-249 bucket and one in the 250-499 bucket. */
         out->detect_samples = 2;
@@ -1992,7 +1997,7 @@ int main(void) {
             "adaptive_fast_cycles=0 suspect_refuted=0 "
             "indirect_expired=0 indirect_dropped=0 "
             "indirect_forwarded=0 indirect_requested=0 "
-            "indirect_answered=0 "
+            "indirect_answered=0 indirect_unanswered=0 "
             "detect_latency_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] suspect_to_dead_ms mean=- max=- "
             "samples=0 refute_latency_ms mean=- max=- samples=0 "
@@ -2171,6 +2176,12 @@ int main(void) {
      * metrics are all zeros in this mode. */
     CHECK(strstr(reply,
                  "\"indirect_requested\":0,\"indirect_answered\":0") != NULL);
+    /* Unanswered indirect probes (1.8.0): the metrics object
+     * carries "indirect_unanswered" right after
+     * "indirect_answered" — both 0 here, since the canned
+     * metrics are all zeros in this mode. */
+    CHECK(strstr(reply,
+                 "\"indirect_answered\":0,\"indirect_unanswered\":0") != NULL);
     /* The event ring capacity (0.36.0) rides in the "watch"
      * object: no hook is set in this harness, so it reports the
      * default 128. */
@@ -2722,6 +2733,9 @@ int main(void) {
         /* Answered indirect probes (1.7.0): the canned 7
          * answers ride as the counter gauge. */
         CHECK(strstr(preply, "pulse_indirect_answered_total 7\n") != NULL);
+        /* Unanswered indirect probes (1.8.0): the canned 8
+         * unanswered escalations ride as the counter gauge. */
+        CHECK(strstr(preply, "pulse_indirect_unanswered_total 8\n") != NULL);
         /* Membership gauges from the canned table: 3 alive, 1 dead. */
         CHECK(strstr(preply, "# TYPE pulse_members_alive gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_members_alive 3\n") != NULL);

@@ -345,6 +345,21 @@ int main(void) {
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_answered=2") != NULL);
 
+    /* Unanswered indirect probes (1.8.0): a direct probe this node
+     * escalated to indirect probes was never answered before the
+     * suspect timeout, so the peer was suspected. The counter
+     * starts at 0 and rides the METRICS line next to
+     * indirect_answered, one count per unanswered escalation. */
+    CHECK(m.indirect_unanswered == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_unanswered=0") != NULL);
+    metrics_note_indirect_unanswered(&m);
+    metrics_note_indirect_unanswered(&m);
+    metrics_note_indirect_unanswered(&m);
+    CHECK(m.indirect_unanswered == 3);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_unanswered=3") != NULL);
+
     printf("test_metrics: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

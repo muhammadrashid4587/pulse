@@ -131,6 +131,10 @@ void metrics_note_indirect_answered(pulse_metrics_t *m) {
     m->indirect_answered++;
 }
 
+void metrics_note_indirect_unanswered(pulse_metrics_t *m) {
+    m->indirect_unanswered++;
+}
+
 void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms) {
     if (rtt_ms < 0) return;
     m->rtt_samples++;
@@ -318,7 +322,7 @@ void metrics_format(const pulse_metrics_t *m, char *buf, size_t len) {
              "adaptive_fast_cycles=%lld suspect_refuted=%lld "
              "indirect_expired=%lld indirect_dropped=%lld "
              "indirect_forwarded=%lld indirect_requested=%lld "
-             "indirect_answered=%lld "
+             "indirect_answered=%lld indirect_unanswered=%lld "
              "detect_latency_ms %s hist=[%s] suspect_to_dead_ms %s "
              "refute_latency_ms %s probe_rtt_ms %s hist=[%s]",
              (long long)m->suspected, (long long)m->dead,
@@ -330,6 +334,7 @@ void metrics_format(const pulse_metrics_t *m, char *buf, size_t len) {
              (long long)m->indirect_dropped,
              (long long)m->indirect_forwarded,
              (long long)m->indirect_requested,
-             (long long)m->indirect_answered, detect, hist,
+             (long long)m->indirect_answered,
+             (long long)m->indirect_unanswered, detect, hist,
              suspect_dead, refute, rtt, rtthist);
 }
