@@ -174,6 +174,7 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -233,6 +234,11 @@ static int g_peers_empty = 0;
  * canned 17901 above: the real transitions are covered in
  * test_member.c and end to end in the integration tests. */
 static int g_full_table = 0;
+
+/* Suspect peer for the SNAPSHOT suspect_ms check (1.19.0): the
+ * canned table has no SUSPECT member, so this flips the
+ * peer-file peer to SUSPECT, suspected 2500 ms ago. */
+static int g_suspect_mode = 0;
 
 static void snapshot_full_table(member_table_t *out) {
     int64_t now = pulse_now_ms();
@@ -493,6 +499,10 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
          * full, so this member still gets a RELAY line and
          * Prometheus samples with forwarded 0. */
         m->relay_dropped = 5;
+        if (g_suspect_mode) {
+            m->state = MEMBER_SUSPECT;
+            m->state_since_ms = now - 2500;
+        }
     }
     m = member_add(out, "127.0.0.1:17902", &addr, 1);
     if (m) {
@@ -3464,12 +3474,15 @@ int main(void) {
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17999 1 ALIVE - self\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17901 1 ALIVE ") != NULL);
         /* Snapshot counters (1.15.0, RTT/detect 1.16.0,
-         * phi/probe-rate 1.17.0, per-kind traffic 1.18.0): the
+         * phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
+         * suspect-age/histories 1.19.0): the
          * canned seed peer carries its live phi (capped 30.00),
          * probe counts, window probe_rate 0.80, mean-RTT, flap,
-         * traffic totals, RTT histogram, last/worst RTT,
+         * traffic totals, RTT histogram, probe-rate history
+         * (latest/min/samples), last/worst RTT,
          * detection-latency and suspect-to-dead (last and
-         * mean/max/samples), per-kind traffic arrays, indirect
+         * mean/max/samples), phi history (latest/max/samples),
+         * per-kind traffic arrays, indirect
          * and relay counts after the source, in EVENT-log order;
          * the peer-file peer carries probes, its zero RTT (a real
          * answered sub-millisecond probe, not a fabricated zero)
@@ -3483,6 +3496,7 @@ int main(void) {
                            " flaps_10m=2 flap_count=2"
                            " traffic_sent=120 traffic_recv=118"
                            " rtt_hist=[2,1,1,0,0]"
+                           " probe_rate_hist=0.80 0.80 2"
                            " rtt_ms=3 rtt_max_ms=7"
                            " detect_ms=203 suspect_dead_ms=301"
                            " detect_mean_ms=225 detect_max_ms=300"
@@ -3490,6 +3504,7 @@ int main(void) {
                            " suspect_dead_mean_ms=301"
                            " suspect_dead_max_ms=302"
                            " suspect_dead_samples=2"
+                           " phi_hist=0.80 0.80 3"
                            " traffic_sent_kinds=[40,30,2,1,25,22]"
                            " traffic_recv_kinds=[38,28,1,1,24,26]"
                            " indirect_requested=6 indirect_answered=2"
@@ -3502,6 +3517,7 @@ int main(void) {
         CHECK(strstr(wbuf, " peer-file probes_sent=2 probes_answered=1"
                            " probe_rate=0.20"
                            " rtt_mean_ms=0 rtt_hist=[1,0,0,0,0]"
+                           " probe_rate_hist=0.20 0.20 2"
                            " rtt_ms=0 rtt_max_ms=0"
                            " indirect_requested=0 indirect_answered=0"
                            " indirect_unanswered=0 indirect_relayless=3"
@@ -4127,12 +4143,16 @@ int main(void) {
          * its suspect-to-dead duration with aggregates (1.16.0);
          * its frozen window probe_rate=0.00 rides too (1.17.0,
          * before the flaps, in EVENT-log order) even though its
-         * lifetime probe counts are 0; it was never locally
+         * lifetime probe counts are 0, and its frozen
+         * probe_rate_hist (1.19.0) rides after the flaps with
+         * no rtt_hist before it (no probe ever answered); it
+         * was never locally
          * suspected, so no probe counts, RTT or detect counters
          * — the suspect_dead group rides independently. */
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17902 1 DEAD - discovered"
                            " probe_rate=0.00"
                            " flaps_10m=1 flap_count=1"
+                           " probe_rate_hist=0.00 0.00 1"
                            " suspect_dead_ms=1000"
                            " suspect_dead_mean_ms=1000"
                            " suspect_dead_max_ms=1000"
@@ -4205,6 +4225,39 @@ int main(void) {
                    sizeof reply) > 0);
     CHECK(strcmp(reply,
                  "ERR invalid watch filter duplicate STATE\n") == 0);
+
+    /* SNAPSHOT suspect_ms (1.19.0): with the peer-file peer
+     * flipped SUSPECT 2500 ms ago, its snapshot line carries
+     * the live suspicion age after probe_rate, in EVENT-log
+     * order; the ALIVE seed peer and the DEAD member carry
+     * none — exactly one suspect_ms in the whole snapshot. */
+    g_suspect_mode = 1;
+    int susfd = watch_connect(18991);
+    CHECK(susfd >= 0);
+    if (susfd >= 0) {
+        const char *suscmd = "WATCH\n";
+        CHECK(send(susfd, suscmd, strlen(suscmd), 0) == (ssize_t)strlen(suscmd));
+        char susbuf[4096];
+        size_t suslen = 0;
+        susbuf[0] = '\0';
+        CHECK(watch_read_until(susfd, susbuf, sizeof susbuf, &suslen, "END\n",
+                               3000));
+        const char *sus = strstr(susbuf, "SNAPSHOT 127.0.0.1:17903 2 "
+                                       "SUSPECT ");
+        CHECK(sus != NULL);
+        const char *age = sus ? strstr(sus, " probe_rate=0.20"
+                                            " suspect_ms=") : NULL;
+        CHECK(age != NULL);
+        if (age) {
+            long ms = strtol(age + strlen(" probe_rate=0.20"
+                                          " suspect_ms="), NULL, 10);
+            CHECK(ms >= 2500 && ms < 10000);
+        }
+        CHECK(strstr(susbuf, "suspect_ms=") ==
+              (age ? age + strlen(" probe_rate=0.20 ") : NULL));
+        close(susfd);
+    }
+    g_suspect_mode = 0;
 
     shutdown(fd, SHUT_RDWR);
     close(fd);

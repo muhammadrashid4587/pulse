@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Integration test for snapshot counters (1.15.0, RTT/detect
-# 1.16.0, phi/probe-rate 1.17.0, per-kind traffic 1.18.0): a WATCH
+# 1.16.0, phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
+# suspect-age/histories 1.19.0): a WATCH
 # SNAPSHOT line carries the member's live counters as trailing
 # key=value fields after the source — phi (phi mode only),
 # probes_sent/probes_answered, probe_rate,
 # rtt_mean_ms, flaps_10m/flap_count, traffic_sent/traffic_recv
-# totals, rtt_hist, rtt_ms/rtt_max_ms, detect/suspect-dead last
-# and aggregates, traffic_sent_kinds/traffic_recv_kinds
+# totals, rtt_hist, probe_rate_hist (latest/min/samples),
+# rtt_ms/rtt_max_ms, detect/suspect-dead last
+# and aggregates, phi_hist (phi mode only),
+# traffic_sent_kinds/traffic_recv_kinds
 # (PING/ACK/PING_REQ/JOIN/GOSSIP/SYNC, summing to the totals),
 # indirect_*, relay_* and seed_rejoins, each
 # group only when it
@@ -17,7 +20,8 @@
 #     second of probing/gossip, a WATCH on node 1 snapshots the
 #     peer with probe counts (sent >= answered >= 1) and traffic
 #     totals (both >= 1), its live probe_rate in [0,1] with no
-#     phi= (phi-accrual off), and its live RTT (mean, histogram
+#     phi=/phi_hist/suspect_ms (phi-accrual off, peer ALIVE),
+#     its probe_rate_hist summary, and its live RTT (mean, histogram
 #     summing to probes_answered, last <= max; no detect fields,
 #     never suspected), while self's SNAPSHOT stays the plain
 #     PEERS shape with no counters at all.
@@ -84,7 +88,7 @@ else
 fi
 
 peer_line="$(grep -E '^SNAPSHOT 127\.0\.0\.1:17472 ' "$TMP/watch.out" | head -n 1)"
-if printf '%s' "$peer_line" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17472 1 ALIVE [0-9]+ peer-file probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=[0-9]+\.[0-9][0-9] rtt_mean_ms=[0-9]+( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] rtt_ms=[0-9]+ rtt_max_ms=[0-9]+( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( traffic_sent_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] traffic_recv_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\])?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+)?$'; then
+if printf '%s' "$peer_line" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17472 1 ALIVE [0-9]+ peer-file probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=[0-9]+\.[0-9][0-9]( suspect_ms=[0-9]+)? rtt_mean_ms=[0-9]+( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] probe_rate_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+ rtt_ms=[0-9]+ rtt_max_ms=[0-9]+( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( phi_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+)?( traffic_sent_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] traffic_recv_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\])?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+)?$'; then
     note ok "peer SNAPSHOT carries probe, RTT and traffic counters"
 else
     note fail "peer SNAPSHOT carries probe, RTT and traffic counters (got '$peer_line')"
@@ -99,15 +103,20 @@ rtt_last="$(printf '%s' "$peer_line" | sed -n 's/.* rtt_ms=\([0-9]*\).*/\1/p')"
 rtt_max="$(printf '%s' "$peer_line" | sed -n 's/.* rtt_max_ms=\([0-9]*\).*/\1/p')"
 rtt_hist="$(printf '%s' "$peer_line" | sed -n 's/.* rtt_hist=\[\([0-9,]*\)\].*/\1/p')"
 probe_rate="$(printf '%s' "$peer_line" | sed -n 's/.* probe_rate=\([0-9.]*\).*/\1/p')"
+prh_latest="$(printf '%s' "$peer_line" | sed -n 's/.* probe_rate_hist=\([0-9.]*\) [0-9.]* [0-9]*.*/\1/p')"
+prh_min="$(printf '%s' "$peer_line" | sed -n 's/.* probe_rate_hist=[0-9.]* \([0-9.]*\) [0-9]*.*/\1/p')"
+prh_samples="$(printf '%s' "$peer_line" | sed -n 's/.* probe_rate_hist=[0-9.]* [0-9.]* \([0-9]*\).*/\1/p')"
 sent_kinds="$(printf '%s' "$peer_line" | sed -n 's/.* traffic_sent_kinds=\[\([0-9,]*\)\].*/\1/p')"
 recv_kinds="$(printf '%s' "$peer_line" | sed -n 's/.* traffic_recv_kinds=\[\([0-9,]*\)\].*/\1/p')"
 if [ -n "$sent" ] && [ -n "$ans" ] && [ -n "$tsent" ] && [ -n "$trecv" ] \
    && [ -n "$rtt_mean" ] && [ -n "$rtt_last" ] && [ -n "$rtt_max" ] \
    && [ -n "$rtt_hist" ] && [ -n "$probe_rate" ] \
+   && [ -n "$prh_latest" ] && [ -n "$prh_min" ] \
+   && [ -n "$prh_samples" ] \
    && [ -n "$sent_kinds" ] && [ -n "$recv_kinds" ] \
-   && ! printf '%s' "$peer_line" | grep -q ' phi=\|detect_\|suspect_dead_' \
-   && python3 -c "exit(0 if int('$sent') >= int('$ans') >= 1 and int('$tsent') >= 1 and int('$trecv') >= 1 and sum(int(x) for x in '$rtt_hist'.split(',')) == int('$ans') and int('$rtt_mean') <= int('$rtt_max') and int('$rtt_last') <= int('$rtt_max') and 0.0 <= float('$probe_rate') <= 1.0 and len('$sent_kinds'.split(',')) == 6 and len('$recv_kinds'.split(',')) == 6 and sum(int(x) for x in '$sent_kinds'.split(',')) == int('$tsent') and sum(int(x) for x in '$recv_kinds'.split(',')) == int('$trecv') else 1)" 2>/dev/null; then
-    note ok "snapshot counters are sane: $sent/$ans probes rate $probe_rate, $tsent/$trecv traffic kinds [$sent_kinds]/[$recv_kinds], rtt mean/last/max $rtt_mean/$rtt_last/$rtt_max hist [$rtt_hist]"
+   && ! printf '%s' "$peer_line" | grep -q ' phi=\|phi_hist=\|suspect_ms=\|detect_\|suspect_dead_' \
+   && python3 -c "exit(0 if int('$sent') >= int('$ans') >= 1 and int('$tsent') >= 1 and int('$trecv') >= 1 and sum(int(x) for x in '$rtt_hist'.split(',')) == int('$ans') and int('$rtt_mean') <= int('$rtt_max') and int('$rtt_last') <= int('$rtt_max') and 0.0 <= float('$probe_rate') <= 1.0 and 0.0 <= float('$prh_min') <= float('$prh_latest') <= 1.0 and int('$prh_samples') >= 1 and len('$sent_kinds'.split(',')) == 6 and len('$recv_kinds'.split(',')) == 6 and sum(int(x) for x in '$sent_kinds'.split(',')) == int('$tsent') and sum(int(x) for x in '$recv_kinds'.split(',')) == int('$trecv') else 1)" 2>/dev/null; then
+    note ok "snapshot counters are sane: $sent/$ans probes rate $probe_rate hist $prh_latest/$prh_min/$prh_samples, $tsent/$trecv traffic kinds [$sent_kinds]/[$recv_kinds], rtt mean/last/max $rtt_mean/$rtt_last/$rtt_max hist [$rtt_hist]"
 else
     note fail "snapshot counters are sane (sent '$sent' ans '$ans' tsent '$tsent' trecv '$trecv' rtt '$rtt_mean/$rtt_last/$rtt_max' hist '$rtt_hist' line '$peer_line')"
 fi

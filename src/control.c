@@ -430,14 +430,15 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
 }
 
 /* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0, phi/probe-rate
- * 1.17.0, per-kind traffic 1.18.0): the PEERS shape
+ * 1.17.0, per-kind traffic 1.18.0, suspect-age/histories
+ * 1.19.0): the PEERS shape
  * plus the member's live counters as trailing key=value fields,
  * in the same order and under the same names the WATCH EVENT log
- * freezes them (phi, probes, probe rate, mean RTT, flaps,
- * traffic totals, RTT
- * histogram, last/worst RTT, detection latency and its
- * aggregates, suspect-to-dead and its aggregates, per-kind
- * traffic, indirect, relay, seed re-JOINs), so a watcher
+ * freezes them (phi, probes, probe rate, suspicion age, mean
+ * RTT, flaps, traffic totals, RTT histogram, probe-rate
+ * history, last/worst RTT, detection latency and its
+ * aggregates, suspect-to-dead and its aggregates, phi history,
+ * per-kind traffic, indirect, relay, seed re-JOINs), so a watcher
  * connecting mid-incident
  * sees the counts behind the current table without a second
  * METRICS or JSON poll whose values have already moved on. A
@@ -448,7 +449,15 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * frozen threshold crossing), probes only for a member this
  * node has probed, probe_rate only once a probe is in the
  * recent window (member_probe_rate >= 0, the JSON gate; a DEAD
- * member keeps its frozen window rate, 0.00 included), RTT only after
+ * member keeps its frozen window rate, 0.00 included),
+ * suspect_ms only while SUSPECT — the live suspicion age
+ * (member_suspect_age_ms, the JSON/METRICS rule), where the
+ * EVENT log's suspect_ms is the refute latency frozen at a
+ * REVIVED — probe_rate_hist (latest/min/samples, the RATEHIST
+ * summary) only after a probe cycle sampled the rate, a DEAD
+ * member keeping its frozen history, phi_hist
+ * (latest/max/samples, the PHIHIST summary) under the phi gate
+ * plus at least one sample, RTT only after
  * an answered probe, flaps only after a completed cycle, traffic
  * totals and per-kind traffic (PING, ACK, PING_REQ, JOIN, GOSSIP,
  * SYNC order, the EVENT log's traffic_sent_kinds/
@@ -489,6 +498,9 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)m->probes_answered);
     if (member_probe_rate(m) >= 0)
         APPEND_COUNTERS(" probe_rate=%.2f", member_probe_rate(m));
+    if (member_suspect_age_ms(m, now) >= 0)
+        APPEND_COUNTERS(" suspect_ms=%lld",
+                        (long long)member_suspect_age_ms(m, now));
     if (m->rtt_samples > 0)
         APPEND_COUNTERS(" rtt_mean_ms=%lld",
                         (long long)member_rtt_mean_ms(m));
@@ -507,10 +519,19 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)m->rtt_hist[2],
                         (long long)m->rtt_hist[3],
                         (long long)m->rtt_hist[4]);
+    }
+    {
+        double latest, mn;
+        int n;
+        member_probe_rate_history_stats(m, &latest, &mn, &n);
+        if (n > 0)
+            APPEND_COUNTERS(" probe_rate_hist=%.2f %.2f %d",
+                            latest, mn, n);
+    }
+    if (m->rtt_samples > 0)
         APPEND_COUNTERS(" rtt_ms=%lld rtt_max_ms=%lld",
                         (long long)m->rtt_ms,
                         (long long)member_rtt_max_ms(m));
-    }
     if (m->detect_samples > 0)
         APPEND_COUNTERS(" detect_ms=%lld",
                         (long long)m->detect_last_ms);
@@ -530,6 +551,14 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)member_suspect_dead_mean_ms(m),
                         (long long)m->suspect_dead_max_ms,
                         (long long)m->suspect_dead_samples);
+    if (hooks->phi_enabled && hooks->phi_enabled(hooks->ctx) &&
+        m->phi.have_last && m->phi.count >= PULSE_PHI_MIN_SAMPLES) {
+        double latest, mx;
+        int n;
+        phi_history_stats(&m->phi, &latest, &mx, &n);
+        if (n > 0)
+            APPEND_COUNTERS(" phi_hist=%.2f %.2f %d", latest, mx, n);
+    }
     if (member_traffic_total(m) > 0) {
         APPEND_COUNTERS(" traffic_sent_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
                         (long long)m->traffic_sent[0],
