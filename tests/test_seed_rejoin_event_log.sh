@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Integration test for seed-rejoin count in the event log
+# (1.14.0): seed_rejoins_by_seed (0.54.0) says how many
+# re-JOINs this node has sent each seed live, but a replayed
+# JOINED for a late seed could not say how many retries the
+# merge took. The per-seed count now rides frozen as trailing
+# " seed_rejoins=<n>" on every WATCH EVENT line whose member
+# is a seed this node has re-joined, and in the persisted
+# <data-dir>/events file.
+#  1. Node 2 starts with its seed (node 1) down, suspects,
+#     deads and GCs it, and re-JOINs it (REJOIN).
+#  2. Node 1 comes up; the cluster heals (alive=2).
+#  3. The JOINED/REVIVED event for the seed, replayed via
+#     WATCH FROM 0, carries seed_rejoins >= 1, agreeing with
+#     the live seed_rejoins_by_seed count; the persisted file
+#     carries the same field; self carries none.
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/pulse-node"
+CTL="$ROOT/pulse-ctl"
+TMP="$(mktemp -d "$HOME/tmp/pulse-seed-rejoin-event-log-test.XXXXXX")"
+PASS=0
+FAIL=0
+
+cleanup() {
+    [ -f "$TMP/watch.pid" ] && kill "$(cat "$TMP/watch.pid")" 2>/dev/null
+    for f in "$TMP"/*.pid; do
+        [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+    done
+    sleep 0.2
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+note() {
+    if [ "$1" = "ok" ]; then PASS=$((PASS + 1)); echo "ok - $2";
+    else FAIL=$((FAIL + 1)); echo "FAIL - $2"; fi
+}
+
+wait_for() {
+    local log="$1" pat="$2" timeout="$3" i
+    for i in $(seq 1 $((timeout * 5))); do
+        if grep -Eq "$pat" "$log" 2>/dev/null; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+
+mkdir -p "$TMP/n1" "$TMP/n2"
+# Ports 17963 (seed) / 17964 (node under test), control 18964.
+(cd "$TMP/n2" && exec "$BIN" --port 17964 --seed 127.0.0.1:17963 --control-port 18964 --dead-retention 2 > "$TMP/n2.log" 2>&1 & echo $! > "$TMP/n2.pid")
+
+if wait_for "$TMP/n2.log" "GC 127.0.0.1:17963" 10; then
+    note ok "node 2 GCs its down seed"
+else
+    note fail "node 2 GCs its down seed"; tail -5 "$TMP/n2.log"
+fi
+
+(cd "$TMP/n1" && exec "$BIN" --port 17963 --dead-retention 2 > "$TMP/n1.log" 2>&1 & echo $! > "$TMP/n1.pid")
+
+if wait_for "$TMP/n2.log" "REJOIN 127.0.0.1:17963" 15 \
+   && wait_for "$TMP/n2.log" "STATUS alive=2" 10; then
+    note ok "late seed merges via re-JOIN (alive=2)"
+else
+    note fail "late seed merges via re-JOIN (alive=2)"; tail -5 "$TMP/n2.log"
+fi
+sleep 1
+
+metrics="$("$CTL" 127.0.0.1:18964 METRICS 2>/dev/null)"
+live="$(echo "$metrics" | sed -n 's/.*seed_rejoins_by_seed=127\.0\.0\.1:17963=\([0-9]*\).*/\1/p')"
+
+(timeout 30 stdbuf -o0 -e0 "$CTL" 127.0.0.1:18964 WATCH FROM 0 > "$TMP/watch.out" 2>&1 & echo $! > "$TMP/watch.pid")
+if wait_for "$TMP/watch.out" '^EVENT [0-9]+ (JOINED|REVIVED) 127\.0\.0\.1:17963 .* seed_rejoins=[1-9][0-9]*$' 10; then
+    note ok "replayed seed JOINED/REVIVED carries seed_rejoins"
+else
+    note fail "replayed seed JOINED/REVIVED carries seed_rejoins"
+    grep '^EVENT' "$TMP/watch.out" 2>/dev/null | tail -5
+fi
+
+frozen="$(grep -E '^EVENT [0-9]+ (JOINED|REVIVED) 127\.0\.0\.1:17963 ' "$TMP/watch.out" | tail -1 | sed -n 's/.* seed_rejoins=\([0-9]*\)$/\1/p')"
+if [ -n "$frozen" ] && [ -n "$live" ] && [ "$frozen" -ge 1 ] && [ "$frozen" -le "$live" ]; then
+    note ok "frozen seed_rejoins=$frozen agrees with live count $live"
+else
+    note fail "frozen seed_rejoins='${frozen}' live='${live}'"
+fi
+
+if grep -Eq " (JOINED|REVIVED) 127.0.0.1:17963 [0-9]+ [0-9]+ .* seed_rejoins=[1-9][0-9]*\$" "$TMP/n2/events"; then
+    note ok "persisted events file carries seed_rejoins"
+else
+    note fail "persisted events file carries seed_rejoins"
+    grep '17963' "$TMP/n2/events" 2>/dev/null | tail -3
+fi
+
+if grep '^EVENT.*127.0.0.1:17964 ' "$TMP/watch.out" | grep -q 'seed_rejoins='; then
+    note fail "self carries no seed_rejoins"
+else
+    note ok "self carries no seed_rejoins"
+fi
+
+echo "test_seed_rejoin_event_log: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

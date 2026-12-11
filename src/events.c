@@ -182,7 +182,8 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t indirect_relayless,
                        int64_t relay_forwarded,
                        int64_t relay_expired,
-                       int64_t relay_dropped) {
+                       int64_t relay_dropped,
+                       int64_t seed_rejoins) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -273,6 +274,7 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->relay_forwarded = relay_forwarded;
     slot->relay_expired = relay_expired;
     slot->relay_dropped = relay_dropped;
+    slot->seed_rejoins = seed_rejoins;
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
 }
@@ -929,6 +931,73 @@ uint64_t pulse_event_record_relay(pulse_event_log_t *log,
                                      int64_t relay_forwarded,
                                      int64_t relay_expired,
                                      int64_t relay_dropped) {
+    return pulse_event_record_seed_rejoin(
+        log, type, id, incarnation, unix_ts, phi, last_seen_ms,
+        probes_sent, probes_answered, probe_rate, suspect_ms,
+        rtt_mean_ms, flaps_10m, flap_count, traffic_sent,
+        traffic_recv, rtt_hist, probe_rate_hist_latest,
+        probe_rate_hist_min, probe_rate_hist_samples,
+        last_gossip_ms, rtt_ms, rtt_max_ms, detect_ms,
+        suspect_dead_ms, phi_hist_latest, phi_hist_max,
+        phi_hist_samples, traffic_sent_kinds, traffic_recv_kinds,
+        phi_hist_list_ms, phi_hist_list_phi, phi_hist_list_count,
+        detect_mean_ms, detect_max_ms, detect_samples,
+        suspect_dead_mean_ms, suspect_dead_max_ms,
+        suspect_dead_samples, source, meta, meta_count,
+        indirect_requested, indirect_answered,
+        indirect_unanswered, indirect_relayless,
+        relay_forwarded, relay_expired, relay_dropped, -1);
+}
+
+uint64_t pulse_event_record_seed_rejoin(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples,
+                                     const int64_t *traffic_sent_kinds,
+                                     const int64_t *traffic_recv_kinds,
+                                     const int64_t *phi_hist_list_ms,
+                                     const double *phi_hist_list_phi,
+                                     int64_t phi_hist_list_count,
+                                     int64_t detect_mean_ms,
+                                     int64_t detect_max_ms,
+                                     int64_t detect_samples,
+                                     int64_t suspect_dead_mean_ms,
+                                     int64_t suspect_dead_max_ms,
+                                     int64_t suspect_dead_samples,
+                                     const char *source,
+                                     const meta_kv_t *meta,
+                                     int meta_count,
+                                     int64_t indirect_requested,
+                                     int64_t indirect_answered,
+                                     int64_t indirect_unanswered,
+                                     int64_t indirect_relayless,
+                                     int64_t relay_forwarded,
+                                     int64_t relay_expired,
+                                     int64_t relay_dropped,
+                                     int64_t seed_rejoins) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -947,7 +1016,8 @@ uint64_t pulse_event_record_relay(pulse_event_log_t *log,
                phi_hist_list_count, source, meta, meta_count,
                indirect_requested, indirect_answered,
                indirect_unanswered, indirect_relayless,
-               relay_forwarded, relay_expired, relay_dropped);
+               relay_forwarded, relay_expired, relay_dropped,
+               seed_rejoins);
     /* A waiter may be waiting for exactly this event; a broadcast
      * wakes it, and it re-checks under the lock. */
     pthread_cond_broadcast(&log->cond);
@@ -1233,6 +1303,9 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
                     (long long)held[i].relay_forwarded,
                     (long long)held[i].relay_expired,
                     (long long)held[i].relay_dropped);
+        if (held[i].seed_rejoins >= 0)
+            fprintf(f, " seed_rejoins=%lld",
+                    (long long)held[i].seed_rejoins);
         fputc('\n', f);
     }
     free(held);
@@ -1745,6 +1818,15 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             if (rel_at &&
                 (size_t)(rel_at - (meta_at + 6)) < vlen)
                 vlen = (size_t)(rel_at - (meta_at + 6));
+            /* The seed-rejoin count (1.14.0) rides after the
+             * meta too — after the relay counters when present,
+             * directly after the meta when they are not — so
+             * the meta value stops before it as well. */
+            const char *sr_at =
+                strstr(meta_at + 6, " seed_rejoins=");
+            if (sr_at &&
+                (size_t)(sr_at - (meta_at + 6)) < vlen)
+                vlen = (size_t)(sr_at - (meta_at + 6));
             while (vlen > 0 &&
                    (meta_at[6 + vlen - 1] == '\n' ||
                     meta_at[6 + vlen - 1] == '\r' ||
@@ -1828,6 +1910,20 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
             if (sscanf(rel_drop_at + 15, "%lld", &v) == 1)
                 relay_dropped = (int64_t)v;
         }
+        /* An event whose member is a seed this node has
+         * re-joined carries a trailing seed-rejoin count
+         * (1.14.0) — after the relay counters when they are
+         * present. Parsed independently like the other
+         * trailing fields, so a line without it — written
+         * before 1.14.0, or any event whose member is not a
+         * re-joined seed — loads with it -1. */
+        int64_t seed_rejoins = -1;
+        const char *sr_at2 = strstr(line, " seed_rejoins=");
+        if (sr_at2) {
+            long long v;
+            if (sscanf(sr_at2 + 14, "%lld", &v) == 1)
+                seed_rejoins = (int64_t)v;
+        }
         if (seq == 0) continue;
         pulse_event_type_t type;
         if (pulse_event_type_parse(type_name, &type) != 0) continue;
@@ -1856,7 +1952,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        event_meta_count, indirect_requested,
                        indirect_answered, indirect_unanswered,
                        indirect_relayless, relay_forwarded,
-                       relay_expired, relay_dropped);
+                       relay_expired, relay_dropped, seed_rejoins);
             log->next_seq = seq + 1;
             loaded++;
         }

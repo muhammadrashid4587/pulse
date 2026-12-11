@@ -596,6 +596,25 @@ typedef struct {
     int64_t relay_forwarded;
     int64_t relay_expired;
     int64_t relay_dropped;
+    /* Seed-rejoin count at record time (1.14.0): how many
+     * re-JOINs this node had sent the member when the event was
+     * recorded, when the member is a seed this node has
+     * re-joined at least once — the same per-seed count
+     * METRICS/JSON report in seed_rejoins_by_seed (0.54.0),
+     * frozen at the event instead of recomputed at replay
+     * time, so a replayed JOINED/REVIVED for a late seed still
+     * shows how many retries it took to merge, and a DEAD for
+     * a seed that died again shows the retries already spent
+     * on it. The count lives in the metrics ledger, not the
+     * member table, so it rides even on an event recorded
+     * after the seed was GC'd from the table. -1 for self, a
+     * member that is not a re-joined seed, or a seed never
+     * re-joined: an absent value, never a fabricated zero. A
+     * WATCH consumer reads it as trailing " seed_rejoins=<n>"
+     * on the EVENT line, after the relay counters when they
+     * are present, and the persisted log carries the same
+     * trailing field. */
+    int64_t seed_rejoins;
 } pulse_event_t;
 
 typedef struct {
@@ -1387,6 +1406,65 @@ uint64_t pulse_event_record_relay(pulse_event_log_t *log,
                                   int64_t relay_expired,
                                   int64_t relay_dropped);
 
+/* The same, carrying the seed-rejoin count at record time
+ * (1.14.0) in addition to everything pulse_event_record_relay
+ * carries: the caller passes how many re-JOINs it had sent the
+ * member — a seed it has re-joined at least once, the same
+ * per-seed count METRICS/JSON report in seed_rejoins_by_seed
+ * (0.54.0) — or -1 for self, a member that is not a re-joined
+ * seed, or a seed never re-joined. The count is frozen at the
+ * event: a replayed JOINED for a late seed still shows how
+ * many retries the merge took. */
+uint64_t pulse_event_record_seed_rejoin(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -1480,7 +1558,11 @@ uint64_t pulse_event_record_relay(pulse_event_log_t *log,
  * relay_dropped=<n>" on an event whose member has any relay
  * count — 1.13.0, after the indirect counters when they are
  * present: the per-member relay counters at record time, the
- * same three counts JSON reports per member,
+ * same three counts JSON reports per member — and trailing
+ * " seed_rejoins=<n>" on an event whose member is a seed this
+ * node has re-joined — 1.14.0, after the relay counters when
+ * they are present: the per-seed re-JOIN count at record
+ * time, the same count seed_rejoins_by_seed reports,
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -1582,7 +1664,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * event whose member nobody asked this node to relay about —
  * loads with all three -1; the meta value stops before them
  * too, so a line carrying meta and relay counters with no
- * indirect quad still parses its annotations whole. */
+ * indirect quad still parses its annotations whole. A line
+ * without the trailing seed-rejoin count — written before
+ * 1.14.0, or any event whose member is not a re-joined seed —
+ * loads with it -1; the meta value stops before it too. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

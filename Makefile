@@ -129,6 +129,7 @@ test: pulse-node pulse-ctl test_member test_phi test_secret test_ipv6 test_gossi
 	bash tests/test_indirect_event_log.sh
 	bash tests/test_indirect_relay_member.sh
 	bash tests/test_indirect_relay_event_log.sh
+	bash tests/test_seed_rejoin_event_log.sh
 	bash tests/test_detect_latency.sh
 	bash tests/test_detect_event_log.sh
 	bash tests/test_detect_stats_event_log.sh

@@ -4007,7 +4007,13 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * indirect counters when they are present, frozen
              * at the event; self and a member nobody asked
              * this node to relay about carry none, never a
-             * fabricated zero. */
+             * fabricated zero. Seed-rejoin count (1.14.0): an
+             * event whose member is a seed this node has
+             * re-joined carries the per-seed re-JOIN count as
+             * trailing " seed_rejoins=<n>" after the relay
+             * counters when they are present, frozen at the
+             * event; self and a member that is not a re-joined
+             * seed carry none, never a fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -4207,6 +4213,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          (long long)ev.relay_forwarded,
                          (long long)ev.relay_expired,
                          (long long)ev.relay_dropped);
+                used = strlen(line);
+            }
+            if (ev.seed_rejoins >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " seed_rejoins=%lld",
+                         (long long)ev.seed_rejoins);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

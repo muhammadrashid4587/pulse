@@ -1155,7 +1155,7 @@ static void test_event_log(void) {
                               8.10, 6.20, 7.42};
         meta_kv_t sm_meta[2] = {{"role", "api"},
                                 {"zone", "us-east-1"}};
-        pulse_event_record_relay(&saved, PULSE_EVENT_FLAP,
+        pulse_event_record_seed_rejoin(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1165,7 +1165,7 @@ static void test_event_log(void) {
                                        list_ms, list_phi, 9,
                                        225, 300, 2, 301, 302, 2,
                                        "seed", sm_meta, 2,
-                                       8, 1, 2, 1, 5, 2, 1);
+                                       8, 1, 2, 1, 5, 2, 1, 7);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1472,6 +1472,10 @@ static void test_event_log(void) {
     CHECK(ev.relay_forwarded == 5);
     CHECK(ev.relay_expired == 2);
     CHECK(ev.relay_dropped == 1);
+    /* The seed-rejoin count recorded with the completion
+     * comes back with it (1.14.0): 7 re-JOINs sent to the
+     * seed by the time the flap completed. */
+    CHECK(ev.seed_rejoins == 7);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -1878,6 +1882,9 @@ static void test_event_log(void) {
     CHECK(ev.relay_forwarded == -1);
     CHECK(ev.relay_expired == -1);
     CHECK(ev.relay_dropped == -1);
+    /* A line without the seed-rejoin count — the pre-1.14.0
+     * format — loads with it -1, so an old log still loads. */
+    CHECK(ev.seed_rejoins == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);

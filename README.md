@@ -4734,6 +4734,39 @@ counters through save/load, and old-format lines loading with
 none — and end to end in
 `tests/test_indirect_relay_event_log.sh`.
 
+## Seed-rejoin count in the event log
+
+Since 1.14.0 the per-seed re-JOIN count is also frozen onto
+every `WATCH` `EVENT` line whose member is a seed this node
+has re-joined at least once — trailing ` seed_rejoins=<n>`
+after the relay counters when they are present — and into
+the persisted `<data-dir>/events` file: a replayed `JOINED`
+for a late seed still shows how many retries the merge took,
+and a `DEAD` for a seed that died again shows the retries
+already spent on it, since the value is read off the metrics
+ledger at record time — later re-JOINs cannot rewrite what
+an earlier event saw. The count lives in the ledger, not the
+member table, so it rides even on an event recorded after
+the seed was garbage-collected. Self, a member that is not a
+re-joined seed, and a seed never re-joined carry no field,
+never a fabricated zero. Old lines without the field still
+load with none, and the `meta` value now stops before it as
+well as before the indirect and relay counters, so a line
+carrying meta and the count with neither counter set still
+parses its annotations whole.
+
+Measured Dec 11, 2026, loopback on this machine, in
+`tests/test_seed_rejoin_event_log.sh`: a node whose seed was
+down at startup GC'd the seed, re-JOINed it once it came up,
+and replayed a `JOINED` carrying `seed_rejoins=1`, agreeing
+with the live `seed_rejoins_by_seed` count, with the
+persisted events file carrying the same field and self
+carrying none. The count is covered at the unit level in
+`tests/test_control.c` — a `FLAP` line round-tripping with
+7 after its relay counters through save/load, and
+old-format lines loading with none — and end to end in
+`tests/test_seed_rejoin_event_log.sh`.
+
 ## Tests
 
 ```sh
@@ -5687,3 +5720,4 @@ Done in 0.50.0.
 - ~~Indirect counters in the event log: the per-member indirect counters (1.10.0) say how this node's escalations about each peer resolved live, but a replayed `SUSPECTED` could not say how many escalations about the peer had already failed when the suspicion fired; the same four counts now ride frozen on every `WATCH` `EVENT` line whose member has any indirect count — trailing ` indirect_requested=<n> indirect_answered=<n> indirect_unanswered=<n> indirect_relayless=<n>` after the ` meta` field when it is present — and in the persisted `<data-dir>/events` file, a relay-less-only member carrying requested 0, self and a member never escalated about or already gone from the table carrying none, never a fabricated zero, and no event carrying them in phi-accrual mode since phi mode never escalates; old lines without the fields still load with none, the `meta` value stops before them so a line carrying both parses its annotations whole, and the `$`-anchored `EVENT`-line regexes in the shell tests were widened to tolerate the optional quad, as in 0.99.0; covered by unit tests in `tests/test_control.c` for a `FLAP` line round-tripping with 8/1/2/1 after its meta and old-format lines loading with none, and an integration test in `tests/test_indirect_event_log.sh` that seeds a lone node with only a dead target and replays a `SUSPECTED` carrying `0 0 0 1` and a `DEAD` carrying `0 0 0 4`, with the persisted file agreeing and self carrying no fields; 1.11.0, the eleventh minor after 1.0.0 closed the roadmap — the indirect ledger frozen into the event log, not a patch.~~ Done in 1.11.0.
 - ~~Per-member relay counters: the 1.10.0 split closed the requester-side ledger per peer, but the relay side (expired 1.3.0, dropped 1.4.0, forwarded 1.5.0) was still global, so a relay whose 32 slots kept filling with probes about one dead target — shedding every other peer's PING_REQs — looked exactly like a relay under even load; the same three counts now ride per target member — one `RELAY <id> <forwarded> <expired> <dropped>` line per member with any relay count in `METRICS` after the `INDIRECT` lines, the three `relay_*` fields per member in `JSON` right after `indirect_relayless` (always numbers, 0 for self and a peer nobody asked this node to relay about), and labelled `pulse_member_relay_*_total` counters in `PROMETHEUS` — forwarded plus expired plus dropped every PING_REQ about that peer that resolved here, a dropped-only member still getting its line and samples with forwarded 0, and a DEAD member keeping its counts until GC; the member sum can trail the global total by counts whose target was never in the table or was GC'd before resolution, relaying runs in both modes so the counters move in phi-accrual mode too, and detection latency is unchanged; covered by unit tests in `tests/test_member.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_relay_member.sh` that blasts 40 PING_REQs about a seeded dead target at a node and reads a `RELAY` line of `0 32 8`, expired and dropped exactly equal to the globals in the same reply, with no line for self and `JSON` / `PROMETHEUS` agreeing; 1.12.0, the twelfth minor after 1.0.0 closed the roadmap — the per-member split of the relay ledger, not a patch.~~ Done in 1.12.0.
 - ~~Relay counters in the event log: the per-member relay counters (1.12.0) say how this node's relaying about each peer resolved live, but a replayed `DEAD` could not say how much relay load the peer's silence had already shed here when the death was recorded; the same three counts now ride frozen on every `WATCH` `EVENT` line whose member has any relay count — trailing ` relay_forwarded=<n> relay_expired=<n> relay_dropped=<n>` after the indirect counters when they are present — and in the persisted `<data-dir>/events` file, a dropped-only member carrying forwarded 0, self and a member nobody asked this node to relay about or already gone from the table carrying none, never a fabricated zero, and relaying running in both modes so the fields can ride an event in phi-accrual mode too; old lines without the fields still load with none, the `meta` value stops before them as well as before the indirect counters so a line carrying both parses its annotations whole, and the `$`-anchored `EVENT`-line regexes in the shell tests were widened to tolerate the optional triple, as in 1.11.0; covered by unit tests in `tests/test_control.c` for a `FLAP` line round-tripping with 5/2/1 after its indirect counters and old-format lines loading with none, and an integration test in `tests/test_indirect_relay_event_log.sh` that blasts 40 `PING_REQ`s about a seeded dead target at a node and replays a `DEAD` carrying `0 32 8`, with the persisted file agreeing and self carrying no fields; 1.13.0, the thirteenth minor after 1.0.0 closed the roadmap — the relay ledger frozen into the event log, not a patch.~~ Done in 1.13.0.
+- ~~Seed-rejoin count in the event log: `seed_rejoins_by_seed` (0.54.0) says how many re-JOINs this node has sent each seed live, but a replayed `JOINED` for a late seed could not say how many retries the merge took; the per-seed count now rides frozen on every `WATCH` `EVENT` line whose member is a seed this node has re-joined — trailing ` seed_rejoins=<n>` after the relay counters when they are present — and in the persisted `<data-dir>/events` file, read off the metrics ledger at record time so it rides even after the seed was GC'd from the table, self and a member that is not a re-joined seed or a seed never re-joined carrying none, never a fabricated zero; old lines without the field still load with none, and the `meta` value stops before it as well as before the indirect and relay counters; covered by unit tests in `tests/test_control.c` for a `FLAP` line round-tripping with 7 after its relay counters and old-format lines loading with none, and an integration test in `tests/test_seed_rejoin_event_log.sh` where a late seed merges after one re-JOIN and the replayed `JOINED` carries `seed_rejoins=1` agreeing with the live count, with the persisted file agreeing and self carrying no field; 1.14.0, the fourteenth minor after 1.0.0 closed the roadmap — the seed-rejoin ledger frozen into the event log, not a patch.~~ Done in 1.14.0.

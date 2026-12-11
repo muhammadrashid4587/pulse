@@ -613,6 +613,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     int64_t relay_forwarded = -1;
     int64_t relay_expired = -1;
     int64_t relay_dropped = -1;
+    /* Seed-rejoin count at record time (1.14.0): the per-seed
+     * re-JOIN count METRICS/JSON report in
+     * seed_rejoins_by_seed (0.54.0), frozen on every event
+     * whose member is a seed this node has re-joined at least
+     * once. It lives in the metrics ledger, not the member
+     * table, so it rides even after the seed was GC'd. Self
+     * and a member that is not a re-joined seed, or a seed
+     * never re-joined, has none: -1, never a fabricated
+     * zero. */
+    int64_t seed_rejoins = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -931,6 +941,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 relay_dropped = m->relay_dropped;
             }
         }
+        /* Every event (1.14.0): the seed-rejoin count is
+         * frozen whatever the event type and whether or not
+         * the seed is still in the table — the ledger entry
+         * outlives a GC'd seed, so its DROPPED and its later
+         * JOINED both say how many retries were spent. */
+        {
+            const pulse_seed_rejoin_entry_t *sr =
+                metrics_seed_rejoin_entry(&g_metrics, id);
+            if (sr && sr->count > 0) seed_rejoins = sr->count;
+        }
         pthread_mutex_unlock(&g_lock);
     }
     if (strcmp(id, g_self_id) == 0) {
@@ -949,7 +969,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_relay(
+    uint64_t seq = pulse_event_record_seed_rejoin(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -966,7 +986,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         event_meta_count >= 0 ? event_meta : NULL,
         event_meta_count, indirect_requested, indirect_answered,
         indirect_unanswered, indirect_relayless, relay_forwarded,
-        relay_expired, relay_dropped);
+        relay_expired, relay_dropped, seed_rejoins);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1180,6 +1200,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     (long long)relay_forwarded,
                     (long long)relay_expired,
                     (long long)relay_dropped);
+        if (seed_rejoins >= 0)
+            fprintf(f, " seed_rejoins=%lld",
+                    (long long)seed_rejoins);
         fputc('\n', f);
         fclose(f);
     }
