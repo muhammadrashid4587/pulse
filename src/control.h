@@ -647,7 +647,10 @@
  *       the member's live counters as trailing key=value fields
  *       (1.15.0: probes_sent/probes_answered, flaps_10m/
  *       flap_count, traffic_sent/traffic_recv totals,
- *       indirect_*, relay_* and seed_rejoins, each group only
+ *       indirect_*, relay_* and seed_rejoins; 1.16.0 adds
+ *       rtt_mean_ms, rtt_hist, rtt_ms/rtt_max_ms, detect_ms/
+ *       suspect_dead_ms and their mean/max/samples aggregates,
+ *       in EVENT-log order, each group only
  *       when it has something to report, never a fabricated
  *       zero, self carrying none — the same names and order the
  *       EVENT log freezes them in) — then

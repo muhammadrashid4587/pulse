@@ -429,21 +429,30 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
              source);
 }
 
-/* One SNAPSHOT line (1.15.0): the PEERS shape plus the member's
- * live counters as trailing key=value fields, in the same order
- * and under the same names the WATCH EVENT log freezes them
- * (probes, flaps, traffic totals, indirect, relay, seed
- * re-JOINs), so a watcher connecting mid-incident sees the
- * counts behind the current table without a second METRICS or
- * JSON poll whose values have already moved on. A counter group
- * rides only when it has something to report — probes only for
- * a member this node has probed, flaps only after a completed
- * cycle, traffic only after any datagram, indirect/relay only
- * after any such count, seed_rejoins only for a seed this node
- * has re-joined — never a fabricated zero, and self carries
- * none. PEERS keeps the plain shape: only the snapshot, taken
- * once at stream open, carries counters. metrics may be NULL
- * (no metrics hook), in which case seed_rejoins is omitted. */
+/* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0): the PEERS shape
+ * plus the member's live counters as trailing key=value fields,
+ * in the same order and under the same names the WATCH EVENT log
+ * freezes them (probes, mean RTT, flaps, traffic totals, RTT
+ * histogram, last/worst RTT, detection latency and its
+ * aggregates, suspect-to-dead and its aggregates, indirect,
+ * relay, seed re-JOINs), so a watcher connecting mid-incident
+ * sees the counts behind the current table without a second
+ * METRICS or JSON poll whose values have already moved on. A
+ * counter group rides only when it has something to report —
+ * probes only for a member this node has probed, RTT only after
+ * an answered probe, flaps only after a completed cycle, traffic
+ * only after any datagram, detect only after a locally measured
+ * suspicion, suspect_dead only after a locally swept death,
+ * indirect/relay only after any such count, seed_rejoins only
+ * for a seed this node has re-joined — never a fabricated zero,
+ * and self carries none. The detect and suspect_dead groups are
+ * independent, like the EVENT log's: a peer suspected but not
+ * yet swept dead carries detect fields and no suspect_dead
+ * fields, and a gossip-suspected peer swept dead here carries
+ * the reverse. PEERS keeps the plain shape: only the snapshot,
+ * taken once at stream open, carries counters. metrics may be
+ * NULL (no metrics hook), in which case seed_rejoins is
+ * omitted. */
 static void format_snapshot_line(char *line, size_t cap,
                                  const member_t *m,
                                  const control_hooks_t *hooks,
@@ -461,6 +470,9 @@ static void format_snapshot_line(char *line, size_t cap,
         APPEND_COUNTERS(" probes_sent=%lld probes_answered=%lld",
                         (long long)m->probes_sent,
                         (long long)m->probes_answered);
+    if (m->rtt_samples > 0)
+        APPEND_COUNTERS(" rtt_mean_ms=%lld",
+                        (long long)member_rtt_mean_ms(m));
     if (m->flap_count > 0)
         APPEND_COUNTERS(" flaps_10m=%d flap_count=%lld",
                         member_flaps_recent(m, now),
@@ -469,6 +481,36 @@ static void format_snapshot_line(char *line, size_t cap,
         APPEND_COUNTERS(" traffic_sent=%lld traffic_recv=%lld",
                         (long long)member_traffic_sent_total(m),
                         (long long)member_traffic_recv_total(m));
+    if (m->rtt_samples > 0) {
+        APPEND_COUNTERS(" rtt_hist=[%lld,%lld,%lld,%lld,%lld]",
+                        (long long)m->rtt_hist[0],
+                        (long long)m->rtt_hist[1],
+                        (long long)m->rtt_hist[2],
+                        (long long)m->rtt_hist[3],
+                        (long long)m->rtt_hist[4]);
+        APPEND_COUNTERS(" rtt_ms=%lld rtt_max_ms=%lld",
+                        (long long)m->rtt_ms,
+                        (long long)member_rtt_max_ms(m));
+    }
+    if (m->detect_samples > 0)
+        APPEND_COUNTERS(" detect_ms=%lld",
+                        (long long)m->detect_last_ms);
+    if (m->suspect_dead_samples > 0)
+        APPEND_COUNTERS(" suspect_dead_ms=%lld",
+                        (long long)m->suspect_dead_last_ms);
+    if (m->detect_samples > 0)
+        APPEND_COUNTERS(" detect_mean_ms=%lld detect_max_ms=%lld"
+                        " detect_samples=%lld",
+                        (long long)member_detect_mean_ms(m),
+                        (long long)m->detect_max_ms,
+                        (long long)m->detect_samples);
+    if (m->suspect_dead_samples > 0)
+        APPEND_COUNTERS(" suspect_dead_mean_ms=%lld"
+                        " suspect_dead_max_ms=%lld"
+                        " suspect_dead_samples=%lld",
+                        (long long)member_suspect_dead_mean_ms(m),
+                        (long long)m->suspect_dead_max_ms,
+                        (long long)m->suspect_dead_samples);
     if (m->indirect_requested > 0 || m->indirect_answered > 0 ||
         m->indirect_unanswered > 0 || m->indirect_relayless > 0)
         APPEND_COUNTERS(" indirect_requested=%lld"

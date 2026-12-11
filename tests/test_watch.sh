@@ -99,7 +99,7 @@ if wait_for "$TMP/watch1.out" "^END$" 10; then
     w1="$(cat "$TMP/watch1.out")"
     if [ "$(printf '%s\n' "$w1" | head -n 1)" = "OK watching" ] \
        && printf '%s\n' "$w1" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17821 1 ALIVE - self$' \
-       && printf '%s\n' "$w1" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17822 1 ALIVE [0-9]+ peer-file( probes_sent=[0-9]+ probes_answered=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+)?$'; then
+       && printf '%s\n' "$w1" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17822 1 ALIVE [0-9]+ peer-file( probes_sent=[0-9]+ probes_answered=[0-9]+)?( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+)?$'; then
         note ok "WATCH opens with OK, a SNAPSHOT per member, and END"
     else
         note fail "WATCH opens with OK, a SNAPSHOT per member, and END"

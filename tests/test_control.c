@@ -3431,20 +3431,36 @@ int main(void) {
         CHECK(strncmp(wbuf, "OK watching\n", 12) == 0);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17999 1 ALIVE - self\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17901 1 ALIVE ") != NULL);
-        /* Snapshot counters (1.15.0): the canned seed peer carries
-         * its probe, flap, indirect and relay counts after the
-         * source, in EVENT-log order; the peer-file peer carries
-         * probes plus its relay-less/dropped-only groups; self
-         * (checked above) and groups with nothing to report
-         * (traffic here, seed_rejoins) carry none. */
+        /* Snapshot counters (1.15.0, RTT/detect 1.16.0): the
+         * canned seed peer carries its probe, mean-RTT, flap,
+         * RTT histogram, last/worst RTT, detection-latency and
+         * suspect-to-dead (last and mean/max/samples), indirect
+         * and relay counts after the source, in EVENT-log order;
+         * the peer-file peer carries probes, its zero RTT (a real
+         * answered sub-millisecond probe, not a fabricated zero)
+         * plus its relay-less/dropped-only groups, and no detect
+         * fields (never suspected here); self (checked above)
+         * and groups with nothing to report (traffic here,
+         * seed_rejoins) carry none. */
         CHECK(strstr(wbuf, " seed probes_sent=5 probes_answered=4"
+                           " rtt_mean_ms=2"
                            " flaps_10m=2 flap_count=2"
+                           " rtt_hist=[2,1,1,0,0]"
+                           " rtt_ms=3 rtt_max_ms=7"
+                           " detect_ms=203 suspect_dead_ms=301"
+                           " detect_mean_ms=225 detect_max_ms=300"
+                           " detect_samples=2"
+                           " suspect_dead_mean_ms=301"
+                           " suspect_dead_max_ms=302"
+                           " suspect_dead_samples=2"
                            " indirect_requested=6 indirect_answered=2"
                            " indirect_unanswered=1 indirect_relayless=0"
                            " relay_forwarded=4 relay_expired=1"
                            " relay_dropped=2\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17903 2 ALIVE ") != NULL);
         CHECK(strstr(wbuf, " peer-file probes_sent=2 probes_answered=1"
+                           " rtt_mean_ms=0 rtt_hist=[1,0,0,0,0]"
+                           " rtt_ms=0 rtt_max_ms=0"
                            " indirect_requested=0 indirect_answered=0"
                            " indirect_unanswered=0 indirect_relayless=3"
                            " relay_forwarded=0 relay_expired=0"
@@ -4061,10 +4077,17 @@ int main(void) {
          * other three are ALIVE, and the state filter narrows
          * the snapshot by current state. The dead member was
          * never heard from, so its last-seen is '-'. */
-        /* Its one completed flap cycle rides too (1.15.0); it was
-         * never probed, so no probe counters. */
+        /* Its one completed flap cycle rides too (1.15.0), and
+         * its suspect-to-dead duration with aggregates (1.16.0);
+         * it was never probed or locally suspected, so no probe,
+         * RTT or detect counters — the suspect_dead group rides
+         * independently of detect. */
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17902 1 DEAD - discovered"
-                           " flaps_10m=1 flap_count=1\n") != NULL);
+                           " flaps_10m=1 flap_count=1"
+                           " suspect_dead_ms=1000"
+                           " suspect_dead_mean_ms=1000"
+                           " suspect_dead_max_ms=1000"
+                           " suspect_dead_samples=1\n") != NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17901") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17903") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17999") == NULL);
