@@ -1583,6 +1583,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
         "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
         "\"indirect_answered\":%lld,\"indirect_unanswered\":%lld,"
+        "\"indirect_relayless\":%lld,"
         "\"suspect_refuted\":%lld,\"slow_peers\":%d,\"quiet_peers\":%d,"
         "\"gossip_stall_peers\":%d,"
         "\"low_probe_rate_peers\":%d,\"flap_rate_peers\":%d,"
@@ -1605,6 +1606,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.indirect_requested,
         (long long)m.indirect_answered,
         (long long)m.indirect_unanswered,
+        (long long)m.indirect_relayless,
         (long long)m.suspect_refuted,
         member_count_slow(&t, hooks->slow_rtt_threshold_ms),
         member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now),
@@ -1958,6 +1960,23 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         "# TYPE pulse_indirect_unanswered_total counter\n"
         "pulse_indirect_unanswered_total %lld\n",
         (long long)m.indirect_unanswered) == 0;
+    /* Relay-less indirect probes (1.9.0): direct probes this
+     * node escalated but no relay was available to ask, so no
+     * PING_REQ ever went out and the probe expired unanswered
+     * at twice the ack timeout. The complement of
+     * indirect_unanswered: answered plus unanswered plus
+     * relay-less is every escalation that resolved, so a
+     * climbing counter against flat indirect_requested is the
+     * trace that escalations keep firing into a cluster with
+     * nobody left to relay them. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_indirect_relayless_total Direct probes "
+        "escalated to indirect probes that no relay was "
+        "available for, so no PING_REQ went out and the peer "
+        "was suspected.\n"
+        "# TYPE pulse_indirect_relayless_total counter\n"
+        "pulse_indirect_relayless_total %lld\n",
+        (long long)m.indirect_relayless) == 0;
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_suspect_refuted_total SUSPECT to ALIVE "
         "transitions: suspicions that turned out wrong.\n"

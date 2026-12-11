@@ -360,6 +360,22 @@ int main(void) {
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_unanswered=3") != NULL);
 
+    /* Relay-less indirect probes (1.9.0): a direct probe this
+     * node escalated but no relay was available to ask, so no
+     * PING_REQ went out and the probe expired unanswered. The
+     * counter starts at 0 and rides the METRICS line next to
+     * indirect_unanswered, one count per relay-less escalation. */
+    CHECK(m.indirect_relayless == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_relayless=0") != NULL);
+    metrics_note_indirect_relayless(&m);
+    metrics_note_indirect_relayless(&m);
+    metrics_note_indirect_relayless(&m);
+    metrics_note_indirect_relayless(&m);
+    CHECK(m.indirect_relayless == 4);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_relayless=4") != NULL);
+
     printf("test_metrics: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

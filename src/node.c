@@ -137,6 +137,17 @@ typedef struct {
     struct sockaddr_storage target_addr;
     int64_t sent_ms;
     int indirect_tried;
+    /* indirect_relays (1.9.0): how many relays the escalation
+     * picked for this probe — 0 when no ALIVE/SUSPECT peer could
+     * relay (a lone node, or every other peer already DEAD), so
+     * the escalation went out with no PING_REQ behind it. -1
+     * until the relay pick runs: the probe cycle sets it when it
+     * picks relays for the escalation action, and the expiry
+     * counts the probe relay-less only on a recorded 0 — an
+     * escalation whose action never got built (the 8-slot action
+     * table was full) keeps -1 and counts as unanswered, the
+     * 1.8.0 behaviour, instead of being mislabelled relay-less. */
+    int indirect_relays;
     /* rtt_only (0.49.0): in phi-accrual mode the pending entry exists
      * only to match the ACK and measure the probe RTT — suspicion
      * comes from phi, not from a probe timeout, so the entry is never
@@ -2135,6 +2146,7 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
             g_pending[slot].target_addr = peer_addr;
             g_pending[slot].sent_ms = now;
             g_pending[slot].indirect_tried = 0;
+            g_pending[slot].indirect_relays = -1;
             g_pending[slot].rtt_only = g_cfg.phi_accrual ? 1 : 0;
             send = 1;
         } else if (g_cfg.phi_accrual) {
@@ -2276,6 +2288,10 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
         struct sockaddr_storage target_addr;
         struct sockaddr_storage inter[PING_REQ_FANOUT];
         int n_inter;
+        /* Index of the pending probe this action escalates, so
+         * the relay pick can record how many relays it found
+         * back on the probe (1.9.0). */
+        int pending_idx;
     } indirect_action_t;
     indirect_action_t actions[8];
     int n_actions = 0;
@@ -2377,24 +2393,51 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                              g_pending[i].target_id);
                     actions[n_actions].target_addr = g_pending[i].target_addr;
                     actions[n_actions].n_inter = 0;
+                    actions[n_actions].pending_idx = i;
                     n_actions++;
                 }
             } else if (age >= 2 * g_cfg.ack_timeout_ms) {
                 /* Unanswered after escalation (1.8.0): the
                  * pending probe's ack timeout fired and the
-                 * PING_REQs went out, but no ACK arrived before
-                 * the suspect timeout, so the peer is suspected
-                 * — the mirror of the answered counter, which
-                 * counts the same escalated probes when the
+                 * escalation was attempted, but no ACK arrived
+                 * before the suspect timeout, so the peer is
+                 * suspected — the mirror of the answered counter,
+                 * which counts the same escalated probes when the
                  * answer does arrive. A pending probe that was
                  * never escalated adds nothing: its ack timeout
                  * never fired, so there was no escalation to
                  * resolve. Counted here, at the expiry, whether
                  * or not the suspicion below actually marks —
                  * the probe outcome is what the counter records,
-                 * not the mark. */
-                if (g_pending[i].indirect_tried)
-                    metrics_note_indirect_unanswered(&g_metrics);
+                 * not the mark. Since 1.9.0 the expiry splits:
+                 * unanswered only when at least one relay was
+                 * picked, relay-less when none was. */
+                if (g_pending[i].indirect_tried) {
+                    /* Relay-less after escalation (1.9.0): the
+                     * pending probe's ack timeout fired and the
+                     * escalation was attempted, but the relay
+                     * pick found no peer to ask — a lone node, or
+                     * every other peer already DEAD — so no
+                     * PING_REQ ever went out for it, and the
+                     * probe expired unanswered with nothing
+                     * behind it. The complement of the 1.8.0
+                     * counter, which counts the same expiry only
+                     * when at least one relay was picked: answered
+                     * plus unanswered plus relay-less is every
+                     * escalation that resolved, and a climbing
+                     * relay-less counter against flat
+                     * indirect_requested is the trace that
+                     * escalations keep firing into a cluster
+                     * with nobody left to relay them. Counted
+                     * here, at the expiry, whether or not the
+                     * suspicion below actually marks — the probe
+                     * outcome is what the counter records, not
+                     * the mark. */
+                    if (g_pending[i].indirect_relays == 0)
+                        metrics_note_indirect_relayless(&g_metrics);
+                    else
+                        metrics_note_indirect_unanswered(&g_metrics);
+                }
                 if (n_suspect < 8) {
                     snprintf(suspect_ids[n_suspect],
                              sizeof suspect_ids[n_suspect], "%s",
@@ -2415,6 +2458,13 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
             int n_relays = member_pick_relays(&g_table, g_self_id,
                                               actions[a].target_id,
                                               relays, PING_REQ_FANOUT);
+            /* Relay-less escalations (1.9.0): record how many
+             * relays this escalation actually got on the pending
+             * probe, so the expiry can tell an escalation that
+             * went out with no relay behind it from one that
+             * had at least one — 0 here means the requester had
+             * nobody to ask. */
+            g_pending[actions[a].pending_idx].indirect_relays = n_relays;
             for (int j = 0; j < n_relays; j++)
                 actions[a].inter[actions[a].n_inter++] = relays[j]->addr;
         }

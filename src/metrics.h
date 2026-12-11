@@ -198,6 +198,23 @@ typedef struct {
      * mode never escalates, so it stays 0 there. Local
      * measurement, never gossiped, never persisted. */
     int64_t indirect_unanswered;
+    /* Indirect probes relay-less after escalation (1.9.0): a
+     * direct probe this node escalated — its ack timeout fired
+     * and the escalation was attempted — but the relay pick
+     * found no peer to ask, so no PING_REQ ever went out for
+     * it, and the probe expired unanswered at twice the ack
+     * timeout. One count per relay-less escalation, the
+     * complement of indirect_unanswered: answered plus
+     * unanswered plus relay-less is every escalation that
+     * resolved, so a climbing counter against flat
+     * indirect_requested is the trace that escalations keep
+     * firing into a cluster with nobody left to relay them.
+     * A lone node escalating against its only peer is the
+     * common case — the target is never its own relay — as is
+     * a cluster whose every other peer is already DEAD.
+     * Phi-accrual mode never escalates, so it stays 0 there.
+     * Local measurement, never gossiped, never persisted. */
+    int64_t indirect_relayless;
     /* Probe-RTT histogram (0.48.0): the round-trip time of every
      * answered direct probe, bucketed alongside the mean/max — the
      * same shape as the detection-latency histogram, but over probe
@@ -290,6 +307,15 @@ void metrics_note_indirect_answered(pulse_metrics_t *m);
  * adds nothing, and neither does one answered late inside the
  * window — that one counts as answered instead. */
 void metrics_note_indirect_unanswered(pulse_metrics_t *m);
+/* A direct probe relay-less after escalation: the probe's ack
+ * timeout fired and the escalation was attempted, but the relay
+ * pick found no peer to ask, so no PING_REQ went out and no ACK
+ * arrived before the suspect timeout, so the peer was suspected
+ * (see "Indirect probes with no relay"). One count per relay-less
+ * escalation; a pending probe that was never escalated adds
+ * nothing, and neither does one that had at least one relay —
+ * that one counts as unanswered instead. */
+void metrics_note_indirect_relayless(pulse_metrics_t *m);
 /* A direct probe was answered. rtt_ms is the PING-to-ACK round-trip
  * in ms (>= 0); every answer adds one sample to the mean/max and
  * one count to the RTT histogram bucket it falls in. */
@@ -303,7 +329,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           adaptive_fast_cycles=N suspect_refuted=N
  *           indirect_expired=N indirect_dropped=N indirect_forwarded=N
  *           indirect_requested=N indirect_answered=N
- *           indirect_unanswered=N
+ *           indirect_unanswered=N indirect_relayless=N
  *           detect_latency_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           suspect_to_dead_ms mean=X max=Y samples=N
  *           refute_latency_ms mean=X max=Y samples=N

@@ -122,6 +122,14 @@
  *       after escalation"). JSON carries the same count as
  *       "indirect_unanswered" in the metrics object, and
  *       PROMETHEUS as pulse_indirect_unanswered_total.
+ *       indirect_relayless (1.9.0) counts direct probes escalated
+ *       with no relay available to ask — the ack timeout fired
+ *       and the escalation was attempted, but the relay pick
+ *       found no peer, so no PING_REQ went out and the probe
+ *       expired unanswered at twice the ack timeout (see
+ *       "Indirect probes with no relay"). JSON carries the same
+ *       count as "indirect_relayless" in the metrics object,
+ *       and PROMETHEUS as pulse_indirect_relayless_total.
  *       Transitions learned from gossip bump the counts but add no
  *       latency sample, so samples can be smaller than the counts.
  *       slow_peers is how many members currently count as slow: mean

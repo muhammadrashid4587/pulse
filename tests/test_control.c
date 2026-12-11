@@ -570,6 +570,11 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
          * peer was suspected and the PROMETHEUS gauge below
          * reads 8. */
         out->indirect_unanswered = 8;
+        /* Relay-less indirect probes (1.9.0): nine direct probes
+         * escalated with no relay available to ask, so no
+         * PING_REQ went out and the PROMETHEUS gauge below
+         * reads 9. */
+        out->indirect_relayless = 9;
         /* Two detection samples, 150 and 300 ms: mean 225, max 300,
          * one in the 100-249 bucket and one in the 250-499 bucket. */
         out->detect_samples = 2;
@@ -1998,6 +2003,7 @@ int main(void) {
             "indirect_expired=0 indirect_dropped=0 "
             "indirect_forwarded=0 indirect_requested=0 "
             "indirect_answered=0 indirect_unanswered=0 "
+            "indirect_relayless=0 "
             "detect_latency_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] suspect_to_dead_ms mean=- max=- "
             "samples=0 refute_latency_ms mean=- max=- samples=0 "
@@ -2182,6 +2188,12 @@ int main(void) {
      * metrics are all zeros in this mode. */
     CHECK(strstr(reply,
                  "\"indirect_answered\":0,\"indirect_unanswered\":0") != NULL);
+    /* Relay-less indirect probes (1.9.0): the metrics object
+     * carries "indirect_relayless" right after
+     * "indirect_unanswered" — both 0 here, since the canned
+     * metrics are all zeros in this mode. */
+    CHECK(strstr(reply,
+                 "\"indirect_unanswered\":0,\"indirect_relayless\":0") != NULL);
     /* The event ring capacity (0.36.0) rides in the "watch"
      * object: no hook is set in this harness, so it reports the
      * default 128. */
@@ -2736,6 +2748,9 @@ int main(void) {
         /* Unanswered indirect probes (1.8.0): the canned 8
          * unanswered escalations ride as the counter gauge. */
         CHECK(strstr(preply, "pulse_indirect_unanswered_total 8\n") != NULL);
+        /* Relay-less indirect probes (1.9.0): the canned 9
+         * relay-less escalations ride as the counter gauge. */
+        CHECK(strstr(preply, "pulse_indirect_relayless_total 9\n") != NULL);
         /* Membership gauges from the canned table: 3 alive, 1 dead. */
         CHECK(strstr(preply, "# TYPE pulse_members_alive gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_members_alive 3\n") != NULL);
@@ -2813,7 +2828,12 @@ int main(void) {
         {
             double (*saved)(void *) = g_hooks.phi_threshold;
             g_hooks.phi_threshold = NULL;
-            char preply[8192];
+            /* No fresh 8 KB buffer here: the full PROMETHEUS
+             * reply is past 16 KB, so an 8 KB fetch truncates
+             * before the phi gauge at the end — the 1.9.0
+             * relay-less family pushed it past that cliff.
+             * Reuse the outer 32 KB preply, which holds the
+             * whole reply. */
             CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
             CHECK(strstr(preply, "pulse_phi_threshold 8.00\n") != NULL);
             g_hooks.phi_threshold = saved;
