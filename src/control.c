@@ -431,7 +431,8 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
 
 /* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0, phi/probe-rate
  * 1.17.0, per-kind traffic 1.18.0, suspect-age/histories
- * 1.19.0, last-gossip age 1.20.0, member metadata 1.21.0):
+ * 1.19.0, last-gossip age 1.20.0, member metadata 1.21.0,
+ * phi-history list 1.22.0):
  * the PEERS shape
  * plus the member's live counters as trailing key=value fields,
  * in the same order and under the same names the WATCH EVENT log
@@ -439,7 +440,8 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * RTT, flaps, traffic totals, RTT histogram, probe-rate
  * history, last-gossip age, last/worst RTT, detection latency and its
  * aggregates, suspect-to-dead and its aggregates, phi history,
- * per-kind traffic, member metadata, indirect, relay, seed
+ * per-kind traffic, phi-history list, member metadata,
+ * indirect, relay, seed
  * re-JOINs), so a watcher
  * connecting mid-incident
  * sees the counts behind the current table without a second
@@ -483,7 +485,15 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * — a watcher should not need a second poll to learn which
  * member is the worker in which zone — and a member with no
  * annotations carries no meta field, never a fabricated
- * empty one. The detect and suspect_dead groups are
+ * empty one. The phi-history list (1.22.0) is
+ * phi_hist_list=[[age_ms,phi],...] — every sampled pair,
+ * oldest first, age_ms since node start, the EVENT log's
+ * field and the pairs JSON reports as phi_history — after
+ * the per-kind traffic and before the metadata, under the
+ * same phi gate as phi_hist (phi mode, heartbeat history,
+ * at least one sample), so a watcher sees how phi climbed
+ * sample by sample, not only its latest/max summary. The
+ * detect and suspect_dead groups are
  * independent, like the EVENT log's: a peer suspected but not
  * yet swept dead carries detect fields and no suspect_dead
  * fields, and a gossip-suspected peer swept dead here carries
@@ -611,6 +621,18 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)m->traffic_recv[3],
                         (long long)m->traffic_recv[4],
                         (long long)m->traffic_recv[5]);
+    }
+    if (hooks->phi_enabled && hooks->phi_enabled(hooks->ctx) &&
+        m->phi.have_last && m->phi.count >= PULSE_PHI_MIN_SAMPLES &&
+        m->phi.hist_count > 0) {
+        int64_t ages[PULSE_PHI_HISTORY];
+        double phis[PULSE_PHI_HISTORY];
+        int n = phi_history_copy(&m->phi, hooks->start_ms, ages, phis);
+        APPEND_COUNTERS(" phi_hist_list=[");
+        for (int i = 0; i < n; i++)
+            APPEND_COUNTERS("%s[%lld,%.2f]", i == 0 ? "" : ",",
+                            (long long)ages[i], phis[i]);
+        APPEND_COUNTERS("]");
     }
     append_snapshot_meta(line, cap, &used, m);
     if (m->indirect_requested > 0 || m->indirect_answered > 0 ||

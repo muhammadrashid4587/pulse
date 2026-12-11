@@ -3560,7 +3560,36 @@ int main(void) {
                            " phi_hist=0.80 0.80 3"
                            " traffic_sent_kinds=[40,30,2,1,25,22]"
                            " traffic_recv_kinds=[38,28,1,1,24,26]"
-                           " meta=role=worker,zone=us-east-1"
+                           " phi_hist_list=[[") != NULL);
+        /* Phi-history list (1.22.0): exactly one in the
+         * snapshot — the seed peer's three samples ending
+         * at the 0.80 latest,
+         * oldest first, between the traffic kinds and the
+         * metadata; the peer-file peer (no heartbeat
+         * history), the DEAD peer and self carry none. */
+        {
+            int nlist = 0;
+            const char *scan = wbuf;
+            while ((scan = strstr(scan, " phi_hist_list=")) != NULL) {
+                nlist++;
+                scan++;
+            }
+            CHECK(nlist == 1);
+            const char *lp = strstr(wbuf, " phi_hist_list=[[");
+            CHECK(lp != NULL);
+            if (lp) {
+                const char *close = strstr(lp, "]] meta=role=worker,"
+                                               "zone=us-east-1");
+                CHECK(close != NULL);
+                int npairs = close ? 1 : 0;
+                for (const char *q = lp; close && q < close; q++)
+                    if (strncmp(q, "],[", 3) == 0) npairs++;
+                CHECK(npairs == 3);
+                CHECK(close && close >= lp + 6 &&
+                      strncmp(close - 5, ",0.80", 5) == 0);
+            }
+        }
+        CHECK(strstr(wbuf, " meta=role=worker,zone=us-east-1"
                            " indirect_requested=6 indirect_answered=2"
                            " indirect_unanswered=1 indirect_relayless=0"
                            " relay_forwarded=4 relay_expired=1"

@@ -668,7 +668,10 @@
  *       meta=<k=v,k=v> (the member's annotations, after the
  *       per-kind traffic and before the indirect counters,
  *       only when it carries at least one — self included,
- *       the one field self does carry), in EVENT-log
+ *       the one field self does carry); 1.22.0 adds
+ *       phi_hist_list=[[age_ms,phi],...] (every sampled pair,
+ *       oldest first, the phi_hist gate) after the per-kind
+ *       traffic and before the metadata, in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
  *       zero, self carrying no counters — the same names and order the
