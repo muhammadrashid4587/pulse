@@ -137,6 +137,7 @@ test: pulse-node pulse-ctl test_member test_phi test_secret test_ipv6 test_gossi
 	bash tests/test_source_meta_event_log.sh
 	bash tests/test_phi_hist_event_log.sh
 	bash tests/test_phi_hist_list_event_log.sh
+	bash tests/test_probe_rate_hist_list_event_log.sh
 	bash tests/test_traffic_kinds_event_log.sh
 	bash tests/test_flap_counter.sh
 	bash tests/test_flaprate.sh

@@ -183,7 +183,10 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t relay_forwarded,
                        int64_t relay_expired,
                        int64_t relay_dropped,
-                       int64_t seed_rejoins) {
+                       int64_t seed_rejoins,
+                       const int64_t *probe_rate_hist_list_ms,
+                       const double *probe_rate_hist_list_rate,
+                       int64_t probe_rate_hist_list_count) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -275,6 +278,17 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->relay_expired = relay_expired;
     slot->relay_dropped = relay_dropped;
     slot->seed_rejoins = seed_rejoins;
+    slot->probe_rate_hist_list_count =
+        (probe_rate_hist_list_ms && probe_rate_hist_list_rate)
+            ? probe_rate_hist_list_count : -1;
+    for (int s = 0; s < PULSE_PROBE_RATE_HISTORY; s++) {
+        slot->probe_rate_hist_list_ms[s] =
+            slot->probe_rate_hist_list_count >= 0
+                ? probe_rate_hist_list_ms[s] : -1;
+        slot->probe_rate_hist_list_rate[s] =
+            slot->probe_rate_hist_list_count >= 0
+                ? probe_rate_hist_list_rate[s] : -1;
+    }
     log->head = (log->head + 1) % log->cap;
     if (log->count < log->cap) log->count++;
 }
@@ -998,6 +1012,76 @@ uint64_t pulse_event_record_seed_rejoin(pulse_event_log_t *log,
                                      int64_t relay_expired,
                                      int64_t relay_dropped,
                                      int64_t seed_rejoins) {
+    return pulse_event_record_probe_rate_hist_list(
+        log, type, id, incarnation, unix_ts, phi, last_seen_ms,
+        probes_sent, probes_answered, probe_rate, suspect_ms,
+        rtt_mean_ms, flaps_10m, flap_count, traffic_sent,
+        traffic_recv, rtt_hist, probe_rate_hist_latest,
+        probe_rate_hist_min, probe_rate_hist_samples,
+        last_gossip_ms, rtt_ms, rtt_max_ms, detect_ms,
+        suspect_dead_ms, phi_hist_latest, phi_hist_max,
+        phi_hist_samples, traffic_sent_kinds, traffic_recv_kinds,
+        phi_hist_list_ms, phi_hist_list_phi, phi_hist_list_count,
+        detect_mean_ms, detect_max_ms, detect_samples,
+        suspect_dead_mean_ms, suspect_dead_max_ms,
+        suspect_dead_samples, source, meta, meta_count,
+        indirect_requested, indirect_answered,
+        indirect_unanswered, indirect_relayless, relay_forwarded,
+        relay_expired, relay_dropped, seed_rejoins, NULL, NULL, -1);
+}
+
+uint64_t pulse_event_record_probe_rate_hist_list(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples,
+                                     const int64_t *traffic_sent_kinds,
+                                     const int64_t *traffic_recv_kinds,
+                                     const int64_t *phi_hist_list_ms,
+                                     const double *phi_hist_list_phi,
+                                     int64_t phi_hist_list_count,
+                                     int64_t detect_mean_ms,
+                                     int64_t detect_max_ms,
+                                     int64_t detect_samples,
+                                     int64_t suspect_dead_mean_ms,
+                                     int64_t suspect_dead_max_ms,
+                                     int64_t suspect_dead_samples,
+                                     const char *source,
+                                     const meta_kv_t *meta,
+                                     int meta_count,
+                                     int64_t indirect_requested,
+                                     int64_t indirect_answered,
+                                     int64_t indirect_unanswered,
+                                     int64_t indirect_relayless,
+                                     int64_t relay_forwarded,
+                                     int64_t relay_expired,
+                                     int64_t relay_dropped,
+                                     int64_t seed_rejoins,
+                                     const int64_t *probe_rate_hist_list_ms,
+                                     const double *probe_rate_hist_list_rate,
+                                     int64_t probe_rate_hist_list_count) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -1017,9 +1101,9 @@ uint64_t pulse_event_record_seed_rejoin(pulse_event_log_t *log,
                indirect_requested, indirect_answered,
                indirect_unanswered, indirect_relayless,
                relay_forwarded, relay_expired, relay_dropped,
-               seed_rejoins);
-    /* A waiter may be waiting for exactly this event; a broadcast
-     * wakes it, and it re-checks under the lock. */
+               seed_rejoins, probe_rate_hist_list_ms,
+               probe_rate_hist_list_rate,
+               probe_rate_hist_list_count);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
     return seq;
@@ -1276,6 +1360,14 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
                 fprintf(f, "%s[%lld,%.2f]", s == 0 ? "" : ",",
                         (long long)held[i].phi_hist_list_ms[s],
                         held[i].phi_hist_list_phi[s]);
+            fputc(']', f);
+        }
+        if (held[i].probe_rate_hist_list_count >= 0) {
+            fprintf(f, " probe_rate_hist_list=[");
+            for (int s = 0; s < held[i].probe_rate_hist_list_count; s++)
+                fprintf(f, "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                        (long long)held[i].probe_rate_hist_list_ms[s],
+                        held[i].probe_rate_hist_list_rate[s]);
             fputc(']', f);
         }
         if (held[i].source[0] != '\0')
@@ -1758,6 +1850,50 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                 phi_hist_list_count = n;
             }
         }
+
+        /* Full probe-rate history (1.24.0), after phi_hist_list:
+         * parsed independently; absent/malformed drops whole. */
+        int64_t probe_rate_hist_list_ms[PULSE_PROBE_RATE_HISTORY];
+        double probe_rate_hist_list_rate[PULSE_PROBE_RATE_HISTORY];
+        int64_t probe_rate_hist_list_count = -1;
+        const char *rate_list_at =
+            strstr(line, " probe_rate_hist_list=[");
+        if (rate_list_at) {
+            const char *p = rate_list_at + 23;
+            int64_t ms[PULSE_PROBE_RATE_HISTORY];
+            double rates[PULSE_PROBE_RATE_HISTORY];
+            int n = 0, ok = 1;
+            if (*p == ']') {
+                p++;
+            } else {
+                for (;;) {
+                    char *end = NULL;
+                    if (*p != '[') { ok = 0; break; }
+                    long long age = strtoll(p + 1, &end, 10);
+                    if (end == p + 1 || *end != ',') { ok = 0; break; }
+                    char *rate_start = end + 1;
+                    double v = strtod(rate_start, &end);
+                    if (end == rate_start || *end != ']') {
+                        ok = 0; break;
+                    }
+                    if (n >= PULSE_PROBE_RATE_HISTORY) {
+                        ok = 0; break;
+                    }
+                    ms[n] = (int64_t)age; rates[n] = v; n++;
+                    p = end + 1;
+                    if (*p == ',') { p++; continue; }
+                    if (*p == ']') { p++; break; }
+                    ok = 0; break;
+                }
+            }
+            if (ok) {
+                for (int s = 0; s < n; s++) {
+                    probe_rate_hist_list_ms[s] = ms[s];
+                    probe_rate_hist_list_rate[s] = rates[s];
+                }
+                probe_rate_hist_list_count = n;
+            }
+        }
         /* An event whose member is still in the table when the
          * event is recorded carries a trailing
          * " source=<word>" (0.99.0) — after the full phi history
@@ -1952,7 +2088,10 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        event_meta_count, indirect_requested,
                        indirect_answered, indirect_unanswered,
                        indirect_relayless, relay_forwarded,
-                       relay_expired, relay_dropped, seed_rejoins);
+                       relay_expired, relay_dropped, seed_rejoins,
+                       probe_rate_hist_list_ms,
+                       probe_rate_hist_list_rate,
+                       probe_rate_hist_list_count);
             log->next_seq = seq + 1;
             loaded++;
         }

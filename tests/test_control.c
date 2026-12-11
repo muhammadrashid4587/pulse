@@ -1194,7 +1194,9 @@ static void test_event_log(void) {
                               8.10, 6.20, 7.42};
         meta_kv_t sm_meta[2] = {{"role", "api"},
                                 {"zone", "us-east-1"}};
-        pulse_event_record_seed_rejoin(&saved, PULSE_EVENT_FLAP,
+        int64_t rate_ms[6] = {700, 800, 900, 1000, 1100, 1200};
+        double rate_vals[6] = {0.80, 0.85, 0.90, 0.92, 0.94, 0.96};
+        pulse_event_record_probe_rate_hist_list(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1204,7 +1206,8 @@ static void test_event_log(void) {
                                        list_ms, list_phi, 9,
                                        225, 300, 2, 301, 302, 2,
                                        "seed", sm_meta, 2,
-                                       8, 1, 2, 1, 5, 2, 1, 7);
+                                       8, 1, 2, 1, 5, 2, 1, 7,
+                                       rate_ms, rate_vals, 6);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1489,6 +1492,13 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_list_phi[6] == 8.10);
     CHECK(ev.phi_hist_list_ms[8] == 1600);
     CHECK(ev.phi_hist_list_phi[8] == 7.42);
+    /* Full probe-rate history (1.24.0) round-trips matching
+     * summary latest/min/samples, oldest first. */
+    CHECK(ev.probe_rate_hist_list_count == 6);
+    CHECK(ev.probe_rate_hist_list_ms[0] == 700);
+    CHECK(ev.probe_rate_hist_list_rate[0] == 0.80);
+    CHECK(ev.probe_rate_hist_list_ms[5] == 1200);
+    CHECK(ev.probe_rate_hist_list_rate[5] == 0.96);
     /* The source and metadata recorded with the completion come
      * back with it (0.99.0): learned from a seed, tagged
      * role=api and zone=us-east-1, in the order recorded. */
@@ -1894,6 +1904,10 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_list_phi[0] == -1);
     CHECK(ev.phi_hist_list_ms[8] == -1);
     CHECK(ev.phi_hist_list_phi[8] == -1);
+    /* Pre-1.24.0 line: probe-rate list absent, count/slots -1. */
+    CHECK(ev.probe_rate_hist_list_count == -1);
+    CHECK(ev.probe_rate_hist_list_ms[0] == -1);
+    CHECK(ev.probe_rate_hist_list_rate[0] == -1);
     /* A line without the detection-latency aggregates — the
      * pre-0.98.0 format — loads with mean, maximum and samples
      * all -1 for both triples, so an old log still loads. */

@@ -520,6 +520,16 @@ typedef struct {
     int64_t phi_hist_list_ms[PULSE_PHI_HISTORY];
     double phi_hist_list_phi[PULSE_PHI_HISTORY];
     int64_t phi_hist_list_count;
+    /* Full probe-rate history at record time (1.24.0): whole
+     * 16-sample [age_ms, rate] pairs JSON reports as
+     * "probe_rate_history", oldest first, frozen at event.
+     * Same gate as probe_rate_hist summary; count -1/slots -1
+     * when unsampled, self, or member gone. EVENT/persisted
+     * trailing " probe_rate_hist_list=[[age,rate],...]" after
+     * phi_hist_list when present, before source/meta. */
+    int64_t probe_rate_hist_list_ms[PULSE_PROBE_RATE_HISTORY];
+    double probe_rate_hist_list_rate[PULSE_PROBE_RATE_HISTORY];
+    int64_t probe_rate_hist_list_count;
     /* Member source and metadata at record time (0.99.0): where
      * this node learned the member from — "self", "seed",
      * "peer-file" or "discovered", the same provenance JSON
@@ -1464,6 +1474,63 @@ uint64_t pulse_event_record_seed_rejoin(pulse_event_log_t *log,
                                   int64_t relay_expired,
                                   int64_t relay_dropped,
                                   int64_t seed_rejoins);
+
+/* Same as seed_rejoin plus full probe-rate history (1.24.0):
+ * caller passes sampled [age_ms,rate] pairs oldest first, or
+ * NULL/NULL/-1 when unsampled/self/gone. Frozen on EVENT and
+ * persisted lines after phi_hist_list, before source/meta. */
+uint64_t pulse_event_record_probe_rate_hist_list(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins,
+                                  const int64_t *probe_rate_hist_list_ms,
+                                  const double *probe_rate_hist_list_rate,
+                                  int64_t probe_rate_hist_list_count);
 
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per

@@ -693,6 +693,12 @@ void member_sample_probe_rate(member_t *m, int64_t now);
  * probed but no probe cycle has sampled it yet. */
 int member_probe_rate_history_json(const member_t *m, int64_t start_ms,
                                    char *buf, size_t len);
+/* Copy the probe-rate history pairs (1.24.0) oldest first into
+ * caller arrays of PULSE_PROBE_RATE_HISTORY entries: ages in ms
+ * since start_ms and sampled rates. Returns sample count (0 for
+ * NULL / unsampled), mirroring phi_history_copy for EVENT freeze. */
+int member_probe_rate_history_copy(const member_t *m, int64_t start_ms,
+                                   int64_t *ages_ms, double *rates);
 /* Latest and minimum of the sampled probe-rate history, and how
  * many samples the ring holds (0.74.0) — the same shape as
  * phi_history_stats, but the minimum instead of the maximum: a

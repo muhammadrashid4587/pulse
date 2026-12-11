@@ -572,6 +572,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         phi_hist_list_ms[s] = -1;
         phi_hist_list_phi[s] = -1;
     }
+    /* Full probe-rate history (1.24.0), same gate as summary. */
+    int64_t probe_rate_hist_list_ms[PULSE_PROBE_RATE_HISTORY];
+    double probe_rate_hist_list_rate[PULSE_PROBE_RATE_HISTORY];
+    int64_t probe_rate_hist_list_count = -1;
+    for (int s = 0; s < PULSE_PROBE_RATE_HISTORY; s++) {
+        probe_rate_hist_list_ms[s] = -1;
+        probe_rate_hist_list_rate[s] = -1;
+    }
     /* Member source and metadata at record time (0.99.0): where
      * this node learned the member from — "self", "seed",
      * "peer-file" or "discovered", the same provenance JSON
@@ -828,6 +836,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     probe_rate_hist_latest = latest;
                     probe_rate_hist_min = mn;
                     probe_rate_hist_samples = n;
+                    probe_rate_hist_list_count =
+                        member_probe_rate_history_copy(
+                            m, g_start_ms, probe_rate_hist_list_ms,
+                            probe_rate_hist_list_rate);
                 }
             }
             if (type == PULSE_EVENT_LOWRATE ||
@@ -969,7 +981,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_seed_rejoin(
+    uint64_t seq = pulse_event_record_probe_rate_hist_list(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -986,7 +998,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         event_meta_count >= 0 ? event_meta : NULL,
         event_meta_count, indirect_requested, indirect_answered,
         indirect_unanswered, indirect_relayless, relay_forwarded,
-        relay_expired, relay_dropped, seed_rejoins);
+        relay_expired, relay_dropped, seed_rejoins,
+        probe_rate_hist_list_ms, probe_rate_hist_list_rate,
+        probe_rate_hist_list_count);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1173,6 +1187,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 fprintf(f, "%s[%lld,%.2f]", s == 0 ? "" : ",",
                         (long long)phi_hist_list_ms[s],
                         phi_hist_list_phi[s]);
+            fputc(']', f);
+        }
+        if (probe_rate_hist_list_count >= 0) {
+            fprintf(f, " probe_rate_hist_list=[");
+            for (int s = 0; s < probe_rate_hist_list_count; s++)
+                fprintf(f, "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                        (long long)probe_rate_hist_list_ms[s],
+                        probe_rate_hist_list_rate[s]);
             fputc(']', f);
         }
         if (event_source[0] != '\0')

@@ -709,6 +709,19 @@ int member_probe_rate_history_json(const member_t *m, int64_t start_ms,
     return (int)used;
 }
 
+int member_probe_rate_history_copy(const member_t *m, int64_t start_ms,
+                                   int64_t *ages_ms, double *rates) {
+    if (!m) return 0;
+    int start = m->probe_rate_hist_head - m->probe_rate_hist_count;
+    if (start < 0) start += PULSE_PROBE_RATE_HISTORY;
+    for (int k = 0; k < m->probe_rate_hist_count; k++) {
+        int idx = (start + k) % PULSE_PROBE_RATE_HISTORY;
+        ages_ms[k] = m->probe_rate_hist_ms[idx] - start_ms;
+        rates[k] = m->probe_rate_hist[idx];
+    }
+    return m->probe_rate_hist_count;
+}
+
 void member_probe_rate_history_stats(const member_t *m, double *latest,
                                      double *min, int *count) {
     *latest = 0.0;

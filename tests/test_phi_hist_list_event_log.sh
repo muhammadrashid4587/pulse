@@ -192,12 +192,12 @@ fi
 sleep 1
 if [ "$(json_member 18985 127.0.0.1:17986 phi_history)" != "None" ] \
    && [ "$(json_member 18985 127.0.0.1:17986 phi_history)" != "[]" ] \
-   && ! grep -q 'phi_hist_list=' "$TMP/watch1.out"; then
+   && ! grep -Eq '^EVENT .* phi_hist_list=' "$TMP/watch1.out"; then
     note ok "no EVENT line carries phi_hist_list before any crash, though JSON already reports a phi_history"
 else
     note fail "no EVENT line carries phi_hist_list before any crash, though JSON already reports a phi_history"
     ctl 18985 JSON | sed -n '1p'
-    grep 'phi_hist_list=' "$TMP/watch1.out" || true
+    grep -E '^EVENT .* phi_hist_list=' "$TMP/watch1.out" || true
 fi
 
 # 2. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so

@@ -4435,6 +4435,20 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used, "]");
                 used = strlen(line);
             }
+            if (ev.probe_rate_hist_list_count >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " probe_rate_hist_list=[");
+                used = strlen(line);
+                for (int s = 0; s < ev.probe_rate_hist_list_count; s++) {
+                    snprintf(line + used, sizeof line - used,
+                             "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                             (long long)ev.probe_rate_hist_list_ms[s],
+                             ev.probe_rate_hist_list_rate[s]);
+                    used = strlen(line);
+                }
+                snprintf(line + used, sizeof line - used, "]");
+                used = strlen(line);
+            }
             if (ev.source[0] != '\0') {
                 snprintf(line + used, sizeof line - used,
                          " source=%s", ev.source);
