@@ -409,6 +409,23 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         m->relay_forwarded = 4;
         m->relay_expired = 1;
         m->relay_dropped = 2;
+        /* Gossip traffic (0.80.0): per-kind counts summing to
+         * 120 sent / 118 received — so the SNAPSHOT line
+         * (1.18.0) carries the totals and the kind arrays in
+         * PING/ACK/PING_REQ/JOIN/GOSSIP/SYNC order. Set
+         * directly, like the probe counts; the real counting
+         * is covered in test_member.c and end to end in
+         * tests/test_traffic_counters.sh. */
+        {
+            static const int64_t sent_kinds[PULSE_TRAFFIC_KINDS] =
+                {40, 30, 2, 1, 25, 22};
+            static const int64_t recv_kinds[PULSE_TRAFFIC_KINDS] =
+                {38, 28, 1, 1, 24, 26};
+            for (int k = 0; k < PULSE_TRAFFIC_KINDS; k++) {
+                m->traffic_sent[k] = sent_kinds[k];
+                m->traffic_recv[k] = recv_kinds[k];
+            }
+        }
         /* Phi history (0.42.0): two 100 ms intervals, last
          * heartbeat ~9.8 s ago — so the live phi at scrape time
          * is pinned at the 30.00 cap (the gap is ~97 floored
@@ -2116,8 +2133,15 @@ int main(void) {
          * none. */
         const char *want_flap[2] = {"FLAP 127.0.0.1:17901 2 2",
                                     "FLAP 127.0.0.1:17902 1 1"};
+        /* Gossip traffic in METRICS (0.80.0): the TRAFFIC line
+         * rides after the FLAP lines — only the 17901 peer has
+         * exchanged a datagram in the canned table. */
+        const char *want_traffic[1] = {
+            "TRAFFIC 127.0.0.1:17901 "
+            "sent=ping:40,ack:30,ping_req:2,join:1,gossip:25,sync:22 "
+            "recv=ping:38,ack:28,ping_req:1,join:1,gossip:24,sync:26"};
         /* Per-member detection latency in METRICS (0.81.0): the
-         * DETECT lines ride after the FLAP lines, in table order
+         * DETECT lines ride after the TRAFFIC lines, in table order
          * — the 17901 peer (last 203, mean 225, max 300, 2
          * samples) — and the SUSPECTDEAD lines ride after them —
          * the 17901 peer (last 301, mean 301, max 302, 2
@@ -2149,7 +2173,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int nseen = 0, ngossip = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
-        int ndetect = 0, nsuspectdead = 0, nindirect = 0, nrelay = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2188,6 +2212,9 @@ int main(void) {
             } else if (nflap < 2) {
                 CHECK(strcmp(line, want_flap[nflap]) == 0);
                 nflap++;
+            } else if (ntraffic < 1) {
+                CHECK(strcmp(line, want_traffic[ntraffic]) == 0);
+                ntraffic++;
             } else if (ndetect < 1) {
                 CHECK(strcmp(line, want_detect[ndetect]) == 0);
                 ndetect++;
@@ -2213,6 +2240,7 @@ int main(void) {
         CHECK(nprobes == 2);
         CHECK(nratehist == 3);
         CHECK(nflap == 2);
+        CHECK(ntraffic == 1);
         CHECK(ndetect == 1);
         CHECK(nsuspectdead == 2);
         CHECK(nindirect == 2);
@@ -3436,22 +3464,24 @@ int main(void) {
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17999 1 ALIVE - self\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17901 1 ALIVE ") != NULL);
         /* Snapshot counters (1.15.0, RTT/detect 1.16.0,
-         * phi/probe-rate 1.17.0): the
+         * phi/probe-rate 1.17.0, per-kind traffic 1.18.0): the
          * canned seed peer carries its live phi (capped 30.00),
          * probe counts, window probe_rate 0.80, mean-RTT, flap,
-         * RTT histogram, last/worst RTT, detection-latency and
-         * suspect-to-dead (last and mean/max/samples), indirect
+         * traffic totals, RTT histogram, last/worst RTT,
+         * detection-latency and suspect-to-dead (last and
+         * mean/max/samples), per-kind traffic arrays, indirect
          * and relay counts after the source, in EVENT-log order;
          * the peer-file peer carries probes, its zero RTT (a real
          * answered sub-millisecond probe, not a fabricated zero)
-         * plus its relay-less/dropped-only groups, and no detect
-         * fields (never suspected here); self (checked above)
-         * and groups with nothing to report (traffic here,
-         * seed_rejoins) carry none. */
+         * plus its relay-less/dropped-only groups, and no traffic
+         * or detect fields (never exchanged a datagram or been
+         * suspected here); self (checked above) and groups with
+         * nothing to report (seed_rejoins) carry none. */
         CHECK(strstr(wbuf, " seed phi=30.00"
                            " probes_sent=5 probes_answered=4"
                            " probe_rate=0.80 rtt_mean_ms=2"
                            " flaps_10m=2 flap_count=2"
+                           " traffic_sent=120 traffic_recv=118"
                            " rtt_hist=[2,1,1,0,0]"
                            " rtt_ms=3 rtt_max_ms=7"
                            " detect_ms=203 suspect_dead_ms=301"
@@ -3460,6 +3490,8 @@ int main(void) {
                            " suspect_dead_mean_ms=301"
                            " suspect_dead_max_ms=302"
                            " suspect_dead_samples=2"
+                           " traffic_sent_kinds=[40,30,2,1,25,22]"
+                           " traffic_recv_kinds=[38,28,1,1,24,26]"
                            " indirect_requested=6 indirect_answered=2"
                            " indirect_unanswered=1 indirect_relayless=0"
                            " relay_forwarded=4 relay_expired=1"
@@ -3475,7 +3507,10 @@ int main(void) {
                            " indirect_unanswered=0 indirect_relayless=3"
                            " relay_forwarded=0 relay_expired=0"
                            " relay_dropped=5\n") != NULL);
-        CHECK(strstr(wbuf, "traffic_sent=") == NULL);
+        /* The peer-file peer exchanged no datagram, so exactly
+         * one member (the seed peer) carries traffic fields. */
+        CHECK(strstr(wbuf, "traffic_sent_kinds=[40,30,2,1,25,22]")
+              != NULL);
         CHECK(strstr(wbuf, "seed_rejoins=") == NULL);
         /* MEMBERS still answers while the WATCH is open. */
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);

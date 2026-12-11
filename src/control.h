@@ -653,7 +653,10 @@
  *       1.17.0 adds phi (phi-accrual mode with heartbeat history
  *       only, the live value) before the probe counts and
  *       probe_rate (once a probe is in the recent window) after
- *       them, in EVENT-log order, each group only
+ *       them; 1.18.0 adds traffic_sent_kinds/traffic_recv_kinds
+ *       (six counts each, PING/ACK/PING_REQ/JOIN/GOSSIP/SYNC
+ *       order, only after any datagram) after the suspect-dead
+ *       aggregates, in EVENT-log order, each group only
  *       when it has something to report, never a fabricated
  *       zero, self carrying none — the same names and order the
  *       EVENT log freezes them in) — then

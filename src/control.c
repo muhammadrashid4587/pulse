@@ -430,14 +430,15 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
 }
 
 /* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0, phi/probe-rate
- * 1.17.0): the PEERS shape
+ * 1.17.0, per-kind traffic 1.18.0): the PEERS shape
  * plus the member's live counters as trailing key=value fields,
  * in the same order and under the same names the WATCH EVENT log
  * freezes them (phi, probes, probe rate, mean RTT, flaps,
  * traffic totals, RTT
  * histogram, last/worst RTT, detection latency and its
- * aggregates, suspect-to-dead and its aggregates, indirect,
- * relay, seed re-JOINs), so a watcher connecting mid-incident
+ * aggregates, suspect-to-dead and its aggregates, per-kind
+ * traffic, indirect, relay, seed re-JOINs), so a watcher
+ * connecting mid-incident
  * sees the counts behind the current table without a second
  * METRICS or JSON poll whose values have already moved on. A
  * counter group rides only when it has something to report —
@@ -449,7 +450,12 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * recent window (member_probe_rate >= 0, the JSON gate; a DEAD
  * member keeps its frozen window rate, 0.00 included), RTT only after
  * an answered probe, flaps only after a completed cycle, traffic
- * only after any datagram, detect only after a locally measured
+ * totals and per-kind traffic (PING, ACK, PING_REQ, JOIN, GOSSIP,
+ * SYNC order, the EVENT log's traffic_sent_kinds/
+ * traffic_recv_kinds arrays) only after any datagram — a kind
+ * never exchanged reads a real 0 inside the array, like the
+ * EVENT log, while a member with no traffic carries neither
+ * group — detect only after a locally measured
  * suspicion, suspect_dead only after a locally swept death,
  * indirect/relay only after any such count, seed_rejoins only
  * for a seed this node has re-joined — never a fabricated zero,
@@ -524,6 +530,22 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)member_suspect_dead_mean_ms(m),
                         (long long)m->suspect_dead_max_ms,
                         (long long)m->suspect_dead_samples);
+    if (member_traffic_total(m) > 0) {
+        APPEND_COUNTERS(" traffic_sent_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                        (long long)m->traffic_sent[0],
+                        (long long)m->traffic_sent[1],
+                        (long long)m->traffic_sent[2],
+                        (long long)m->traffic_sent[3],
+                        (long long)m->traffic_sent[4],
+                        (long long)m->traffic_sent[5]);
+        APPEND_COUNTERS(" traffic_recv_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                        (long long)m->traffic_recv[0],
+                        (long long)m->traffic_recv[1],
+                        (long long)m->traffic_recv[2],
+                        (long long)m->traffic_recv[3],
+                        (long long)m->traffic_recv[4],
+                        (long long)m->traffic_recv[5]);
+    }
     if (m->indirect_requested > 0 || m->indirect_answered > 0 ||
         m->indirect_unanswered > 0 || m->indirect_relayless > 0)
         APPEND_COUNTERS(" indirect_requested=%lld"
