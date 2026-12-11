@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Integration test for snapshot counters (1.15.0, RTT/detect
 # 1.16.0, phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
-# suspect-age/histories 1.19.0, last-gossip age 1.20.0): a WATCH
+# suspect-age/histories 1.19.0, last-gossip age 1.20.0,
+# member metadata 1.21.0): a WATCH
 # SNAPSHOT line carries the member's live counters as trailing
 # key=value fields after the source — phi (phi mode only),
 # probes_sent/probes_answered, probe_rate,
@@ -11,6 +12,7 @@
 # and aggregates, phi_hist (phi mode only),
 # traffic_sent_kinds/traffic_recv_kinds
 # (PING/ACK/PING_REQ/JOIN/GOSSIP/SYNC, summing to the totals),
+# meta=<k=v,k=v> (the member's annotations, self included),
 # indirect_*, relay_* and seed_rejoins, each
 # group only when it
 # has something to report, in the same names and order the EVENT
@@ -23,8 +25,10 @@
 #     phi=/phi_hist/suspect_ms (phi-accrual off, peer ALIVE),
 #     its probe_rate_hist summary, and its live RTT (mean, histogram
 #     summing to probes_answered, last <= max; no detect fields,
-#     never suspected), while self's SNAPSHOT stays the plain
-#     PEERS shape with no counters at all.
+#     never suspected) and its gossiped annotations as
+#     meta=role=worker,zone=us-east-1 after the traffic kinds,
+#     while self's SNAPSHOT carries only its own
+#     meta=role=gateway and no counters at all.
 #  2. PEERS on the same node keeps the plain shape too: counters
 #     ride only on the snapshot, taken once at stream open.
 set -u
@@ -67,8 +71,8 @@ cat > "$TMP/peers" <<'EOF'
 127.0.0.1:17472
 EOF
 
-(cd "$TMP/n1" && exec "$BIN" --port 17471 --peer-file "$TMP/peers" --control-port 18471 --dead-retention 120 > "$TMP/n1.log" 2>&1 & echo $! > "$TMP/n1.pid")
-(cd "$TMP/n2" && exec "$BIN" --port 17472 --peer-file "$TMP/peers" --control-port 18472 --dead-retention 120 > "$TMP/n2.log" 2>&1 & echo $! > "$TMP/n2.pid")
+(cd "$TMP/n1" && exec "$BIN" --port 17471 --peer-file "$TMP/peers" --control-port 18471 --dead-retention 120 --meta role=gateway > "$TMP/n1.log" 2>&1 & echo $! > "$TMP/n1.pid")
+(cd "$TMP/n2" && exec "$BIN" --port 17472 --peer-file "$TMP/peers" --control-port 18472 --dead-retention 120 --meta role=worker --meta zone=us-east-1 > "$TMP/n2.log" 2>&1 & echo $! > "$TMP/n2.pid")
 
 if wait_for "$TMP/n1.log" "STATUS alive=2" 10 \
    && wait_for "$TMP/n2.log" "STATUS alive=2" 10; then
@@ -78,6 +82,12 @@ else
     for f in n1 n2; do echo "--- $f.log"; tail -5 "$TMP/$f.log"; done
 fi
 sleep 1
+# Member metadata (1.21.0): wait until node 1 has learned the
+# peer's annotations via gossip before snapshotting.
+for _ in $(seq 1 25); do
+    if "$CTL" 127.0.0.1:18471 MEMBERS 2>/dev/null | grep -q 'role=worker,zone=us-east-1'; then break; fi
+    sleep 0.2
+done
 
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18471" WATCH > "$TMP/watch.out" 2>&1 & echo $! > "$TMP/watch.pid")
 if wait_for "$TMP/watch.out" "^END$" 10; then
@@ -88,7 +98,7 @@ else
 fi
 
 peer_line="$(grep -E '^SNAPSHOT 127\.0\.0\.1:17472 ' "$TMP/watch.out" | head -n 1)"
-if printf '%s' "$peer_line" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17472 1 ALIVE [0-9]+ peer-file probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=[0-9]+\.[0-9][0-9]( suspect_ms=[0-9]+)? rtt_mean_ms=[0-9]+( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] probe_rate_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+ last_gossip_ms=[0-9]+ rtt_ms=[0-9]+ rtt_max_ms=[0-9]+( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( phi_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+)?( traffic_sent_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] traffic_recv_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\])?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+)?$'; then
+if printf '%s' "$peer_line" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17472 1 ALIVE [0-9]+ peer-file probes_sent=[0-9]+ probes_answered=[0-9]+ probe_rate=[0-9]+\.[0-9][0-9]( suspect_ms=[0-9]+)? rtt_mean_ms=[0-9]+( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+ rtt_hist=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] probe_rate_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+ last_gossip_ms=[0-9]+ rtt_ms=[0-9]+ rtt_max_ms=[0-9]+( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( phi_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+)?( traffic_sent_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] traffic_recv_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\])? meta=role=worker,zone=us-east-1( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+)?$'; then
     note ok "peer SNAPSHOT carries probe, RTT and traffic counters"
 else
     note fail "peer SNAPSHOT carries probe, RTT and traffic counters (got '$peer_line')"
@@ -122,16 +132,16 @@ else
     note fail "snapshot counters are sane (sent '$sent' ans '$ans' tsent '$tsent' trecv '$trecv' rtt '$rtt_mean/$rtt_last/$rtt_max' hist '$rtt_hist' line '$peer_line')"
 fi
 
-if grep -Eq '^SNAPSHOT 127\.0\.0\.1:17471 1 ALIVE - self$' "$TMP/watch.out"; then
-    note ok "self SNAPSHOT carries no counters"
+if grep -Eq '^SNAPSHOT 127\.0\.0\.1:17471 1 ALIVE - self meta=role=gateway$' "$TMP/watch.out"; then
+    note ok "self SNAPSHOT carries only its meta, no counters"
 else
-    note fail "self SNAPSHOT carries no counters"
+    note fail "self SNAPSHOT carries only its meta, no counters"
     grep '^SNAPSHOT' "$TMP/watch.out" 2>/dev/null
 fi
 
 peers_out="$("$CTL" 127.0.0.1:18471 PEERS 2>/dev/null)"
 if printf '%s\n' "$peers_out" | grep -Eq '^PEER 127\.0\.0\.1:17472 1 ALIVE [0-9]+ peer-file$' \
-   && ! printf '%s\n' "$peers_out" | grep -q 'probes_sent=\|last_gossip_ms='; then
+   && ! printf '%s\n' "$peers_out" | grep -q 'probes_sent=\|last_gossip_ms=\|meta='; then
     note ok "PEERS keeps the plain shape, no counters"
 else
     note fail "PEERS keeps the plain shape, no counters"

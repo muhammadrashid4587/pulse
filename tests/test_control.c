@@ -432,6 +432,14 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
                 m->traffic_recv[k] = recv_kinds[k];
             }
         }
+        /* Member metadata (1.21.0): two annotations, so the
+         * SNAPSHOT line carries meta=role=worker,zone=us-east-1
+         * after the per-kind traffic and before the indirect
+         * counters, in EVENT-log position; the peer-file peer
+         * and self carry none, the DEAD peer below keeps its
+         * one annotation until GC. */
+        member_meta_set(m, "role", "worker");
+        member_meta_set(m, "zone", "us-east-1");
         /* Phi history (0.42.0): two 100 ms intervals, last
          * heartbeat ~9.8 s ago — so the live phi at scrape time
          * is pinned at the 30.00 cap (the gap is ~97 floored
@@ -545,6 +553,10 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         member_sample_probe_rate(m, now - 100);
         m->probes_sent = 0;
         m->probes_answered = 0;
+        /* Member metadata (1.21.0): the DEAD peer keeps its
+         * annotation on the snapshot until GC, like its flap
+         * count and frozen histories. */
+        member_meta_set(m, "role", "api");
     }
 }
 
@@ -3476,7 +3488,7 @@ int main(void) {
         /* Snapshot counters (1.15.0, RTT/detect 1.16.0,
          * phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
          * suspect-age/histories 1.19.0, last-gossip age
-         * 1.20.0): the
+         * 1.20.0, member metadata 1.21.0): the
          * canned seed peer carries its live phi (capped 30.00),
          * probe counts, window probe_rate 0.80, mean-RTT, flap,
          * traffic totals, RTT histogram, probe-rate history
@@ -3548,6 +3560,7 @@ int main(void) {
                            " phi_hist=0.80 0.80 3"
                            " traffic_sent_kinds=[40,30,2,1,25,22]"
                            " traffic_recv_kinds=[38,28,1,1,24,26]"
+                           " meta=role=worker,zone=us-east-1"
                            " indirect_requested=6 indirect_answered=2"
                            " indirect_unanswered=1 indirect_relayless=0"
                            " relay_forwarded=4 relay_expired=1"
@@ -3570,6 +3583,20 @@ int main(void) {
         CHECK(strstr(wbuf, "traffic_sent_kinds=[40,30,2,1,25,22]")
               != NULL);
         CHECK(strstr(wbuf, "seed_rejoins=") == NULL);
+        /* Member metadata (1.21.0): exactly the seed peer and
+         * the DEAD peer carry meta= in the snapshot; self and
+         * the peer-file peer, with no annotations, carry none
+         * — never a fabricated empty field. */
+        {
+            int nmeta = 0;
+            const char *scan = wbuf;
+            while ((scan = strstr(scan, " meta=")) != NULL) {
+                nmeta++;
+                scan++;
+            }
+            CHECK(nmeta == 2);
+            CHECK(strstr(wbuf, " meta=role=api\n") != NULL);
+        }
         /* MEMBERS still answers while the WATCH is open. */
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
@@ -4198,7 +4225,8 @@ int main(void) {
                            " suspect_dead_ms=1000"
                            " suspect_dead_mean_ms=1000"
                            " suspect_dead_max_ms=1000"
-                           " suspect_dead_samples=1\n") != NULL);
+                           " suspect_dead_samples=1"
+                           " meta=role=api\n") != NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17901") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17903") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17999") == NULL);

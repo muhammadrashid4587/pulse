@@ -664,10 +664,14 @@
  *       after the suspect-dead aggregates; 1.20.0 adds
  *       last_gossip_ms (live age since gossip last arrived
  *       from the member, only when heard gossiping from)
- *       after probe_rate_hist, in EVENT-log
+ *       after probe_rate_hist; 1.21.0 adds
+ *       meta=<k=v,k=v> (the member's annotations, after the
+ *       per-kind traffic and before the indirect counters,
+ *       only when it carries at least one — self included,
+ *       the one field self does carry), in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
- *       zero, self carrying none — the same names and order the
+ *       zero, self carrying no counters — the same names and order the
  *       EVENT log freezes them in) — then
  *       END, then one EVENT line per membership event as it happens:
  *       EVENT <seq> <JOINED|SUSPECTED|DEAD|REVIVED|DROPPED|REFUTED|QUIET|LOWRATE|RATEOK|QUIETOK|SLOW|SLOWOK|FLAPRATE|FLAPOK|FLAP>

@@ -431,14 +431,16 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
 
 /* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0, phi/probe-rate
  * 1.17.0, per-kind traffic 1.18.0, suspect-age/histories
- * 1.19.0, last-gossip age 1.20.0): the PEERS shape
+ * 1.19.0, last-gossip age 1.20.0, member metadata 1.21.0):
+ * the PEERS shape
  * plus the member's live counters as trailing key=value fields,
  * in the same order and under the same names the WATCH EVENT log
  * freezes them (phi, probes, probe rate, suspicion age, mean
  * RTT, flaps, traffic totals, RTT histogram, probe-rate
  * history, last-gossip age, last/worst RTT, detection latency and its
  * aggregates, suspect-to-dead and its aggregates, phi history,
- * per-kind traffic, indirect, relay, seed re-JOINs), so a watcher
+ * per-kind traffic, member metadata, indirect, relay, seed
+ * re-JOINs), so a watcher
  * connecting mid-incident
  * sees the counts behind the current table without a second
  * METRICS or JSON poll whose values have already moved on. A
@@ -472,7 +474,16 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * suspicion, suspect_dead only after a locally swept death,
  * indirect/relay only after any such count, seed_rejoins only
  * for a seed this node has re-joined — never a fabricated zero,
- * and self carries none. The detect and suspect_dead groups are
+ * and self carries no counters. Member metadata (1.21.0) is
+ * the one exception to self carrying nothing: meta=<k=v,k=v>
+ * (the EVENT log's field, the pairs JSON reports as the
+ * "meta" object and MEMBERS as its last field) rides after
+ * the per-kind traffic and before the indirect counters for
+ * any member carrying at least one annotation, self included
+ * — a watcher should not need a second poll to learn which
+ * member is the worker in which zone — and a member with no
+ * annotations carries no meta field, never a fabricated
+ * empty one. The detect and suspect_dead groups are
  * independent, like the EVENT log's: a peer suspected but not
  * yet swept dead carries detect fields and no suspect_dead
  * fields, and a gossip-suspected peer swept dead here carries
@@ -480,15 +491,34 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * taken once at stream open, carries counters. metrics may be
  * NULL (no metrics hook), in which case seed_rejoins is
  * omitted. */
+/* Append " meta=<k=v,k=v>" (1.21.0) when the member carries
+ * annotations; shared by the self line (meta only, no
+ * counters) and the peer line (meta in its EVENT-log
+ * position, after per-kind traffic, before indirect). */
+static void append_snapshot_meta(char *line, size_t cap, size_t *used,
+                                 const member_t *m) {
+    if (m->meta_count <= 0) return;
+    char meta_buf[PULSE_MAX_META * (PULSE_META_MAX_LEN + 1)];
+    if (member_meta_format(m, meta_buf, sizeof meta_buf) < 0 ||
+        meta_buf[0] == '\0')
+        return;
+    snprintf(line + *used, cap - *used, " meta=%s", meta_buf);
+    *used = strlen(line);
+}
+
 static void format_snapshot_line(char *line, size_t cap,
                                  const member_t *m,
                                  const control_hooks_t *hooks,
                                  const pulse_metrics_t *metrics,
                                  int64_t now) {
     format_peer_line(line, cap, "SNAPSHOT", m, hooks, now);
-    if (strcmp(m->id, hooks->self_id) == 0) return;
     size_t used = strlen(line);
     if (used > 0 && line[used - 1] == '\n') line[--used] = '\0';
+    if (strcmp(m->id, hooks->self_id) == 0) {
+        append_snapshot_meta(line, cap, &used, m);
+        snprintf(line + used, cap - used, "\n");
+        return;
+    }
 #define APPEND_COUNTERS(...) do { \
         snprintf(line + used, cap - used, __VA_ARGS__); \
         used = strlen(line); \
@@ -582,6 +612,7 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)m->traffic_recv[4],
                         (long long)m->traffic_recv[5]);
     }
+    append_snapshot_meta(line, cap, &used, m);
     if (m->indirect_requested > 0 || m->indirect_answered > 0 ||
         m->indirect_unanswered > 0 || m->indirect_relayless > 0)
         APPEND_COUNTERS(" indirect_requested=%lld"
