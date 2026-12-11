@@ -3415,6 +3415,10 @@ int main(void) {
      * one-shot command on another connection still answers: the
      * stream does not starve the control plane. */
     pulse_event_log_init(&g_watch_log, PULSE_EVENT_LOG_CAP);
+    /* Snapshot phi (1.17.0): phi mode on for this first stream, so
+     * the canned seed peer (heartbeat history, phi capped) carries
+     * phi= and the peer-file peer (no history) does not. */
+    g_phi_mode = 1;
     g_hooks.watch_next = watch_next_hook;
     g_hooks.watch_latest_seq = watch_latest_seq_hook;
     g_hooks.watch_oldest_seq = watch_oldest_seq_hook;
@@ -3431,8 +3435,10 @@ int main(void) {
         CHECK(strncmp(wbuf, "OK watching\n", 12) == 0);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17999 1 ALIVE - self\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17901 1 ALIVE ") != NULL);
-        /* Snapshot counters (1.15.0, RTT/detect 1.16.0): the
-         * canned seed peer carries its probe, mean-RTT, flap,
+        /* Snapshot counters (1.15.0, RTT/detect 1.16.0,
+         * phi/probe-rate 1.17.0): the
+         * canned seed peer carries its live phi (capped 30.00),
+         * probe counts, window probe_rate 0.80, mean-RTT, flap,
          * RTT histogram, last/worst RTT, detection-latency and
          * suspect-to-dead (last and mean/max/samples), indirect
          * and relay counts after the source, in EVENT-log order;
@@ -3442,8 +3448,9 @@ int main(void) {
          * fields (never suspected here); self (checked above)
          * and groups with nothing to report (traffic here,
          * seed_rejoins) carry none. */
-        CHECK(strstr(wbuf, " seed probes_sent=5 probes_answered=4"
-                           " rtt_mean_ms=2"
+        CHECK(strstr(wbuf, " seed phi=30.00"
+                           " probes_sent=5 probes_answered=4"
+                           " probe_rate=0.80 rtt_mean_ms=2"
                            " flaps_10m=2 flap_count=2"
                            " rtt_hist=[2,1,1,0,0]"
                            " rtt_ms=3 rtt_max_ms=7"
@@ -3458,7 +3465,10 @@ int main(void) {
                            " relay_forwarded=4 relay_expired=1"
                            " relay_dropped=2\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17903 2 ALIVE ") != NULL);
+        /* No phi history, so no phi= despite phi mode on; its
+         * window rate is the canned low 0.20. */
         CHECK(strstr(wbuf, " peer-file probes_sent=2 probes_answered=1"
+                           " probe_rate=0.20"
                            " rtt_mean_ms=0 rtt_hist=[1,0,0,0,0]"
                            " rtt_ms=0 rtt_max_ms=0"
                            " indirect_requested=0 indirect_answered=0"
@@ -3482,6 +3492,7 @@ int main(void) {
                                "EVENT 2 SUSPECTED 127.0.0.1:17903 2 1700000001\n",
                                3000));
         close(wfd);
+        g_phi_mode = 0;
     }
 
     /* WATCH subscriber count (0.33.0): METRICS and JSON report how
@@ -4079,10 +4090,13 @@ int main(void) {
          * never heard from, so its last-seen is '-'. */
         /* Its one completed flap cycle rides too (1.15.0), and
          * its suspect-to-dead duration with aggregates (1.16.0);
-         * it was never probed or locally suspected, so no probe,
-         * RTT or detect counters — the suspect_dead group rides
-         * independently of detect. */
+         * its frozen window probe_rate=0.00 rides too (1.17.0,
+         * before the flaps, in EVENT-log order) even though its
+         * lifetime probe counts are 0; it was never locally
+         * suspected, so no probe counts, RTT or detect counters
+         * — the suspect_dead group rides independently. */
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17902 1 DEAD - discovered"
+                           " probe_rate=0.00"
                            " flaps_10m=1 flap_count=1"
                            " suspect_dead_ms=1000"
                            " suspect_dead_mean_ms=1000"

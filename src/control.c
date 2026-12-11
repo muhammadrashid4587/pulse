@@ -429,17 +429,25 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
              source);
 }
 
-/* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0): the PEERS shape
+/* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0, phi/probe-rate
+ * 1.17.0): the PEERS shape
  * plus the member's live counters as trailing key=value fields,
  * in the same order and under the same names the WATCH EVENT log
- * freezes them (probes, mean RTT, flaps, traffic totals, RTT
+ * freezes them (phi, probes, probe rate, mean RTT, flaps,
+ * traffic totals, RTT
  * histogram, last/worst RTT, detection latency and its
  * aggregates, suspect-to-dead and its aggregates, indirect,
  * relay, seed re-JOINs), so a watcher connecting mid-incident
  * sees the counts behind the current table without a second
  * METRICS or JSON poll whose values have already moved on. A
  * counter group rides only when it has something to report —
- * probes only for a member this node has probed, RTT only after
+ * phi only in phi-accrual mode for a member with enough
+ * heartbeat history (the JSON/MEMBERS gate; the live value at
+ * stream open, two decimals, where the EVENT log's phi is the
+ * frozen threshold crossing), probes only for a member this
+ * node has probed, probe_rate only once a probe is in the
+ * recent window (member_probe_rate >= 0, the JSON gate; a DEAD
+ * member keeps its frozen window rate, 0.00 included), RTT only after
  * an answered probe, flaps only after a completed cycle, traffic
  * only after any datagram, detect only after a locally measured
  * suspicion, suspect_dead only after a locally swept death,
@@ -466,10 +474,15 @@ static void format_snapshot_line(char *line, size_t cap,
         snprintf(line + used, cap - used, __VA_ARGS__); \
         used = strlen(line); \
     } while (0)
+    if (hooks->phi_enabled && hooks->phi_enabled(hooks->ctx) &&
+        m->phi.have_last && m->phi.count >= PULSE_PHI_MIN_SAMPLES)
+        APPEND_COUNTERS(" phi=%.2f", phi_value(&m->phi, now));
     if (m->probes_sent > 0)
         APPEND_COUNTERS(" probes_sent=%lld probes_answered=%lld",
                         (long long)m->probes_sent,
                         (long long)m->probes_answered);
+    if (member_probe_rate(m) >= 0)
+        APPEND_COUNTERS(" probe_rate=%.2f", member_probe_rate(m));
     if (m->rtt_samples > 0)
         APPEND_COUNTERS(" rtt_mean_ms=%lld",
                         (long long)member_rtt_mean_ms(m));
