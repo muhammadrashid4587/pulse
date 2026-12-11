@@ -2925,6 +2925,13 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
         for (int j = 0; j < actions[i].n_inter; j++) {
             gossip_send_ping_req(g_send_sock, &actions[i].inter[j], actions[i].seq,
                                  actions[i].target_id, g_self_id);
+            /* Requested indirect probe (1.6.0): one count per
+             * PING_REQ datagram this node sends as a requester,
+             * so one escalation to two relays counts two — the
+             * requester-side trace that the indirect leg fired,
+             * where expired/dropped/forwarded only ever count
+             * what other nodes asked this node to relay. */
+            metrics_note_indirect_requested(&g_metrics);
             /* Gossip traffic counters (0.80.0): the PING_REQ counts
              * against the intermediary it went to — its id is the
              * address the probe cycle picked from the table. */

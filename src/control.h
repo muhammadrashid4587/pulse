@@ -99,6 +99,13 @@
  *       JSON carries the same count as "indirect_forwarded" in
  *       the metrics object, and PROMETHEUS as
  *       pulse_indirect_forwarded_total.
+ *       indirect_requested (1.6.0) counts PING_REQs this node
+ *       sent as a requester — one per PING_REQ datagram, so one
+ *       escalation to two relays counts two — because a direct
+ *       probe went unanswered (see "Requested indirect probes").
+ *       JSON carries the same count as "indirect_requested" in
+ *       the metrics object, and PROMETHEUS as
+ *       pulse_indirect_requested_total.
  *       Transitions learned from gossip bump the counts but add no
  *       latency sample, so samples can be smaller than the counts.
  *       slow_peers is how many members currently count as slow: mean

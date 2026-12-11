@@ -316,6 +316,21 @@ int main(void) {
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_forwarded=2") != NULL);
 
+    /* Requested indirect probes (1.6.0): a PING_REQ this node
+     * sent as a requester because a direct probe went
+     * unanswered. The counter starts at 0 and rides the METRICS
+     * line next to indirect_forwarded, one count per PING_REQ
+     * datagram — an escalation to two relays counts two. */
+    CHECK(m.indirect_requested == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_requested=0") != NULL);
+    metrics_note_indirect_requested(&m);
+    metrics_note_indirect_requested(&m);
+    metrics_note_indirect_requested(&m);
+    CHECK(m.indirect_requested == 3);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "indirect_requested=3") != NULL);
+
     printf("test_metrics: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

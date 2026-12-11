@@ -1581,7 +1581,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_last_rejoin_ms\":%s,\"seed_rejoin_backoff_ms\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
-        "\"indirect_forwarded\":%lld,"
+        "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
         "\"suspect_refuted\":%lld,\"slow_peers\":%d,\"quiet_peers\":%d,"
         "\"gossip_stall_peers\":%d,"
         "\"low_probe_rate_peers\":%d,\"flap_rate_peers\":%d,"
@@ -1601,6 +1601,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.indirect_expired,
         (long long)m.indirect_dropped,
         (long long)m.indirect_forwarded,
+        (long long)m.indirect_requested,
         (long long)m.suspect_refuted,
         member_count_slow(&t, hooks->slow_rtt_threshold_ms),
         member_count_quiet(&t, hooks->self_id, hooks->quiet_threshold_ms, now),
@@ -1912,6 +1913,19 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         "# TYPE pulse_indirect_forwarded_total counter\n"
         "pulse_indirect_forwarded_total %lld\n",
         (long long)m.indirect_forwarded) == 0;
+    /* Requested indirect probes (1.6.0): PING_REQs this node
+     * sent as a requester because a direct probe went
+     * unanswered — one count per PING_REQ datagram. A climbing
+     * counter is the trace that the requester side of the
+     * indirect leg fires at all; the relay-side counters only
+     * ever see what other nodes asked this node to relay. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_indirect_requested_total PING_REQ probes "
+        "this node sent as a requester because a direct probe "
+        "went unanswered.\n"
+        "# TYPE pulse_indirect_requested_total counter\n"
+        "pulse_indirect_requested_total %lld\n",
+        (long long)m.indirect_requested) == 0;
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_suspect_refuted_total SUSPECT to ALIVE "
         "transitions: suspicions that turned out wrong.\n"
