@@ -431,12 +431,12 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
 
 /* One SNAPSHOT line (1.15.0, RTT/detect 1.16.0, phi/probe-rate
  * 1.17.0, per-kind traffic 1.18.0, suspect-age/histories
- * 1.19.0): the PEERS shape
+ * 1.19.0, last-gossip age 1.20.0): the PEERS shape
  * plus the member's live counters as trailing key=value fields,
  * in the same order and under the same names the WATCH EVENT log
  * freezes them (phi, probes, probe rate, suspicion age, mean
  * RTT, flaps, traffic totals, RTT histogram, probe-rate
- * history, last/worst RTT, detection latency and its
+ * history, last-gossip age, last/worst RTT, detection latency and its
  * aggregates, suspect-to-dead and its aggregates, phi history,
  * per-kind traffic, indirect, relay, seed re-JOINs), so a watcher
  * connecting mid-incident
@@ -455,7 +455,11 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
  * EVENT log's suspect_ms is the refute latency frozen at a
  * REVIVED — probe_rate_hist (latest/min/samples, the RATEHIST
  * summary) only after a probe cycle sampled the rate, a DEAD
- * member keeping its frozen history, phi_hist
+ * member keeping its frozen history, last_gossip_ms only for
+ * a member heard gossiping from (member_last_gossip_age_ms
+ * >= 0, the JSON/METRICS/PROMETHEUS rule; the live age at
+ * stream open, where the EVENT log's field is the age frozen
+ * at the event), phi_hist
  * (latest/max/samples, the PHIHIST summary) under the phi gate
  * plus at least one sample, RTT only after
  * an answered probe, flaps only after a completed cycle, traffic
@@ -528,6 +532,9 @@ static void format_snapshot_line(char *line, size_t cap,
             APPEND_COUNTERS(" probe_rate_hist=%.2f %.2f %d",
                             latest, mn, n);
     }
+    if (member_last_gossip_age_ms(m, now) >= 0)
+        APPEND_COUNTERS(" last_gossip_ms=%lld",
+                        (long long)member_last_gossip_age_ms(m, now));
     if (m->rtt_samples > 0)
         APPEND_COUNTERS(" rtt_ms=%lld rtt_max_ms=%lld",
                         (long long)m->rtt_ms,

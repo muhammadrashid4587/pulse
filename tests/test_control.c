@@ -3475,11 +3475,12 @@ int main(void) {
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17901 1 ALIVE ") != NULL);
         /* Snapshot counters (1.15.0, RTT/detect 1.16.0,
          * phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
-         * suspect-age/histories 1.19.0): the
+         * suspect-age/histories 1.19.0, last-gossip age
+         * 1.20.0): the
          * canned seed peer carries its live phi (capped 30.00),
          * probe counts, window probe_rate 0.80, mean-RTT, flap,
          * traffic totals, RTT histogram, probe-rate history
-         * (latest/min/samples), last/worst RTT,
+         * (latest/min/samples), last-gossip age, last/worst RTT,
          * detection-latency and suspect-to-dead (last and
          * mean/max/samples), phi history (latest/max/samples),
          * per-kind traffic arrays, indirect
@@ -3497,7 +3498,47 @@ int main(void) {
                            " traffic_sent=120 traffic_recv=118"
                            " rtt_hist=[2,1,1,0,0]"
                            " probe_rate_hist=0.80 0.80 2"
-                           " rtt_ms=3 rtt_max_ms=7"
+                           " last_gossip_ms=") != NULL);
+        /* Last-gossip age (1.20.0): the canned seed and peer-file
+         * peers were heard gossiping from just now, so each
+         * carries a small live age after probe_rate_hist and
+         * before rtt_ms; self and the never-heard DEAD member
+         * carry none — exactly two in the snapshot. The age is
+         * parsed, not exact-matched, since it moves with time. */
+        {
+            const char *g1 = strstr(wbuf, " probe_rate_hist=0.80 0.80 2"
+                                          " last_gossip_ms=");
+            CHECK(g1 != NULL);
+            if (g1) {
+                const char *num = g1 + strlen(" probe_rate_hist=0.80"
+                                              " 0.80 2 last_gossip_ms=");
+                char *end = NULL;
+                long age = strtol(num, &end, 10);
+                CHECK(end != num && age >= 0 && age < 10000);
+                CHECK(end && strncmp(end, " rtt_ms=3 rtt_max_ms=7"
+                                          " detect_ms=203", 36) == 0);
+            }
+            const char *g2 = strstr(wbuf, " probe_rate_hist=0.20 0.20 2"
+                                          " last_gossip_ms=");
+            CHECK(g2 != NULL);
+            if (g2) {
+                const char *num = g2 + strlen(" probe_rate_hist=0.20"
+                                              " 0.20 2 last_gossip_ms=");
+                char *end = NULL;
+                long age = strtol(num, &end, 10);
+                CHECK(end != num && age >= 0 && age < 10000);
+                CHECK(end && strncmp(end, " rtt_ms=0 rtt_max_ms=0"
+                                          " indirect_requested=0", 43) == 0);
+            }
+            int ngossip = 0;
+            const char *scan = wbuf;
+            while ((scan = strstr(scan, " last_gossip_ms=")) != NULL) {
+                ngossip++;
+                scan++;
+            }
+            CHECK(ngossip == 2);
+        }
+        CHECK(strstr(wbuf, " rtt_ms=3 rtt_max_ms=7"
                            " detect_ms=203 suspect_dead_ms=301"
                            " detect_mean_ms=225 detect_max_ms=300"
                            " detect_samples=2"
@@ -3518,7 +3559,8 @@ int main(void) {
                            " probe_rate=0.20"
                            " rtt_mean_ms=0 rtt_hist=[1,0,0,0,0]"
                            " probe_rate_hist=0.20 0.20 2"
-                           " rtt_ms=0 rtt_max_ms=0"
+                           " last_gossip_ms=") != NULL);
+        CHECK(strstr(wbuf, " rtt_ms=0 rtt_max_ms=0"
                            " indirect_requested=0 indirect_answered=0"
                            " indirect_unanswered=0 indirect_relayless=3"
                            " relay_forwarded=0 relay_expired=0"

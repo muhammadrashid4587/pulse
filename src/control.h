@@ -661,7 +661,10 @@
  *       probe_rate_hist (latest/min/samples, after a sampled
  *       probe cycle) after rtt_hist, and phi_hist
  *       (latest/max/samples, the phi gate plus a sample)
- *       after the suspect-dead aggregates, in EVENT-log
+ *       after the suspect-dead aggregates; 1.20.0 adds
+ *       last_gossip_ms (live age since gossip last arrived
+ *       from the member, only when heard gossiping from)
+ *       after probe_rate_hist, in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
  *       zero, self carrying none — the same names and order the
