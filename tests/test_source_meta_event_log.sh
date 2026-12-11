@@ -256,16 +256,16 @@ fi
 # 4. The persisted <data-dir>/events file carries the same DEAD
 # lines for both peers, and a WATCH FROM 0 replay shows them too,
 # with the same frozen source and metadata.
-if grep -Eq " DEAD 127.0.0.1:17993 [0-9]+ [0-9]+ .* source=peer-file meta=role=api,zone=us-east-1( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?\$" "$TMP/n1/events" \
-   && grep ' DEAD 127.0.0.1:17994 ' "$TMP/n1/events" | grep -Eq ' source=peer-file( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?$'; then
+if grep -Eq " DEAD 127.0.0.1:17993 [0-9]+ [0-9]+ .* source=peer-file meta=role=api,zone=us-east-1( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?\$" "$TMP/n1/events" \
+   && grep ' DEAD 127.0.0.1:17994 ' "$TMP/n1/events" | grep -Eq ' source=peer-file( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?$'; then
     note ok "persisted events file carries the DEAD lines with frozen source/meta for node 2 and source only for node 3"
 else
     note fail "persisted events file carries the DEAD lines with frozen source/meta for node 2 and source only for node 3"
     grep 'DEAD' "$TMP/n1/events" 2>/dev/null || echo "(no events file)"
 fi
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18990" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17993 [0-9]+ [0-9]+ .* source=peer-file meta=role=api,zone=us-east-1( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?\$" 10 \
-   && wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17994 [0-9]+ [0-9]+ .* source=peer-file( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17993 [0-9]+ [0-9]+ .* source=peer-file meta=role=api,zone=us-east-1( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?\$" 10 \
+   && wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17994 [0-9]+ [0-9]+ .* source=peer-file( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the DEAD events with the same frozen source and metadata"
 else
     note fail "replayed WATCH shows the DEAD events with the same frozen source and metadata"

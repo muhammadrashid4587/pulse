@@ -3999,7 +3999,15 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * indirect_unanswered=<n> indirect_relayless=<n>"
              * after the meta field when it is present, frozen
              * at the event; self and a member never escalated
-             * about carry none, never a fabricated zero. */
+             * about carry none, never a fabricated zero. Relay
+             * counters (1.13.0): an event whose member has any
+             * relay count carries the three per-member counts
+             * as trailing " relay_forwarded=<n>
+             * relay_expired=<n> relay_dropped=<n>" after the
+             * indirect counters when they are present, frozen
+             * at the event; self and a member nobody asked
+             * this node to relay about carry none, never a
+             * fabricated zero. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -4189,6 +4197,16 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          (long long)ev.indirect_answered,
                          (long long)ev.indirect_unanswered,
                          (long long)ev.indirect_relayless);
+                used = strlen(line);
+            }
+            if (ev.relay_forwarded >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " relay_forwarded=%lld"
+                         " relay_expired=%lld"
+                         " relay_dropped=%lld",
+                         (long long)ev.relay_forwarded,
+                         (long long)ev.relay_expired,
+                         (long long)ev.relay_dropped);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

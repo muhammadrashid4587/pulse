@@ -4690,6 +4690,50 @@ are covered at the unit level in `tests/test_member.c`, on all
 three surfaces in `tests/test_control.c`, and end to end in
 `tests/test_indirect_relay_member.sh`.
 
+## Relay counters in the event log
+
+Since 1.13.0 the per-member relay counters are also frozen
+onto every `WATCH` `EVENT` line — trailing
+` relay_forwarded=<n> relay_expired=<n> relay_dropped=<n>`
+after the indirect counters when they are present — and into
+the persisted `<data-dir>/events` file, for every event whose
+member has any relay count: a replayed `DEAD` still shows how
+much relay load the peer's silence had already shed here when
+the death was recorded, since the values are read off the
+member at record time — later `PING_REQ`s cannot rewrite what
+an earlier event saw, and a dead peer keeps the counts it died
+with until it is garbage-collected. A dropped-only member
+carries `relay_forwarded=0` — that is the shed-load case, a
+peer whose relayed probes only ever found the table full.
+Self, a member nobody asked this node to relay about, and a
+member already gone from the table when the event is recorded
+carry no fields, never a fabricated zero. Relaying runs in
+both modes, so unlike the indirect counters these can ride an
+event in `--phi-accrual` mode too, whenever another node asked
+this one to relay. Old lines without the fields still load
+with none, and the `meta` value now stops before them as well
+as before the indirect counters, so a line carrying meta and
+relay counters with no indirect quad still parses its
+annotations whole. Adding the trailing fields to every event
+line meant widening the `$`-anchored `EVENT`-line regexes in
+the shell tests to tolerate the optional new triple, as in
+1.11.0.
+
+Measured Dec 11, 2026, loopback on this machine, in
+`tests/test_indirect_relay_event_log.sh`: a node seeded with a
+dead target, blasted with 40 `PING_REQ`s about that target,
+replayed a `DEAD` carrying `relay_forwarded=0
+relay_expired=32 relay_dropped=8` — none forwarded, the 32
+accepted probes expired unanswered, the 8 that found the table
+full dropped, all frozen at the death — with the persisted
+events file carrying the same `DEAD` triple and self carrying
+no relay fields. The counters are covered at the unit level in
+`tests/test_control.c` — a `FLAP` line round-tripping with
+5 forwarded, 2 expired and 1 dropped after its indirect
+counters through save/load, and old-format lines loading with
+none — and end to end in
+`tests/test_indirect_relay_event_log.sh`.
+
 ## Tests
 
 ```sh
@@ -5642,3 +5686,4 @@ Done in 0.50.0.
 - ~~Per-member indirect counters: the 1.6.0-1.9.0 counters close the requester-side ledger for the indirect leg in total, but not per peer, so a node escalating against two flaky peers could not say which one keeps needing relays, which answers after escalation, and which only ever expires with nobody to ask; the same four counts now ride per target member — one `INDIRECT <id> <requested> <answered> <unanswered> <relayless>` line per member with any indirect count in `METRICS`, the four fields per member in `JSON` right after `probes_answered` (always numbers, 0 for self and a peer never escalated about), and labelled `pulse_member_indirect_*_total` counters in `PROMETHEUS` — requested counting PING_REQs sent for that peer (one per relay asked), answered plus unanswered plus relay-less every resolved escalation about it, a relay-less-only member still getting its line and samples with requested 0, and a DEAD member keeping its counts until GC; the member sum can trail the global total by counts whose target was GC'd between escalation and resolution, and in phi-accrual mode all four stay 0 since phi mode never escalates; detection latency is unchanged; covered by unit tests in `tests/test_member.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_member.sh` that seeds a lone node with only a dead target and reads an `INDIRECT` line of `0 0 0 67` in 6 s of probing, exactly equal to the global `indirect_relayless` in the same reply, with no line for self and `JSON` / `PROMETHEUS` agreeing; 1.10.0, the tenth minor after 1.0.0 closed the roadmap — the per-member split of the indirect ledger, not a patch.~~ Done in 1.10.0.
 - ~~Indirect counters in the event log: the per-member indirect counters (1.10.0) say how this node's escalations about each peer resolved live, but a replayed `SUSPECTED` could not say how many escalations about the peer had already failed when the suspicion fired; the same four counts now ride frozen on every `WATCH` `EVENT` line whose member has any indirect count — trailing ` indirect_requested=<n> indirect_answered=<n> indirect_unanswered=<n> indirect_relayless=<n>` after the ` meta` field when it is present — and in the persisted `<data-dir>/events` file, a relay-less-only member carrying requested 0, self and a member never escalated about or already gone from the table carrying none, never a fabricated zero, and no event carrying them in phi-accrual mode since phi mode never escalates; old lines without the fields still load with none, the `meta` value stops before them so a line carrying both parses its annotations whole, and the `$`-anchored `EVENT`-line regexes in the shell tests were widened to tolerate the optional quad, as in 0.99.0; covered by unit tests in `tests/test_control.c` for a `FLAP` line round-tripping with 8/1/2/1 after its meta and old-format lines loading with none, and an integration test in `tests/test_indirect_event_log.sh` that seeds a lone node with only a dead target and replays a `SUSPECTED` carrying `0 0 0 1` and a `DEAD` carrying `0 0 0 4`, with the persisted file agreeing and self carrying no fields; 1.11.0, the eleventh minor after 1.0.0 closed the roadmap — the indirect ledger frozen into the event log, not a patch.~~ Done in 1.11.0.
 - ~~Per-member relay counters: the 1.10.0 split closed the requester-side ledger per peer, but the relay side (expired 1.3.0, dropped 1.4.0, forwarded 1.5.0) was still global, so a relay whose 32 slots kept filling with probes about one dead target — shedding every other peer's PING_REQs — looked exactly like a relay under even load; the same three counts now ride per target member — one `RELAY <id> <forwarded> <expired> <dropped>` line per member with any relay count in `METRICS` after the `INDIRECT` lines, the three `relay_*` fields per member in `JSON` right after `indirect_relayless` (always numbers, 0 for self and a peer nobody asked this node to relay about), and labelled `pulse_member_relay_*_total` counters in `PROMETHEUS` — forwarded plus expired plus dropped every PING_REQ about that peer that resolved here, a dropped-only member still getting its line and samples with forwarded 0, and a DEAD member keeping its counts until GC; the member sum can trail the global total by counts whose target was never in the table or was GC'd before resolution, relaying runs in both modes so the counters move in phi-accrual mode too, and detection latency is unchanged; covered by unit tests in `tests/test_member.c`, by `tests/test_control.c` for the three surfaces, and an integration test in `tests/test_indirect_relay_member.sh` that blasts 40 PING_REQs about a seeded dead target at a node and reads a `RELAY` line of `0 32 8`, expired and dropped exactly equal to the globals in the same reply, with no line for self and `JSON` / `PROMETHEUS` agreeing; 1.12.0, the twelfth minor after 1.0.0 closed the roadmap — the per-member split of the relay ledger, not a patch.~~ Done in 1.12.0.
+- ~~Relay counters in the event log: the per-member relay counters (1.12.0) say how this node's relaying about each peer resolved live, but a replayed `DEAD` could not say how much relay load the peer's silence had already shed here when the death was recorded; the same three counts now ride frozen on every `WATCH` `EVENT` line whose member has any relay count — trailing ` relay_forwarded=<n> relay_expired=<n> relay_dropped=<n>` after the indirect counters when they are present — and in the persisted `<data-dir>/events` file, a dropped-only member carrying forwarded 0, self and a member nobody asked this node to relay about or already gone from the table carrying none, never a fabricated zero, and relaying running in both modes so the fields can ride an event in phi-accrual mode too; old lines without the fields still load with none, the `meta` value stops before them as well as before the indirect counters so a line carrying both parses its annotations whole, and the `$`-anchored `EVENT`-line regexes in the shell tests were widened to tolerate the optional triple, as in 1.11.0; covered by unit tests in `tests/test_control.c` for a `FLAP` line round-tripping with 5/2/1 after its indirect counters and old-format lines loading with none, and an integration test in `tests/test_indirect_relay_event_log.sh` that blasts 40 `PING_REQ`s about a seeded dead target at a node and replays a `DEAD` carrying `0 32 8`, with the persisted file agreeing and self carrying no fields; 1.13.0, the thirteenth minor after 1.0.0 closed the roadmap — the relay ledger frozen into the event log, not a patch.~~ Done in 1.13.0.

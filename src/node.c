@@ -603,6 +603,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     int64_t indirect_answered = -1;
     int64_t indirect_unanswered = -1;
     int64_t indirect_relayless = -1;
+    /* Per-member relay counters at record time (1.13.0): the
+     * three counts JSON reports per member (1.12.0), frozen on
+     * every event whose member has any of them — a
+     * dropped-only member carries forwarded 0. Self and a
+     * member nobody asked this node to relay about, or already
+     * gone from the table, has none: -1, never a fabricated
+     * zero. */
+    int64_t relay_forwarded = -1;
+    int64_t relay_expired = -1;
+    int64_t relay_dropped = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -909,6 +919,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 indirect_unanswered = m->indirect_unanswered;
                 indirect_relayless = m->indirect_relayless;
             }
+            /* Every event (1.13.0): the relay counters are
+             * frozen whatever its type, under the same any-count
+             * gate as the RELAY line, so a SUSPECTED or DEAD
+             * for a peer this node relayed about carries them
+             * too. */
+            if (m->relay_forwarded > 0 || m->relay_expired > 0 ||
+                m->relay_dropped > 0) {
+                relay_forwarded = m->relay_forwarded;
+                relay_expired = m->relay_expired;
+                relay_dropped = m->relay_dropped;
+            }
         }
         pthread_mutex_unlock(&g_lock);
     }
@@ -928,7 +949,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_indirect(
+    uint64_t seq = pulse_event_record_relay(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -944,7 +965,8 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         event_source[0] != '\0' ? event_source : NULL,
         event_meta_count >= 0 ? event_meta : NULL,
         event_meta_count, indirect_requested, indirect_answered,
-        indirect_unanswered, indirect_relayless);
+        indirect_unanswered, indirect_relayless, relay_forwarded,
+        relay_expired, relay_dropped);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1151,6 +1173,13 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     (long long)indirect_answered,
                     (long long)indirect_unanswered,
                     (long long)indirect_relayless);
+        if (relay_forwarded >= 0)
+            fprintf(f, " relay_forwarded=%lld"
+                       " relay_expired=%lld"
+                       " relay_dropped=%lld",
+                    (long long)relay_forwarded,
+                    (long long)relay_expired,
+                    (long long)relay_dropped);
         fputc('\n', f);
         fclose(f);
     }

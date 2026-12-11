@@ -573,6 +573,29 @@ typedef struct {
     int64_t indirect_answered;
     int64_t indirect_unanswered;
     int64_t indirect_relayless;
+    /* Per-member relay counters at record time (1.13.0): how
+     * PING_REQs this node was asked to relay about the member
+     * had resolved — forwarded to it, expired unanswered, or
+     * dropped because the relay table was full — when the event
+     * was recorded, the same three counts JSON reports per
+     * member as "relay_forwarded" / "relay_expired" /
+     * "relay_dropped" (1.12.0) and METRICS as a RELAY line,
+     * frozen at the event instead of recomputed at replay time,
+     * so a replayed DEAD event still shows how much relay load
+     * the peer's silence had already shed here. Carried on
+     * every event whose member has any relay count — a
+     * dropped-only member carries forwarded 0, the shed-load
+     * case. -1 for all three when nobody asked this node to
+     * relay about the member, for self, or when the member had
+     * already left the table when the event was recorded: an
+     * absent value, never a fabricated zero. A WATCH consumer
+     * reads them as trailing " relay_forwarded=<n>
+     * relay_expired=<n> relay_dropped=<n>" on the EVENT line,
+     * after the indirect counters when they are present, and
+     * the persisted log carries the same trailing fields. */
+    int64_t relay_forwarded;
+    int64_t relay_expired;
+    int64_t relay_dropped;
 } pulse_event_t;
 
 typedef struct {
@@ -1302,6 +1325,68 @@ uint64_t pulse_event_record_indirect(pulse_event_log_t *log,
                                      int64_t indirect_unanswered,
                                      int64_t indirect_relayless);
 
+/* The same, carrying the member's relay counters at record
+ * time (1.13.0) in addition to everything
+ * pulse_event_record_indirect carries: the caller passes how
+ * PING_REQs it was asked to relay about the member had
+ * resolved — forwarded, expired, dropped — the same three
+ * counts JSON reports per member (1.12.0), or -1 for all
+ * three when nobody asked it to relay about the member, it
+ * is self, or it had already left the table when the event
+ * was recorded. The counters are frozen at the event: a
+ * replayed DEAD event still shows how much relay load the
+ * peer's silence had shed here by the death — the live table
+ * only says what they are now, which for a GC'd peer is
+ * nothing at all. */
+uint64_t pulse_event_record_relay(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -1390,7 +1475,12 @@ uint64_t pulse_event_record_indirect(pulse_event_log_t *log,
  * indirect_unanswered=<n> indirect_relayless=<n>" on an event
  * whose member has any indirect-probe count — 1.11.0, after the
  * meta when it is present: the per-member indirect counters at
- * record time, the same four counts JSON reports per member,
+ * record time, the same four counts JSON reports per member —
+ * and trailing " relay_forwarded=<n> relay_expired=<n>
+ * relay_dropped=<n>" on an event whose member has any relay
+ * count — 1.13.0, after the indirect counters when they are
+ * present: the per-member relay counters at record time, the
+ * same three counts JSON reports per member,
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -1487,7 +1577,12 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * indirect counters — written before 1.11.0, or any event whose
  * member was never escalated about — loads with all four -1;
  * the meta value stops before them, so a line carrying both
- * still parses its annotations whole. */
+ * still parses its annotations whole. A line without the
+ * trailing relay counters — written before 1.13.0, or any
+ * event whose member nobody asked this node to relay about —
+ * loads with all three -1; the meta value stops before them
+ * too, so a line carrying meta and relay counters with no
+ * indirect quad still parses its annotations whole. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is
