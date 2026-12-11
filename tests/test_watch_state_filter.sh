@@ -123,7 +123,7 @@ fi
 if wait_for "$TMP/watch2.out" "^END$" 10; then
     if [ "$(head -n 1 "$TMP/watch2.out")" = "OK watching" ] \
        && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17841 1 ALIVE - self$' "$TMP/watch2.out" \
-       && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17842 1 ALIVE [0-9]+ peer-file$' "$TMP/watch2.out" \
+       && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17842 1 ALIVE [0-9]+ peer-file( probes_sent=[0-9]+ probes_answered=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?$' "$TMP/watch2.out" \
        && [ "$(grep -c '^SNAPSHOT' "$TMP/watch2.out")" -eq 2 ]; then
         note ok "STATE ALIVE WATCH snapshots both ALIVE members"
     else
@@ -218,7 +218,7 @@ fi
 # it heard gossip calling itself SUSPECT and refuted by bumping
 # its incarnation, before it was killed.
 timeout 3 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18841" WATCH STATE DEAD > "$TMP/snap_dead.out" 2>&1
-if grep -Eq '^SNAPSHOT 127\.0\.0\.1:17843 2 DEAD [0-9]+ discovered$' "$TMP/snap_dead.out" \
+if grep -Eq '^SNAPSHOT 127\.0\.0\.1:17843 2 DEAD [0-9]+ discovered( probes_sent=[0-9]+ probes_answered=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?$' "$TMP/snap_dead.out" \
    && [ "$(grep -c '^SNAPSHOT' "$TMP/snap_dead.out")" -eq 1 ]; then
     note ok "fresh STATE DEAD WATCH snapshots only the dead member"
 else
@@ -227,7 +227,7 @@ else
 fi
 timeout 3 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18841" WATCH STATE ALIVE > "$TMP/snap_alive.out" 2>&1
 if grep -Eq '^SNAPSHOT 127\.0\.0\.1:17841 1 ALIVE - self$' "$TMP/snap_alive.out" \
-   && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17842 1 ALIVE [0-9]+ peer-file$' "$TMP/snap_alive.out" \
+   && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17842 1 ALIVE [0-9]+ peer-file( probes_sent=[0-9]+ probes_answered=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?$' "$TMP/snap_alive.out" \
    && [ "$(grep -c '^SNAPSHOT' "$TMP/snap_alive.out")" -eq 2 ]; then
     note ok "fresh STATE ALIVE WATCH snapshots only the alive members"
 else

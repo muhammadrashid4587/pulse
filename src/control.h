@@ -643,7 +643,14 @@
  *       watches a cluster instead of polling MEMBERS or JSON once a
  *       second. The reply starts with "OK watching", then one
  *       SNAPSHOT line per member — id, incarnation, state,
- *       last-seen-ms (or '-') and source, the PEERS shape — then
+ *       last-seen-ms (or '-') and source, the PEERS shape, plus
+ *       the member's live counters as trailing key=value fields
+ *       (1.15.0: probes_sent/probes_answered, flaps_10m/
+ *       flap_count, traffic_sent/traffic_recv totals,
+ *       indirect_*, relay_* and seed_rejoins, each group only
+ *       when it has something to report, never a fabricated
+ *       zero, self carrying none — the same names and order the
+ *       EVENT log freezes them in) — then
  *       END, then one EVENT line per membership event as it happens:
  *       EVENT <seq> <JOINED|SUSPECTED|DEAD|REVIVED|DROPPED|REFUTED|QUIET|LOWRATE|RATEOK|QUIETOK|SLOW|SLOWOK|FLAPRATE|FLAPOK|FLAP>
  *       <id> <incarnation> <unix-seconds>. JOINED is a peer

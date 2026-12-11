@@ -79,6 +79,14 @@ else
 fi
 
 frozen="$(grep -E '^EVENT [0-9]+ (JOINED|REVIVED) 127\.0\.0\.1:17963 ' "$TMP/watch.out" | tail -1 | sed -n 's/.* seed_rejoins=\([0-9]*\)$/\1/p')"
+# Snapshot counters (1.15.0): the SNAPSHOT line for the seed carries
+# the same seed_rejoins count, last, agreeing with the live ledger.
+if grep -Eq "^SNAPSHOT 127\.0\.0\.1:17963 [0-9]+ ALIVE [0-9]+ seed( probes_sent=[0-9]+ probes_answered=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)? seed_rejoins=$live\$" "$TMP/watch.out"; then
+    note ok "SNAPSHOT for the seed carries seed_rejoins=$live"
+else
+    note fail "SNAPSHOT for the seed carries seed_rejoins=$live"
+    grep '^SNAPSHOT' "$TMP/watch.out" 2>/dev/null
+fi
 if [ -n "$frozen" ] && [ -n "$live" ] && [ "$frozen" -ge 1 ] && [ "$frozen" -le "$live" ]; then
     note ok "frozen seed_rejoins=$frozen agrees with live count $live"
 else

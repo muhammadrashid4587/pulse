@@ -429,6 +429,73 @@ static void format_peer_line(char *line, size_t cap, const char *prefix,
              source);
 }
 
+/* One SNAPSHOT line (1.15.0): the PEERS shape plus the member's
+ * live counters as trailing key=value fields, in the same order
+ * and under the same names the WATCH EVENT log freezes them
+ * (probes, flaps, traffic totals, indirect, relay, seed
+ * re-JOINs), so a watcher connecting mid-incident sees the
+ * counts behind the current table without a second METRICS or
+ * JSON poll whose values have already moved on. A counter group
+ * rides only when it has something to report — probes only for
+ * a member this node has probed, flaps only after a completed
+ * cycle, traffic only after any datagram, indirect/relay only
+ * after any such count, seed_rejoins only for a seed this node
+ * has re-joined — never a fabricated zero, and self carries
+ * none. PEERS keeps the plain shape: only the snapshot, taken
+ * once at stream open, carries counters. metrics may be NULL
+ * (no metrics hook), in which case seed_rejoins is omitted. */
+static void format_snapshot_line(char *line, size_t cap,
+                                 const member_t *m,
+                                 const control_hooks_t *hooks,
+                                 const pulse_metrics_t *metrics,
+                                 int64_t now) {
+    format_peer_line(line, cap, "SNAPSHOT", m, hooks, now);
+    if (strcmp(m->id, hooks->self_id) == 0) return;
+    size_t used = strlen(line);
+    if (used > 0 && line[used - 1] == '\n') line[--used] = '\0';
+#define APPEND_COUNTERS(...) do { \
+        snprintf(line + used, cap - used, __VA_ARGS__); \
+        used = strlen(line); \
+    } while (0)
+    if (m->probes_sent > 0)
+        APPEND_COUNTERS(" probes_sent=%lld probes_answered=%lld",
+                        (long long)m->probes_sent,
+                        (long long)m->probes_answered);
+    if (m->flap_count > 0)
+        APPEND_COUNTERS(" flaps_10m=%d flap_count=%lld",
+                        member_flaps_recent(m, now),
+                        (long long)m->flap_count);
+    if (member_traffic_total(m) > 0)
+        APPEND_COUNTERS(" traffic_sent=%lld traffic_recv=%lld",
+                        (long long)member_traffic_sent_total(m),
+                        (long long)member_traffic_recv_total(m));
+    if (m->indirect_requested > 0 || m->indirect_answered > 0 ||
+        m->indirect_unanswered > 0 || m->indirect_relayless > 0)
+        APPEND_COUNTERS(" indirect_requested=%lld"
+                        " indirect_answered=%lld"
+                        " indirect_unanswered=%lld"
+                        " indirect_relayless=%lld",
+                        (long long)m->indirect_requested,
+                        (long long)m->indirect_answered,
+                        (long long)m->indirect_unanswered,
+                        (long long)m->indirect_relayless);
+    if (m->relay_forwarded > 0 || m->relay_expired > 0 ||
+        m->relay_dropped > 0)
+        APPEND_COUNTERS(" relay_forwarded=%lld relay_expired=%lld"
+                        " relay_dropped=%lld",
+                        (long long)m->relay_forwarded,
+                        (long long)m->relay_expired,
+                        (long long)m->relay_dropped);
+    if (metrics) {
+        const pulse_seed_rejoin_entry_t *e =
+            metrics_seed_rejoin_entry(metrics, m->id);
+        if (e && e->count > 0)
+            APPEND_COUNTERS(" seed_rejoins=%lld", (long long)e->count);
+    }
+#undef APPEND_COUNTERS
+    snprintf(line + used, cap - used, "\n");
+}
+
 static void handle_peers(int fd, const control_hooks_t *hooks) {
     member_table_t t;
     hooks->snapshot(hooks->ctx, &t);
@@ -3687,10 +3754,18 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * SNAPSHOT lines above share this buffer; they are far
      * shorter. */
     char line[4096];
+    /* Snapshot counters (1.15.0): the metrics ledger rides along
+     * for the per-seed re-JOIN count; the rest is per-member. */
+    pulse_metrics_t snap_metrics;
+    const pulse_metrics_t *snap_metrics_p = NULL;
+    if (hooks->metrics) {
+        hooks->metrics(hooks->ctx, &snap_metrics);
+        snap_metrics_p = &snap_metrics;
+    }
     for (int i = 0; i < t.count; i++) {
         if (!watch_filter_match_member(&filter, &t.members[i])) continue;
-        format_peer_line(line, sizeof line, "SNAPSHOT", &t.members[i],
-                         hooks, now);
+        format_snapshot_line(line, sizeof line, &t.members[i],
+                             hooks, snap_metrics_p, now);
         if (send_all(fd, line) != 0) {
             close(fd);
             return;

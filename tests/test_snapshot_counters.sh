@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Integration test for snapshot counters (1.15.0): a WATCH
+# SNAPSHOT line carries the member's live counters as trailing
+# key=value fields after the source — probes_sent/probes_answered,
+# flaps_10m/flap_count, traffic_sent/traffic_recv totals,
+# indirect_*, relay_* and seed_rejoins, each group only when it
+# has something to report, in the same names and order the EVENT
+# log freezes them in — so a watcher connecting mid-incident sees
+# the counts behind the current table without a second poll.
+#  1. Two nodes converge from one shared --peer-file; after a
+#     second of probing/gossip, a WATCH on node 1 snapshots the
+#     peer with probe counts (sent >= answered >= 1) and traffic
+#     totals (both >= 1), while self's SNAPSHOT stays the plain
+#     PEERS shape with no counters at all.
+#  2. PEERS on the same node keeps the plain shape too: counters
+#     ride only on the snapshot, taken once at stream open.
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/pulse-node"
+CTL="$ROOT/pulse-ctl"
+TMP="$(mktemp -d "$HOME/tmp/pulse-snapshot-counters-test.XXXXXX")"
+PASS=0
+FAIL=0
+
+cleanup() {
+    [ -f "$TMP/watch.pid" ] && kill "$(cat "$TMP/watch.pid")" 2>/dev/null
+    for f in "$TMP"/*.pid; do
+        [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+    done
+    sleep 0.2
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+note() {
+    if [ "$1" = "ok" ]; then PASS=$((PASS + 1)); echo "ok - $2";
+    else FAIL=$((FAIL + 1)); echo "FAIL - $2"; fi
+}
+
+wait_for() {
+    local log="$1" pat="$2" timeout="$3" i
+    for i in $(seq 1 $((timeout * 5))); do
+        if grep -Eq "$pat" "$log" 2>/dev/null; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+
+mkdir -p "$TMP/n1" "$TMP/n2"
+# Ports 17471-17472 (gossip) and 18471-18472 (control).
+cat > "$TMP/peers" <<'EOF'
+127.0.0.1:17471
+127.0.0.1:17472
+EOF
+
+(cd "$TMP/n1" && exec "$BIN" --port 17471 --peer-file "$TMP/peers" --control-port 18471 --dead-retention 120 > "$TMP/n1.log" 2>&1 & echo $! > "$TMP/n1.pid")
+(cd "$TMP/n2" && exec "$BIN" --port 17472 --peer-file "$TMP/peers" --control-port 18472 --dead-retention 120 > "$TMP/n2.log" 2>&1 & echo $! > "$TMP/n2.pid")
+
+if wait_for "$TMP/n1.log" "STATUS alive=2" 10 \
+   && wait_for "$TMP/n2.log" "STATUS alive=2" 10; then
+    note ok "2 nodes converge from the peer file"
+else
+    note fail "2 nodes converge from the peer file"
+    for f in n1 n2; do echo "--- $f.log"; tail -5 "$TMP/$f.log"; done
+fi
+sleep 1
+
+(timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18471" WATCH > "$TMP/watch.out" 2>&1 & echo $! > "$TMP/watch.pid")
+if wait_for "$TMP/watch.out" "^END$" 10; then
+    note ok "WATCH opens with snapshot and END"
+else
+    note fail "WATCH opens with snapshot and END"
+    cat "$TMP/watch.out" 2>/dev/null
+fi
+
+peer_line="$(grep -E '^SNAPSHOT 127\.0\.0\.1:17472 ' "$TMP/watch.out" | head -n 1)"
+if printf '%s' "$peer_line" | grep -Eq '^SNAPSHOT 127\.0\.0\.1:17472 1 ALIVE [0-9]+ peer-file probes_sent=[0-9]+ probes_answered=[0-9]+( flaps_10m=[0-9]+ flap_count=[0-9]+)? traffic_sent=[0-9]+ traffic_recv=[0-9]+( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+)?$'; then
+    note ok "peer SNAPSHOT carries probe and traffic counters"
+else
+    note fail "peer SNAPSHOT carries probe and traffic counters (got '$peer_line')"
+fi
+
+sent="$(printf '%s' "$peer_line" | sed -n 's/.* probes_sent=\([0-9]*\).*/\1/p')"
+ans="$(printf '%s' "$peer_line" | sed -n 's/.* probes_answered=\([0-9]*\).*/\1/p')"
+tsent="$(printf '%s' "$peer_line" | sed -n 's/.* traffic_sent=\([0-9]*\).*/\1/p')"
+trecv="$(printf '%s' "$peer_line" | sed -n 's/.* traffic_recv=\([0-9]*\).*/\1/p')"
+if [ -n "$sent" ] && [ -n "$ans" ] && [ -n "$tsent" ] && [ -n "$trecv" ] \
+   && python3 -c "exit(0 if int('$sent') >= int('$ans') >= 1 and int('$tsent') >= 1 and int('$trecv') >= 1 else 1)" 2>/dev/null; then
+    note ok "snapshot counters are sane: $sent/$ans probes, $tsent/$trecv traffic"
+else
+    note fail "snapshot counters are sane (sent '$sent' ans '$ans' tsent '$tsent' trecv '$trecv')"
+fi
+
+if grep -Eq '^SNAPSHOT 127\.0\.0\.1:17471 1 ALIVE - self$' "$TMP/watch.out"; then
+    note ok "self SNAPSHOT carries no counters"
+else
+    note fail "self SNAPSHOT carries no counters"
+    grep '^SNAPSHOT' "$TMP/watch.out" 2>/dev/null
+fi
+
+peers_out="$("$CTL" 127.0.0.1:18471 PEERS 2>/dev/null)"
+if printf '%s\n' "$peers_out" | grep -Eq '^PEER 127\.0\.0\.1:17472 1 ALIVE [0-9]+ peer-file$' \
+   && ! printf '%s\n' "$peers_out" | grep -q 'probes_sent='; then
+    note ok "PEERS keeps the plain shape, no counters"
+else
+    note fail "PEERS keeps the plain shape, no counters"
+    printf '%s\n' "$peers_out"
+fi
+
+echo "test_snapshot_counters: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

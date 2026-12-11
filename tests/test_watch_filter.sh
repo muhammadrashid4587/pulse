@@ -116,7 +116,7 @@ fi
 # 1b. The 17832-only stream snapshots only that peer.
 if wait_for "$TMP/watch2.out" "^END$" 10; then
     if [ "$(head -n 1 "$TMP/watch2.out")" = "OK watching" ] \
-       && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17832 1 ALIVE [0-9]+ peer-file$' "$TMP/watch2.out" \
+       && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17832 1 ALIVE [0-9]+ peer-file( probes_sent=[0-9]+ probes_answered=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?$' "$TMP/watch2.out" \
        && [ "$(grep -c '^SNAPSHOT' "$TMP/watch2.out")" -eq 1 ]; then
         note ok "peer-filtered WATCH snapshots only the filtered peer"
     else

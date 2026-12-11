@@ -3431,9 +3431,26 @@ int main(void) {
         CHECK(strncmp(wbuf, "OK watching\n", 12) == 0);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17999 1 ALIVE - self\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17901 1 ALIVE ") != NULL);
-        CHECK(strstr(wbuf, " seed\n") != NULL);
+        /* Snapshot counters (1.15.0): the canned seed peer carries
+         * its probe, flap, indirect and relay counts after the
+         * source, in EVENT-log order; the peer-file peer carries
+         * probes plus its relay-less/dropped-only groups; self
+         * (checked above) and groups with nothing to report
+         * (traffic here, seed_rejoins) carry none. */
+        CHECK(strstr(wbuf, " seed probes_sent=5 probes_answered=4"
+                           " flaps_10m=2 flap_count=2"
+                           " indirect_requested=6 indirect_answered=2"
+                           " indirect_unanswered=1 indirect_relayless=0"
+                           " relay_forwarded=4 relay_expired=1"
+                           " relay_dropped=2\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17903 2 ALIVE ") != NULL);
-        CHECK(strstr(wbuf, " peer-file\n") != NULL);
+        CHECK(strstr(wbuf, " peer-file probes_sent=2 probes_answered=1"
+                           " indirect_requested=0 indirect_answered=0"
+                           " indirect_unanswered=0 indirect_relayless=3"
+                           " relay_forwarded=0 relay_expired=0"
+                           " relay_dropped=5\n") != NULL);
+        CHECK(strstr(wbuf, "traffic_sent=") == NULL);
+        CHECK(strstr(wbuf, "seed_rejoins=") == NULL);
         /* MEMBERS still answers while the WATCH is open. */
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
@@ -4044,7 +4061,10 @@ int main(void) {
          * other three are ALIVE, and the state filter narrows
          * the snapshot by current state. The dead member was
          * never heard from, so its last-seen is '-'. */
-        CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17902 1 DEAD - discovered\n") != NULL);
+        /* Its one completed flap cycle rides too (1.15.0); it was
+         * never probed, so no probe counters. */
+        CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17902 1 DEAD - discovered"
+                           " flaps_10m=1 flap_count=1\n") != NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17901") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17903") == NULL);
         CHECK(strstr(vbuf, "SNAPSHOT 127.0.0.1:17999") == NULL);
