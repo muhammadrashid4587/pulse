@@ -561,6 +561,10 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
          * node sent as a requester, so the PROMETHEUS gauge
          * below reads 6. */
         out->indirect_requested = 6;
+        /* Answered indirect probes (1.7.0): seven direct probes
+         * answered after this node escalated them, so the
+         * PROMETHEUS gauge below reads 7. */
+        out->indirect_answered = 7;
         /* Two detection samples, 150 and 300 ms: mean 225, max 300,
          * one in the 100-249 bucket and one in the 250-499 bucket. */
         out->detect_samples = 2;
@@ -1988,6 +1992,7 @@ int main(void) {
             "adaptive_fast_cycles=0 suspect_refuted=0 "
             "indirect_expired=0 indirect_dropped=0 "
             "indirect_forwarded=0 indirect_requested=0 "
+            "indirect_answered=0 "
             "detect_latency_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] suspect_to_dead_ms mean=- max=- "
             "samples=0 refute_latency_ms mean=- max=- samples=0 "
@@ -2160,6 +2165,12 @@ int main(void) {
      * metrics are all zeros in this mode. */
     CHECK(strstr(reply,
                  "\"indirect_forwarded\":0,\"indirect_requested\":0") != NULL);
+    /* Answered indirect probes (1.7.0): the metrics object
+     * carries "indirect_answered" right after
+     * "indirect_requested" — both 0 here, since the canned
+     * metrics are all zeros in this mode. */
+    CHECK(strstr(reply,
+                 "\"indirect_requested\":0,\"indirect_answered\":0") != NULL);
     /* The event ring capacity (0.36.0) rides in the "watch"
      * object: no hook is set in this harness, so it reports the
      * default 128. */
@@ -2708,6 +2719,9 @@ int main(void) {
         /* Requested indirect probes (1.6.0): the canned 6
          * requests ride as the counter gauge. */
         CHECK(strstr(preply, "pulse_indirect_requested_total 6\n") != NULL);
+        /* Answered indirect probes (1.7.0): the canned 7
+         * answers ride as the counter gauge. */
+        CHECK(strstr(preply, "pulse_indirect_answered_total 7\n") != NULL);
         /* Membership gauges from the canned table: 3 alive, 1 dead. */
         CHECK(strstr(preply, "# TYPE pulse_members_alive gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_members_alive 3\n") != NULL);

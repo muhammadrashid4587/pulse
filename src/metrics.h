@@ -169,6 +169,21 @@ typedef struct {
      * node asked of others. Local measurement, never gossiped,
      * never persisted. */
     int64_t indirect_requested;
+    /* Indirect probes answered after escalation (1.7.0): a
+     * direct probe this node escalated to indirect probes —
+     * its ack timeout fired and the PING_REQs went out — was
+     * answered before the suspect timeout, so the peer was not
+     * suspected. One count per answered escalation. Zero on a
+     * cluster whose probes are always answered before the ack
+     * timeout; a climbing counter against flat suspicions is
+     * the trace that escalations end in answers instead of
+     * deaths. The ACK may have arrived direct (a late direct
+     * answer) or via a relay — the ACK wire format carries no
+     * marker, so the counter records that the probe was
+     * answered after escalation, not which path the ACK took.
+     * Phi-accrual mode never escalates, so it stays 0 there.
+     * Local measurement, never gossiped, never persisted. */
+    int64_t indirect_answered;
     /* Probe-RTT histogram (0.48.0): the round-trip time of every
      * answered direct probe, bucketed alongside the mean/max — the
      * same shape as the detection-latency histogram, but over probe
@@ -246,6 +261,13 @@ void metrics_note_indirect_forwarded(pulse_metrics_t *m);
  * relay because a direct probe went unanswered (see "Requested
  * indirect probes"). One count per PING_REQ datagram sent. */
 void metrics_note_indirect_requested(pulse_metrics_t *m);
+/* A direct probe answered after escalation: the probe's ack timeout
+ * fired and the PING_REQs went out, but the ACK arrived before the
+ * suspect timeout, so the peer was not suspected (see "Indirect
+ * probes answered after escalation"). One count per answered
+ * escalation; a stale or duplicate ACK matches no pending probe
+ * and adds nothing. */
+void metrics_note_indirect_answered(pulse_metrics_t *m);
 /* A direct probe was answered. rtt_ms is the PING-to-ACK round-trip
  * in ms (>= 0); every answer adds one sample to the mean/max and
  * one count to the RTT histogram bucket it falls in. */
@@ -258,7 +280,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           seed_rejoin_backoff_ms_by_seed=<id>=N,<id>=N|->
  *           adaptive_fast_cycles=N suspect_refuted=N
  *           indirect_expired=N indirect_dropped=N indirect_forwarded=N
- *           indirect_requested=N
+ *           indirect_requested=N indirect_answered=N
  *           detect_latency_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           suspect_to_dead_ms mean=X max=Y samples=N
  *           refute_latency_ms mean=X max=Y samples=N

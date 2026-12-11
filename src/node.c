@@ -1500,11 +1500,16 @@ static void handle_message(const gmsg_t *msg) {
              * measurement. A stale or duplicate ACK matches no
              * pending probe and adds no sample. */
             int64_t rtt_ms = -1;
+            /* Answered after escalation (1.7.0): the pending probe
+             * this ACK matches had its ack timeout fire and the
+             * PING_REQs go out before the answer arrived. */
+            int escalated = 0;
             pthread_mutex_lock(&g_lock);
             for (int i = 0; i < MAX_PENDING; i++) {
                 if (g_pending[i].active && g_pending[i].seq == msg->seq &&
                     strcmp(g_pending[i].target_id, msg->from_id) == 0) {
                     rtt_ms = pulse_now_ms() - g_pending[i].sent_ms;
+                    escalated = g_pending[i].indirect_tried;
                     g_pending[i].active = 0;
                     break;
                 }
@@ -1538,6 +1543,20 @@ static void handle_message(const gmsg_t *msg) {
             int64_t slow_mean_ms = -1;
             int64_t slowok_mean_ms = -1;
             if (rtt_ms >= 0) {
+                /* Answered indirect probe (1.7.0): the ACK matched
+                 * a pending probe this node had already escalated
+                 * — the direct probe went unanswered past the ack
+                 * timeout, the PING_REQs went out, and the answer
+                 * still arrived before the suspect timeout, so the
+                 * peer was not suspected. A stale or duplicate ACK
+                 * matches no pending probe and never reaches here
+                 * (rtt_ms stays -1), so it adds nothing. The ACK
+                 * may have arrived direct (a late direct answer)
+                 * or via a relay — the wire format carries no
+                 * marker — so the counter records the answer
+                 * after escalation, not which path it took. */
+                if (escalated)
+                    metrics_note_indirect_answered(&g_metrics);
                 /* Probe-RTT histogram (0.48.0): every answered
                  * direct probe adds one sample to the global RTT
                  * mean/max/histogram, next to the per-peer numbers

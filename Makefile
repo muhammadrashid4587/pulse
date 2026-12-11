@@ -122,6 +122,7 @@ test: pulse-node pulse-ctl test_member test_phi test_secret test_ipv6 test_gossi
 	bash tests/test_indirect_dropped.sh
 	bash tests/test_indirect_forwarded.sh
 	bash tests/test_indirect_requested.sh
+	bash tests/test_indirect_answered.sh
 	bash tests/test_detect_latency.sh
 	bash tests/test_detect_event_log.sh
 	bash tests/test_detect_stats_event_log.sh
