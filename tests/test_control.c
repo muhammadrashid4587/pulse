@@ -2270,7 +2270,7 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int nseen = 0, ngossip = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
+        int nseen = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
@@ -2295,6 +2295,17 @@ int main(void) {
                     if (!isdigit((unsigned char)ms[i])) all_digits = 0;
                 CHECK(all_digits);
                 ngossip++;
+            } else if (ngossiphist < 1) {
+                /* Cluster last-gossip-age histogram (1.31.0): one
+                 * LASTGOSSIPHIST line after the LASTGOSSIP lines,
+                 * buckets summing to the 2 heard-gossiping peers
+                 * (exact bucket is timing-dependent). */
+                long long b0,b1,b2,b3,b4,b5; int members;
+                CHECK(sscanf(line, "LASTGOSSIPHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                             &b0,&b1,&b2,&b3,&b4,&b5,&members) == 7);
+                CHECK(members == 2);
+                CHECK(b0+b1+b2+b3+b4+b5 == 2);
+                ngossiphist++;
             } else if (nrtt < 2) {
                 CHECK(strcmp(line, want_rtt[nrtt]) == 0);
                 nrtt++;
@@ -2336,6 +2347,7 @@ int main(void) {
         }
         CHECK(nseen == 2);
         CHECK(ngossip == 2);
+        CHECK(ngossiphist == 1);
         CHECK(nrtt == 2);
         CHECK(nrtthist == 2);
         CHECK(nprobes == 2);
@@ -3411,6 +3423,14 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:17903\"} ") != NULL);
         CHECK(strstr(preply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:17999\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_last_gossip_ms{member=\"127.0.0.1:17902\"}") == NULL);
+        /* Cluster last-gossip-age histogram (1.31.0): cumulative
+         * over the same two peers -- +Inf and count read 2, the
+         * 30000 bucket already holds both (ages are ~0). */
+        CHECK(strstr(preply, "# HELP pulse_last_gossip_age_ms ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_last_gossip_age_ms histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_last_gossip_age_ms_bucket{le=\"30000\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_last_gossip_age_ms_bucket{le=\"+Inf\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_last_gossip_age_ms_count 2\n") != NULL);
         /* Phi per member (0.42.0): phi mode is off in this
          * harness, so no pulse_member_phi line at all — the
          * canned phi history on the seed peer produces no gauge
@@ -3580,6 +3600,16 @@ int main(void) {
      * [0,0,1,0,1,0] after probe_rate_history; self null. */
     CHECK(strstr(reply, "\"probe_rate_hist_buckets\":[0,0,1,0,1,0],\"flap_count\"") != NULL);
     CHECK(strstr(reply, "\"probe_rate_history\":null,\"probe_rate_hist_buckets\":null,") != NULL);
+    /* JSON cluster last-gossip-age histogram (1.31.0): members 2
+     * (self/never-heard excluded), buckets summing to 2. */
+    {
+        const char *lg = strstr(reply, "\"last_gossip_age_ms\":{\"members\":2,\"hist\":[");
+        CHECK(lg != NULL);
+        long long b0,b1,b2,b3,b4,b5;
+        CHECK(lg && sscanf(strchr(lg, '['), "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                           &b0,&b1,&b2,&b3,&b4,&b5) == 6);
+        CHECK(b0+b1+b2+b3+b4+b5 == 2);
+    }
     /* No peer file: the peer-file gauges are absent entirely, not
      * zero — an absent metric is how Prometheus says "not
      * applicable" — while the rest of the exposition is unchanged. */

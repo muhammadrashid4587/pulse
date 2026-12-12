@@ -795,6 +795,45 @@ int main(void) {
     CHECK(m5b->gossip_stall_warned == 1);
     CHECK(member_is_gossip_stall(m5b, 499, now + 4200) == 0);
 
+    /* Cluster last-gossip-age histogram (1.31.0): current ages
+     * across the table in <=100, (100,500], (500,1000],
+     * (1000,5000], (5000,30000], >30000 ms buckets, an age
+     * exactly at a bound in that bound's bucket. Self (however
+     * old its stamp) and a never-heard member are excluded; a
+     * DEAD member counts until GC, its age still growing. */
+    {
+        member_table_t th;
+        member_table_init(&th);
+        int64_t base = now + 100000;
+        static const int64_t ages[] = {0, 100, 101, 500, 501,
+                                       1000, 5000, 30000, 30001, 60000};
+        member_t *self = member_add(&th, "127.0.0.1:17200", &a4, 1);
+        self->last_gossip_ms = base - 999999;
+        member_add(&th, "127.0.0.1:17201", &a4, 1); /* never heard */
+        for (int i = 0; i < 10; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17210 + i);
+            member_t *mm = member_add(&th, id, &a4, 1);
+            mm->last_gossip_ms = base - ages[i];
+            if (i == 9) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_LAST_GOSSIP_HIST_BUCKETS];
+        int64_t sum_ms = -1;
+        int n = member_last_gossip_age_hist(&th, "127.0.0.1:17200",
+                                            base, raw, &sum_ms);
+        CHECK(n == 10);
+        CHECK(raw[0] == 2 && raw[1] == 2 && raw[2] == 2 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 2);
+        CHECK(sum_ms == 127203);
+        /* NULL sum_ms is fine; NULL table is 0 / all zeros. */
+        CHECK(member_last_gossip_age_hist(&th, "127.0.0.1:17200",
+                                          base, raw, NULL) == 10);
+        sum_ms = -1;
+        CHECK(member_last_gossip_age_hist(NULL, NULL, base, raw,
+                                          &sum_ms) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum_ms == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

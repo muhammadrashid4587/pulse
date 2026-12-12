@@ -411,6 +411,20 @@
  *       SNAPSHOT/EVENT frozen probe_rate_hist_buckets= after
  *       probe_rate_hist; PROMETHEUS cumulative histogram already
  *       existed (pulse_member_probe_rate_history).
+ *       Cluster last-gossip-age histogram (1.31.0): the current
+ *       per-member last-gossip ages as one distribution -- raw
+ *       six buckets (<=100, (100,500], (500,1000], (1000,5000],
+ *       (5000,30000], >30000 ms, bound in its own bucket) summing
+ *       to the non-self members heard gossiping from (DEAD until
+ *       GC, never-heard excluded) -- as a "LASTGOSSIPHIST
+ *       [a,b,c,d,e,f] <members>" line after the LASTGOSSIP lines
+ *       in METRICS, "last_gossip_age_ms":{"members":N,"hist":[...]}
+ *       in the JSON metrics object, and the cumulative
+ *       pulse_last_gossip_age_ms histogram (_sum/_count) in
+ *       PROMETHEUS. Always present, all zeros / 0 members before
+ *       any gossip arrives. A snapshot of current ages, not a
+ *       lifetime counter; cluster-level, so no per-member
+ *       SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

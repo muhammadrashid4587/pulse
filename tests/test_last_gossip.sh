@@ -186,6 +186,31 @@ else
     ctl 18951 PROMETHEUS
 fi
 
+# Cluster last-gossip-age histogram (1.31.0): JSON metrics
+# last_gossip_age_ms, METRICS LASTGOSSIPHIST and the cumulative
+# PROMETHEUS pulse_last_gossip_age_ms all count exactly the one
+# live peer (self and the never-started peer excluded), buckets
+# summing / cumulating to members=1.
+LG_JSON="$(ctl 18951 JSON | head -1 | python3 -c "
+import json,sys
+g=json.load(sys.stdin)['metrics']['last_gossip_age_ms']
+print(g['members'], sum(g['hist']), len(g['hist']))" 2>/dev/null)"
+LG_METRICS="$(ctl 18951 METRICS | grep '^LASTGOSSIPHIST ' || true)"
+LG_PROM_COUNT="$(ctl 18951 PROMETHEUS | grep '^pulse_last_gossip_age_ms_count ' || true)"
+LG_PROM_INF="$(ctl 18951 PROMETHEUS | grep '^pulse_last_gossip_age_ms_bucket{le=\"+Inf\"} ' || true)"
+if [ "$LG_JSON" = "1 1 6" ] \
+   && echo "$LG_METRICS" | grep -Eq '^LASTGOSSIPHIST \[[0-9]+(,[0-9]+){5}\] 1$' \
+   && python3 -c "
+import re,sys
+m=re.match(r'LASTGOSSIPHIST \[([0-9,]+)\] 1', sys.argv[1])
+exit(0 if m and sum(map(int,m.group(1).split(',')))==1 else 1)" "$LG_METRICS" \
+   && [ "$LG_PROM_COUNT" = "pulse_last_gossip_age_ms_count 1" ] \
+   && [ "$LG_PROM_INF" = 'pulse_last_gossip_age_ms_bucket{le="+Inf"} 1' ]; then
+    note ok "cluster last-gossip-age histogram counts the one live peer on JSON/METRICS/PROMETHEUS ($LG_METRICS)"
+else
+    note fail "cluster last-gossip-age histogram counts the one live peer (json '$LG_JSON', metrics '$LG_METRICS', prom '$LG_PROM_COUNT' '$LG_PROM_INF')"
+fi
+
 # Open the WATCH on node 1 in the background, before the kill:
 # the SUSPECTED for the crashed peer must arrive live (0.91.0).
 (timeout 120 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18951" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch.pid")

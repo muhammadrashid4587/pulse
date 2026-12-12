@@ -1015,6 +1015,30 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, gossipline) != 0) return;
         }
     }
+    /* Cluster last-gossip-age histogram (1.31.0): the LASTGOSSIP
+     * ages above as one distribution -- "LASTGOSSIPHIST
+     * [a,b,c,d,e,f] <members>" after the LASTGOSSIP lines, raw
+     * counts in <=100, (100,500], (500,1000], (1000,5000],
+     * (5000,30000], >30000 ms buckets (bound in its own bucket),
+     * summing to <members>, the non-self members heard gossiping
+     * from (DEAD included until GC). Always present, all zeros
+     * with 0 members before any gossip arrives, like the global
+     * latency histograms: a healthy cluster piles into the first
+     * buckets, a gossip stall walks right, without the consumer
+     * bucketing every LASTGOSSIP line itself. A snapshot of
+     * current ages, not a lifetime counter. */
+    {
+        int64_t raw[PULSE_LAST_GOSSIP_HIST_BUCKETS];
+        int n = member_last_gossip_age_hist(&t, hooks->self_id,
+                                            pulse_now_ms(), raw, NULL);
+        char histline[128];
+        snprintf(histline, sizeof histline,
+                 "\nLASTGOSSIPHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, histline) != 0) return;
+    }
     /* Per-member probe RTT (0.63.0): the last and mean direct-probe
      * round-trip time JSON and PROMETHEUS already report per member,
      * as one "RTT <id> <last_ms> <mean_ms> <max_ms>" line per member
@@ -1998,6 +2022,25 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     metrics_suspect_dead_hist_json(&m, sdhist, sizeof sdhist);
     metrics_refute_hist_json(&m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(&m, prhist, sizeof prhist);
+    /* Cluster last-gossip-age histogram (1.31.0): the per-member
+     * "last_gossip_ms" ages as one distribution in the metrics
+     * object -- raw six-bucket counts (<=100, (100,500],
+     * (500,1000], (1000,5000], (5000,30000], >30000 ms) summing
+     * to "members", the non-self members heard gossiping from
+     * (DEAD included until GC, never-heard excluded). Always
+     * present, all zeros with 0 members before any gossip
+     * arrives, like the global latency histograms; a snapshot of
+     * current ages, not a lifetime counter. The same raw counts
+     * METRICS reports as LASTGOSSIPHIST and PROMETHEUS as the
+     * cumulative pulse_last_gossip_age_ms histogram. */
+    int64_t lg_raw[PULSE_LAST_GOSSIP_HIST_BUCKETS];
+    int lg_members = member_last_gossip_age_hist(
+        &t, hooks->self_id, now, lg_raw, NULL);
+    char lghist[96];
+    snprintf(lghist, sizeof lghist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)lg_raw[0], (long long)lg_raw[1],
+             (long long)lg_raw[2], (long long)lg_raw[3],
+             (long long)lg_raw[4], (long long)lg_raw[5]);
     /* Per-seed seed-rejoin breakdown (0.54.0): the same counts
      * METRICS reports as seed_rejoins_by_seed, as a JSON object —
      * {"127.0.0.1:17101":2} — or {} when no seed has been
@@ -2085,7 +2128,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"refute_latency_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"probe_rtt_ms\":{\"mean\":%s,"
-        "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]}},\"peer_file\":%s,"
+        "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
+        "\"last_gossip_age_ms\":{\"members\":%d,\"hist\":[%s]}},"
+        "\"peer_file\":%s,"
         "\"watch\":{\"subscribers\":%d,\"sessions\":%llu,"
         "\"delivered\":%llu,\"filtered\":%llu,\"dropped\":%llu,"
         "\"paused\":%d,\"event_log_cap\":%d,\"streams\":%s},"
@@ -2118,6 +2163,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
+        lg_members, lghist,
         pfjson, ws.current,
         (unsigned long long)ws.sessions,
         (unsigned long long)ws.delivered,
@@ -3338,6 +3384,41 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         ok &= prom_add(&buf, &cap, &used,
             "pulse_member_last_gossip_ms{member=\"%s\"} %lld\n",
             t.members[i].id, (long long)age) == 0;
+    }
+    /* Cluster last-gossip-age histogram (1.31.0): the per-member
+     * gauges above as one cumulative histogram over current ages
+     * -- pulse_last_gossip_age_ms, le 100/500/1000/5000/30000/
+     * +Inf, _sum the ages summed, _count the members counted
+     * (non-self, heard gossiping from, DEAD until GC), so a
+     * scraper can alert on the share of the cluster past a stall
+     * bound without aggregating every member series. Always
+     * emitted, all zeros before any gossip arrives, like the
+     * global latency histograms; raw buckets are successive
+     * differences, matching JSON/METRICS. A snapshot of current
+     * ages at scrape time, not lifetime observations. */
+    {
+        static const int64_t bounds[] = PULSE_LAST_GOSSIP_HIST_BOUNDS;
+        int64_t raw[PULSE_LAST_GOSSIP_HIST_BUCKETS];
+        int64_t sum_ms = 0;
+        int n = member_last_gossip_age_hist(&t, hooks->self_id, now,
+                                            raw, &sum_ms);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_last_gossip_age_ms Current last-gossip "
+            "ages across members, in ms.\n"
+            "# TYPE pulse_last_gossip_age_ms histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_LAST_GOSSIP_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_last_gossip_age_ms_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_LAST_GOSSIP_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_last_gossip_age_ms_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_last_gossip_age_ms_sum %lld\n"
+            "pulse_last_gossip_age_ms_count %d\n",
+            (long long)cum, (long long)sum_ms, n) == 0;
     }
     /* Phi per member (0.42.0): the failure-detector value JSON
      * reports as "phi" per member, as a gauge a scraper can alert

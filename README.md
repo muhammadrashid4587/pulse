@@ -202,6 +202,24 @@ building block, not a production service mesh.
   refute 1.27.0); the sampled rate window was the remaining
   summary-only shape. See "Per-member probe-rate histogram"
   below.
+- Cluster last-gossip-age histogram (1.31.0): the current
+  per-member `last_gossip_ms` ages as one cluster distribution
+  — raw six-bucket counts (<=100, (100,500], (500,1000],
+  (1000,5000], (5000,30000], >30000 ms, an age exactly at a
+  bound in that bound's bucket, the Prometheus `le` rule;
+  buckets summing to the non-self members heard gossiping
+  from, DEAD included until GC, never-heard excluded) as
+  `metrics.last_gossip_age_ms` (`{"members":N,"hist":[...]}`)
+  in `JSON`, one `LASTGOSSIPHIST [a,b,c,d,e,f] <members>` line
+  after the `LASTGOSSIP` lines in `METRICS`, and the cumulative
+  `pulse_last_gossip_age_ms` histogram (`_sum`/`_count`) in
+  `PROMETHEUS`. Always present (all zeros, 0 members, before
+  any gossip arrives), a snapshot of current ages rather than
+  a lifetime counter, so a healthy cluster piles into the
+  first buckets and a gossip stall walks right without
+  bucketing every member series client-side. Cluster-level,
+  so no per-member `SNAPSHOT`/`EVENT` field. See "Cluster
+  last-gossip-age histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3440,6 +3458,43 @@ durations already carried histograms (per-member
 suspect-dead since 1.28.0, refute since 1.27.0); this closes
 the same gap for the sampled rate window.
 
+## Cluster last-gossip-age histogram
+
+Since 1.31.0 the per-member last-gossip ages — `last_gossip_ms`
+in `JSON`, `LASTGOSSIP` lines in `METRICS`,
+`pulse_member_last_gossip_ms` gauges in `PROMETHEUS` — also
+ride as one cluster-wide distribution, so "how much of the
+cluster has stopped gossiping" is one read instead of
+bucketing every member client-side. One sample per non-self
+member heard gossiping from (a DEAD member counts until GC,
+its age still growing, like its `LASTGOSSIP` line; a member
+never heard gossiping from and self are excluded, never a
+fabricated zero), in six buckets: <=100, (100,500],
+(500,1000], (1000,5000], (5000,30000], >30000 ms. The bounds
+span the 100 ms probe interval, the suspect-timeout scale and
+the 10 s anti-entropy sync, so a healthy cluster piles into
+the first buckets and a gossip stall walks right; an age
+exactly at a bound lands in that bound's bucket, the
+Prometheus `le` rule the phi/probe-rate histograms use.
+`JSON` reports it in the metrics object as
+`last_gossip_age_ms` (`{"members":N,"hist":[a,b,c,d,e,f]}`,
+raw counts summing to `members`); `METRICS` carries one
+`LASTGOSSIPHIST [a,b,c,d,e,f] <members>` line after the
+`LASTGOSSIP` lines, same raw counts; `PROMETHEUS` carries the
+cumulative `pulse_last_gossip_age_ms` histogram
+(`le="100"` … `le="30000"`, `le="+Inf"`, `_sum` the ages
+summed, `_count` the members counted), so each raw count is
+the difference of successive cumulative counts. Always
+present on all three — all zeros with 0 members before any
+gossip arrives, like the global latency histograms. It is a
+snapshot of current ages at read/scrape time, not a lifetime
+counter: members move right as they go gossip-quiet and drop
+back left when gossip resumes. Cluster-level, so it carries
+no per-member `WATCH` `SNAPSHOT`/`EVENT` field — freezing the
+whole distribution onto each member's event would duplicate
+it; the per-member frozen `last_gossip_ms` already rides
+there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6126,3 +6181,4 @@ Done in 0.50.0.
 - ~~Per-member detect/suspect-dead histograms: per-member refute (1.27.0) carried a histogram but per-member detect/suspect-dead were last/mean/max/samples only, hiding which peer's detections/sweeps had a slow tail; both now carry raw five-bucket histograms (100/250/500/1000, boundary higher, summing to samples) in `JSON` (`detect_hist`/`suspect_dead_hist`, null unsampled), trailing on `METRICS` `DETECT`/`SUSPECTDEAD`, cumulative `pulse_member_detect_latency_ms`/`pulse_member_suspect_dead_latency_ms` in `PROMETHEUS`, and frozen after the matching aggregates on `SNAPSHOT`/`EVENT`/persisted lines, sampling rules unchanged, old lines loading without them; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_detect_latency.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.28.0.~~ Done in 1.28.0.
 - ~~Per-member phi histogram: the sampled phi window was bucketed only cumulatively in `PROMETHEUS` (`pulse_member_phi_history`, 0.5/1/2/4/8), while `JSON`/`METRICS`/`SNAPSHOT`/`EVENT` carried only latest/max/samples and the raw list, so the shape of recent phi (mostly near 0 vs repeatedly in the tail) needed client-side bucketing; raw six-bucket counts (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8, boundary in the bound's bucket per Prometheus `le`, summing to the <=16 window samples, not lifetime) now ride as `phi_hist_buckets` in `JSON` (null gated/unsampled), trailing on `METRICS` `PHIHIST`, and frozen after `phi_hist` on `SNAPSHOT`/`EVENT`/persisted lines, old lines loading without them, sampling/gate unchanged; covered by unit tests in `tests/test_phi.c`/`tests/test_control.c`, integration in `tests/test_phi_history_metrics.sh`/`tests/test_phi_hist_event_log.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.29.0.~~ Done in 1.29.0.
 - ~~Per-member probe-rate histogram: suspect durations already carried per-member histograms (refute 1.27.0, suspect-dead 1.28.0) and the sampled phi window got raw buckets in 1.29.0, but the sampled probe-rate window was bucketed only cumulatively in `PROMETHEUS` (`pulse_member_probe_rate_history`, 0.5/0.75/0.9/0.95/1), while `JSON`/`METRICS`/`SNAPSHOT`/`EVENT` carried only latest/min/samples and the raw list, so the shape of recent rates (pinned at 1.00 vs repeatedly dipping) needed client-side bucketing; raw six-bucket counts (<=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 structurally 0, boundary in the bound's bucket per Prometheus `le`, summing to the <=16 window samples, not lifetime) now ride as `probe_rate_hist_buckets` in `JSON` (null self/unsampled), trailing on `METRICS` `RATEHIST`, and frozen after `probe_rate_hist` on `SNAPSHOT`/`EVENT`/persisted lines, old lines loading without them, sampling/gate unchanged; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_probe_rate_history_json.sh`/`tests/test_probe_rate_hist_list_event_log.sh`/`tests/test_prometheus.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.30.0.~~ Done in 1.30.0.
+- ~~Cluster last-gossip-age histogram: per-member last-gossip ages rode on every surface but the cluster shape (how much of the cluster has stopped gossiping) needed client-side bucketing of every member; current ages across non-self members heard gossiping from (DEAD until GC, never-heard excluded) now bucket raw into <=100, (100,500], (500,1000], (1000,5000], (5000,30000], >30000 ms (bound in its own bucket, summing to members) as `metrics.last_gossip_age_ms` in `JSON`, `LASTGOSSIPHIST` in `METRICS`, and cumulative `pulse_last_gossip_age_ms` in `PROMETHEUS`, always present all-zero/0 before any gossip, a snapshot not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_last_gossip.sh`; 1.31.0.~~ Done in 1.31.0.
