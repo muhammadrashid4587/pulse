@@ -1149,10 +1149,38 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)member_rtt_max_ms(mem));
         if (send_all(fd, rttline) != 0) return;
     }
+    /* Cluster RTT-mean histogram (1.36.0): the current per-member
+     * mean RTTs above as one distribution --
+     * "RTTMEANHIST [a,b,c,d,e,f] <members>", raw six-bucket
+     * counts (<=1, (1,5], (5,10], (10,50], (50,100], >100 ms,
+     * bound in its own bucket) summing to <members>, the
+     * non-self members that have answered a probe (SUSPECT/DEAD
+     * keep their last mean until GC, like the
+     * pulse_member_rtt_mean_ms gauge; self/never-answered
+     * excluded), after the RTT lines. Always present, all
+     * zeros / 0 members before any probe is answered; a
+     * snapshot of current means, not the lifetime probe-RTT
+     * sample histogram, so a healthy cluster piles into <=1
+     * and a slow link walks right without bucketing every
+     * member series client-side. Same raw counts JSON reports
+     * as metrics.rtt_mean_ms and PROMETHEUS as cumulative
+     * pulse_rtt_mean_ms. */
+    {
+        int64_t raw[PULSE_RTT_MEAN_HIST_BUCKETS];
+        int n = member_rtt_mean_hist(&t, hooks->self_id, raw, NULL);
+        char rmline[128];
+        snprintf(rmline, sizeof rmline,
+                 "\nRTTMEANHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, rmline) != 0) return;
+    }
     /* Per-member probe-RTT histogram in METRICS (0.85.0): the raw
      * bucket counts behind the per-member PROMETHEUS histogram and
      * JSON's "rtt_hist", as one "RTTHIST <id> [a,b,c,d,e]" line per
-     * member that has answered a probe, after the RTT lines, under
+     * member that has answered a probe, after the RTTMEANHIST
+     * line, under
      * the same rule as the RTT line — rtt_ms is -1 until a probe
      * has been answered, so self (which never probes itself) and a
      * peer never heard from have no line — and the counts are raw,
@@ -2130,6 +2158,25 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     metrics_suspect_dead_hist_json(&m, sdhist, sizeof sdhist);
     metrics_refute_hist_json(&m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(&m, prhist, sizeof prhist);
+    /* Cluster RTT-mean histogram (1.36.0): the per-member
+     * "rtt_mean_ms" values as one distribution in the metrics
+     * object -- raw six-bucket counts (<=1, (1,5], (5,10],
+     * (10,50], (50,100], >100 ms) summing to "members", the
+     * non-self members that have answered a probe (SUSPECT/
+     * DEAD keep their last mean until GC; self/never-answered
+     * excluded). Always present, all zeros with 0 members
+     * before any probe is answered; a snapshot of current
+     * means, not the lifetime sample histogram. Same raw
+     * counts METRICS reports as RTTMEANHIST and PROMETHEUS as
+     * cumulative pulse_rtt_mean_ms. */
+    int64_t rm_raw[PULSE_RTT_MEAN_HIST_BUCKETS];
+    int rm_members = member_rtt_mean_hist(&t, hooks->self_id,
+                                          rm_raw, NULL);
+    char rmhist[96];
+    snprintf(rmhist, sizeof rmhist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)rm_raw[0], (long long)rm_raw[1],
+             (long long)rm_raw[2], (long long)rm_raw[3],
+             (long long)rm_raw[4], (long long)rm_raw[5]);
     /* Cluster phi histogram (1.35.0): the per-member live "phi"
      * values as one distribution in the metrics object -- raw
      * six-bucket counts (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8,
@@ -2316,6 +2363,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"probe_rtt_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
+        "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
         "\"suspect_age_ms\":{\"members\":%d,\"hist\":[%s]},"
@@ -2354,7 +2402,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
-        cphi_members, cphihist,
+        rm_members, rmhist, cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
         ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
@@ -3074,6 +3122,41 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_member_rtt_max_ms{member=\"%s\"} %lld\n",
             t.members[i].id,
             (long long)member_rtt_max_ms(&t.members[i])) == 0;
+    }
+    /* Cluster RTT-mean histogram (1.36.0): the per-member mean
+     * gauges above as one cumulative histogram over current
+     * means -- pulse_rtt_mean_ms, le 1/5/10/50/100/+Inf (first
+     * four bounds on the probe-RTT sample scale, 100 the
+     * default ack timeout), _sum the means summed, _count the
+     * members counted (non-self, answered a probe, DEAD until
+     * GC), so a scraper can alert on the share of the cluster
+     * past a mean-RTT bound without aggregating every member
+     * series. Always emitted, all zeros before any probe is
+     * answered; raw buckets are successive differences,
+     * matching JSON/METRICS. Snapshot at scrape time, not
+     * lifetime observations. */
+    {
+        static const int64_t bounds[] = PULSE_RTT_MEAN_HIST_BOUNDS;
+        int64_t raw[PULSE_RTT_MEAN_HIST_BUCKETS];
+        int64_t sum = 0;
+        int n = member_rtt_mean_hist(&t, hooks->self_id, raw, &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_rtt_mean_ms Current mean probe RTT "
+            "across members in ms.\n"
+            "# TYPE pulse_rtt_mean_ms histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_RTT_MEAN_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_rtt_mean_ms_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_RTT_MEAN_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_rtt_mean_ms_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_rtt_mean_ms_sum %lld\n"
+            "pulse_rtt_mean_ms_count %d\n",
+            (long long)cum, (long long)sum, n) == 0;
     }
     /* Per-member probe-RTT histogram (0.83.0): the same five
      * buckets the global pulse_probe_rtt_ms histogram uses —

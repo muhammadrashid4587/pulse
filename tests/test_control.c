@@ -2270,7 +2270,7 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
+        int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
@@ -2336,6 +2336,13 @@ int main(void) {
             } else if (nrtt < 2) {
                 CHECK(strcmp(line, want_rtt[nrtt]) == 0);
                 nrtt++;
+            } else if (nrttmean < 1) {
+                /* Cluster RTT-mean histogram (1.36.0): one
+                 * RTTMEANHIST line after the RTT lines --
+                 * canned means 2 / 0 bucket [1,1,0,0,0,0]. */
+                CHECK(strcmp(line,
+                             "RTTMEANHIST [1,1,0,0,0,0] 2") == 0);
+                nrttmean++;
             } else if (nrtthist < 2) {
                 CHECK(strcmp(line, want_rtthist[nrtthist]) == 0);
                 nrtthist++;
@@ -2385,6 +2392,7 @@ int main(void) {
         CHECK(ngossip == 2);
         CHECK(ngossiphist == 1);
         CHECK(nrtt == 2);
+        CHECK(nrttmean == 1);
         CHECK(nrtthist == 2);
         CHECK(nprobes == 2);
         CHECK(nprhist == 1);
@@ -3508,6 +3516,16 @@ int main(void) {
         CHECK(strstr(preply, "pulse_phi_bucket{le=\"+Inf\"} 0\n") != NULL);
         CHECK(strstr(preply, "pulse_phi_sum 0.00\n") != NULL);
         CHECK(strstr(preply, "pulse_phi_count 0\n") != NULL);
+        /* Cluster RTT-mean histogram (1.36.0): cumulative over
+         * the canned means 2 / 0 -- le 1 holds one, le 5 both. */
+        CHECK(strstr(preply, "# HELP pulse_rtt_mean_ms ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_rtt_mean_ms histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_rtt_mean_ms_bucket{le=\"1\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_rtt_mean_ms_bucket{le=\"5\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_rtt_mean_ms_bucket{le=\"100\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_rtt_mean_ms_bucket{le=\"+Inf\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_rtt_mean_ms_sum 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_rtt_mean_ms_count 2\n") != NULL);
         /* Phi history gauges (0.51.0) need phi mode too: the
          * canned samples produce no gauge without --phi-accrual
          * either — the HELP/TYPE lines are still there, so the
@@ -3699,6 +3717,10 @@ int main(void) {
      * members 0 / all-zero hist, before probe_rate; METRICS
      * above likewise carried the zero CLUSTERPHIHIST line. */
     CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
+    /* JSON cluster RTT-mean histogram (1.36.0): members 2
+     * (canned means 2 / 0; self/never-answered excluded), raw
+     * hist, before phi. */
+    CHECK(strstr(reply, "\"rtt_mean_ms\":{\"members\":2,\"hist\":[1,1,0,0,0,0]},\"phi\"") != NULL);
     /* JSON cluster probe-rate histogram (1.34.0): members 3
      * (live 0.80 / 0.20, DEAD 0.00; self excluded), raw hist,
      * before suspect_age_ms. */

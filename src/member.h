@@ -38,6 +38,19 @@
 #define PULSE_MEMBER_RTT_HIST_NBOUNDS 4
 #define PULSE_MEMBER_RTT_HIST_BUCKETS 5
 
+/* Cluster RTT-mean histogram (1.36.0): bucket bounds for the
+ * distribution of current per-member mean RTTs. The first four
+ * bounds match the probe-RTT sample scale above, with a 100 ms
+ * bound added -- the default ack timeout, so a mean past it is
+ * averaging answers that arrive too late for the direct probe --
+ * giving six buckets: <=1, (1,5], (5,10], (10,50], (50,100],
+ * >100 ms. Unlike the sample histogram (a 1 ms sample lands in
+ * 1-4), a mean exactly at a bound lands in that bound's bucket,
+ * the Prometheus le rule the other cluster histograms use. */
+#define PULSE_RTT_MEAN_HIST_BOUNDS { 1, 5, 10, 50, 100 }
+#define PULSE_RTT_MEAN_HIST_NBOUNDS 5
+#define PULSE_RTT_MEAN_HIST_BUCKETS 6
+
 /* Per-member refute-latency histogram (1.27.0): same five buckets
  * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
  * Bounds duplicated here because member.h cannot include metrics.h. */
@@ -846,6 +859,23 @@ int member_probe_rate_hist(const member_table_t *t,
  * for the PROMETHEUS _sum. 0 and all-zero raw for a NULL table. */
 int member_phi_hist(const member_table_t *t, const char *self_id,
                     int64_t now, int64_t *raw, double *sum);
+/* Cluster RTT-mean histogram (1.36.0): the distribution of the
+ * current per-member mean probe RTTs across the table -- one
+ * sample per non-self member that has answered at least one
+ * probe (member_rtt_mean_ms >= 0, the JSON/PROMETHEUS per-member
+ * gate; SUSPECT and DEAD members keep their last mean until GC,
+ * like the pulse_member_rtt_mean_ms gauge; self and
+ * never-answered members excluded, never a fabricated zero) --
+ * as raw counts in PULSE_RTT_MEAN_HIST_BOUNDS buckets (<=1,
+ * (1,5], (5,10], (10,50], (50,100], >100 ms), a mean exactly at
+ * a bound in that bound's bucket (the Prometheus le rule).
+ * Snapshot of current means, not the lifetime probe-RTT sample
+ * histogram: buckets sum to the returned member count, and *sum
+ * (when non-NULL) is the sum of those means for the PROMETHEUS
+ * _sum. 0 and all-zero raw for a NULL table. */
+int member_rtt_mean_hist(const member_table_t *t,
+                         const char *self_id, int64_t *raw,
+                         int64_t *sum);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —

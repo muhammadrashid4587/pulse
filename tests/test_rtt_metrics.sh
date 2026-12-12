@@ -147,14 +147,36 @@ fi
 # The RTT line rides after the LASTSEEN lines, before END — the
 # established per-member order is PHI, SUSPECT, LASTSEEN,
 # LASTGOSSIP (0.90.0: the last-gossip line rides right after the
-# last-seen line it mirrors), RTT, RTTHIST (0.85.0: the histogram
-# line rides right after the RTT line it belongs to).
-METRICS_ORDER="$(ctl 18951 METRICS | grep -E '^(LASTSEEN|LASTGOSSIP|RTT|RTTHIST|END)' | awk '{print $1}' | tr '\n' ' ')"
-if [ "$METRICS_ORDER" = "LASTSEEN LASTGOSSIP RTT RTTHIST END " ]; then
+# last-seen line it mirrors), RTT, RTTMEANHIST (1.36.0: the
+# cluster mean distribution rides right after the RTT lines it
+# summarises), RTTHIST (0.85.0: the histogram line rides right
+# after the RTT line it belongs to).
+METRICS_ORDER="$(ctl 18951 METRICS | grep -E '^(LASTSEEN|LASTSEENHIST|LASTGOSSIP|LASTGOSSIPHIST|RTT|RTTMEANHIST|RTTHIST|END)( |$)' | awk '{print $1}' | tr '\n' ' ')"
+if [ "$METRICS_ORDER" = "LASTSEEN LASTSEENHIST LASTGOSSIP LASTGOSSIPHIST RTT RTTMEANHIST RTTHIST END " ]; then
     note ok "RTT line rides after the LASTSEEN lines, before END"
 else
     note fail "RTT line rides after the LASTSEEN lines, before END (got '$METRICS_ORDER')"
     ctl 18951 METRICS
+fi
+
+# Cluster RTT-mean histogram (1.36.0): the one answered peer is
+# the only member counted (self/never-started excluded) on all
+# three surfaces -- METRICS RTTMEANHIST buckets sum to 1, JSON
+# metrics.rtt_mean_ms members 1 summing to 1, PROMETHEUS
+# pulse_rtt_mean_ms +Inf/count 1.
+RM_LINE="$(ctl 18951 METRICS | grep '^RTTMEANHIST ' || true)"
+RM_JSON="$(ctl 18951 JSON | sed -n '1p' | python3 -c "
+import json, sys
+h = json.load(sys.stdin)['metrics']['rtt_mean_ms']
+print('%d,%d' % (h['members'], sum(h['hist'])))
+" 2>/dev/null)"
+RM_PROM="$(ctl 18951 PROMETHEUS | grep -F -e 'pulse_rtt_mean_ms_bucket{le="+Inf"} 1' -e 'pulse_rtt_mean_ms_count 1' | tr '\n' ' ')"
+if echo "$RM_LINE" | grep -Eq '^RTTMEANHIST \[[0-9]+(,[0-9]+){5}\] 1$' \
+   && [ "$RM_JSON" = "1,1" ] \
+   && [ "$RM_PROM" = 'pulse_rtt_mean_ms_bucket{le="+Inf"} 1 pulse_rtt_mean_ms_count 1 ' ]; then
+    note ok "cluster RTT-mean histogram counts the one answered peer on METRICS/JSON/PROMETHEUS ($RM_LINE)"
+else
+    note fail "cluster RTT-mean histogram counts the one answered peer (metrics '$RM_LINE', json '$RM_JSON', prom '$RM_PROM')"
 fi
 
 # 3. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so

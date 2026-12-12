@@ -995,6 +995,43 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
     }
 
+    /* Cluster RTT-mean histogram (1.36.0): current per-member
+     * means bucketed on 1/5/10/50/100. Means 0/1/5/10/50/100/101
+     * give [2,1,1,1,1,1] (bound in its own bucket). Self (even
+     * with a mean) and a never-answered member excluded;
+     * SUSPECT and DEAD members keep their last mean. */
+    {
+        member_table_t trm;
+        member_table_init(&trm);
+        static const int means[] = {0, 1, 5, 10, 50, 100, 101};
+        member_t *self = member_add(&trm, "127.0.0.1:17460", &a4, 1);
+        self->rtt_samples = 1;
+        self->rtt_sum_ms = 0;
+        member_add(&trm, "127.0.0.1:17461", &a4, 1); /* never answered */
+        for (int i = 0; i < 7; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17470 + i);
+            member_t *mm = member_add(&trm, id, &a4, 1);
+            mm->rtt_samples = 1;
+            mm->rtt_sum_ms = means[i];
+            if (i == 5) mm->state = MEMBER_SUSPECT;
+            if (i == 6) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_RTT_MEAN_HIST_BUCKETS];
+        int64_t sum = -1;
+        int n = member_rtt_mean_hist(&trm, "127.0.0.1:17460",
+                                     raw, &sum);
+        CHECK(n == 7);
+        CHECK(raw[0] == 2 && raw[1] == 1 && raw[2] == 1 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 267);
+        CHECK(member_rtt_mean_hist(&trm, "127.0.0.1:17460",
+                                   raw, NULL) == 7);
+        sum = -1;
+        CHECK(member_rtt_mean_hist(NULL, NULL, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

@@ -302,6 +302,28 @@ building block, not a production service mesh.
   right without bucketing every member series client-side.
   Cluster-level, so no per-member `SNAPSHOT`/`EVENT` field.
   See "Cluster phi histogram" below.
+- Cluster RTT-mean histogram (1.36.0): the current per-member
+  mean probe RTTs as one cluster distribution — raw
+  six-bucket counts (<=1, (1,5], (5,10], (10,50], (50,100],
+  >100 ms, the first four bounds on the probe-RTT sample
+  scale and 100 the default ack timeout, so a mean past it
+  averages answers too late for the direct probe; a mean
+  exactly at a bound in that bound's bucket, the Prometheus
+  `le` rule; buckets summing to the non-self members that
+  have answered a probe, SUSPECT/DEAD keeping their last
+  mean until GC, self/never-answered excluded) as
+  `metrics.rtt_mean_ms` (`{"members":N,"hist":[...]}`) in
+  `JSON` (before `phi`), one
+  `RTTMEANHIST [a,b,c,d,e,f] <members>` line after the `RTT`
+  lines in `METRICS`, and the cumulative `pulse_rtt_mean_ms`
+  histogram (`_sum`/`_count`) in `PROMETHEUS`. Always
+  present (all zeros, 0 members, before any probe is
+  answered), a snapshot of current means rather than the
+  lifetime probe-RTT sample histogram, so a healthy cluster
+  piles into <=1 and a slow link walks right without
+  bucketing every member series client-side. Cluster-level,
+  so no per-member `SNAPSHOT`/`EVENT` field. See "Cluster
+  RTT-mean histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3731,6 +3753,45 @@ freezing the whole distribution onto each member's event
 would duplicate it; the per-member frozen `phi` already
 rides there.
 
+## Cluster RTT-mean histogram
+
+Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
+per member in `JSON`, the mean field of the `RTT` lines in
+`METRICS`, `pulse_member_rtt_mean_ms` gauges in
+`PROMETHEUS` — also ride as one cluster-wide distribution,
+so "how much of the cluster is answering slowly right now"
+is one read instead of bucketing every member client-side.
+One sample per non-self member that has answered at least
+one probe (the per-member mean gate; `SUSPECT`/`DEAD`
+members keep their last mean until GC, like the gauge; self
+and never-answered members excluded, never a fabricated
+zero), in six buckets: <=1, (1,5], (5,10], (10,50],
+(50,100], >100 ms — the first four bounds on the probe-RTT
+sample scale, plus 100 ms, the default ack timeout, so the
+last bucket is means averaging answers too late for the
+direct probe; a mean exactly at a bound lands in that
+bound's bucket, the Prometheus `le` rule (unlike the sample
+histogram, where a 1 ms sample lands in 1-4). `JSON`
+reports it in the metrics object as `rtt_mean_ms`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts summing
+to `members`, before `phi`); `METRICS` carries one
+`RTTMEANHIST [a,b,c,d,e,f] <members>` line after the `RTT`
+lines, same raw counts; `PROMETHEUS` carries the cumulative
+`pulse_rtt_mean_ms` histogram (`le="1"` … `le="100"`,
+`le="+Inf"`, `_sum` the means summed, `_count` the members
+counted), so each raw count is the difference of successive
+cumulative counts. Always present on all three — all zeros
+with 0 members before any probe is answered, like the
+global latency histograms. It is a snapshot of current
+means at read/scrape time, not the lifetime probe-RTT
+sample histogram (`probe_rtt_ms` / `pulse_probe_rtt_ms`,
+which buckets every answered probe): members walk right as
+their links slow and back left as they recover.
+Cluster-level, so it carries no per-member `WATCH`
+`SNAPSHOT`/`EVENT` field — freezing the whole distribution
+onto each member's event would duplicate it; the per-member
+frozen `rtt_mean_ms` already rides there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6422,3 +6483,4 @@ Done in 0.50.0.
 - ~~Cluster suspect-age histogram: per-member suspicion ages rode on every surface but the cluster shape (how many suspicions are nearing the suspect timeout) needed client-side bucketing of every member, and the last-seen/last-gossip histograms (1.31.0/1.32.0) had no suspicion-side sibling; current ages across non-self SUSPECT members (ALIVE/DEAD excluded) now bucket raw into <=50, (50,100], (100,200], (200,300], (300,1000], >1000 ms (finer than last-seen because a suspicion normally lives under the 300 ms default suspect timeout, bound in its own bucket, summing to members) as `metrics.suspect_age_ms` in `JSON`, `SUSPECTHIST` in `METRICS`, and cumulative `pulse_suspect_age_ms` in `PROMETHEUS`, always present all-zero/0 when nobody is suspected, a snapshot not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_suspect_ms.sh`; 1.33.0.~~ Done in 1.33.0.
 - ~~Cluster probe-rate histogram: per-member live probe rates rode on every surface but the cluster shape (how much of the cluster is answering badly right now) needed client-side bucketing of every member, and the age histograms (1.31.0-1.33.0) had no rate-side sibling; current live windowed rates across non-self members with a probe in their window (SUSPECT/DEAD until GC, self/never-probed excluded) now bucket raw into <=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 structurally 0 (same bounds as the per-member sampled-history histogram 1.30.0, bound in its own bucket, summing to members) as `metrics.probe_rate` in `JSON`, `PROBERATEHIST` in `METRICS`, and cumulative `pulse_probe_rate` in `PROMETHEUS`, always present all-zero/0 before any probe, a snapshot of current rates not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_probe_counts.sh`; 1.34.0.~~ Done in 1.34.0.
 - ~~Cluster phi histogram: per-member live phi rode on every surface but the cluster shape (how much of the cluster is close to suspicion right now) needed client-side bucketing of every member, and the age/rate histograms (1.31.0-1.34.0) had no phi-side sibling; current live phi across non-self members with heartbeat history (SUSPECT/DEAD until GC, self/never-heard excluded) now buckets raw into <=0.5, (0.5,1], (1,2], (2,4], (4,8], >8 (same bounds as the per-member sampled-history histogram 1.29.0, bound in its own bucket, summing to members) as `metrics.phi` in `JSON`, `CLUSTERPHIHIST` in `METRICS`, and cumulative `pulse_phi` in `PROMETHEUS`, always present all-zero/0 with phi mode off or before any heartbeat history, a snapshot of current phi not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_history_metrics.sh`; 1.35.0.~~ Done in 1.35.0.
+- ~~Cluster RTT-mean histogram: per-member mean RTTs rode on every surface but the cluster shape (how much of the cluster is answering slowly right now) needed client-side bucketing of every member, and the age/rate/phi histograms (1.31.0-1.35.0) had no latency-side sibling; current means across non-self members that have answered a probe (SUSPECT/DEAD until GC, self/never-answered excluded) now bucket raw into <=1, (1,5], (5,10], (10,50], (50,100], >100 ms (first four bounds on the probe-RTT sample scale, 100 the default ack timeout, bound in its own bucket, summing to members) as `metrics.rtt_mean_ms` in `JSON`, `RTTMEANHIST` in `METRICS`, and cumulative `pulse_rtt_mean_ms` in `PROMETHEUS`, always present all-zero/0 before any probe is answered, a snapshot of current means not the lifetime sample histogram, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_rtt_metrics.sh`; 1.36.0.~~ Done in 1.36.0.

@@ -487,6 +487,23 @@
  *       of current phi, not the sampled history and not a
  *       lifetime counter; cluster-level, no per-member
  *       SNAPSHOT/EVENT field.
+ *       Cluster RTT-mean histogram (1.36.0): the current
+ *       per-member mean probe RTTs as one distribution -- raw
+ *       six buckets (<=1, (1,5], (5,10], (10,50], (50,100],
+ *       >100 ms, bound in its own bucket; first four bounds on
+ *       the probe-RTT sample scale, 100 the default ack
+ *       timeout) summing to the non-self members that have
+ *       answered a probe (SUSPECT/DEAD keep their last mean
+ *       until GC; self/never-answered excluded) -- as a
+ *       "RTTMEANHIST [a,b,c,d,e,f] <members>" line after the
+ *       RTT lines in METRICS,
+ *       "rtt_mean_ms":{"members":N,"hist":[...]} in the JSON
+ *       metrics object (before phi), and the cumulative
+ *       pulse_rtt_mean_ms histogram (_sum/_count) in
+ *       PROMETHEUS. Always present, all zeros / 0 members
+ *       before any probe is answered. Snapshot of current
+ *       means, not the lifetime sample histogram; cluster-
+ *       level, no per-member SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number
