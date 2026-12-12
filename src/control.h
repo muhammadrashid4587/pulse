@@ -66,7 +66,7 @@
  *       METRICS suspected=N dead=N refutes=N joins=N
  *           adaptive_fast_cycles=N
  *           detect_latency_ms mean=X max=Y samples=N
- *           suspect_to_dead_ms mean=X max=Y samples=N
+ *           suspect_to_dead_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           slow_peers=N quiet_peers=N low_probe_rate_peers=N
  *           peer_file=<path|'-'> last_reload=<unix|'-'>
  *           last_mtime=<unix|'-'> pf_peers=<N|'-'> pf_added=<N|'-'>
@@ -550,7 +550,9 @@
  *       and the samples gauge says whether the mean is real); the
  *       detection latency also as a real histogram (the same five
  *       buckets METRICS reports as hist, cumulative, with _sum and
- *       _count). Each member rides as a "pulse_member_info" gauge
+ *       _count), and since 1.25.0 the SUSPECT -> DEAD duration
+ *       the same way (pulse_suspect_to_dead_ms histogram, same
+ *       bounds, _sum and _count). Each member rides as a "pulse_member_info" gauge
  *       (1, labelled by member, state and source). The last and
  *       mean probe RTT per member ride as "pulse_member_rtt_ms"
  *       and "pulse_member_rtt_mean_ms" gauges (0.40.0), one line

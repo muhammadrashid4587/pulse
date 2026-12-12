@@ -32,6 +32,19 @@
 #define PULSE_DETECT_HIST_BUCKETS 5
 #define PULSE_DETECT_HIST_BOUNDS { 100, 250, 500, 1000 }
 
+/* SUSPECT -> DEAD histogram (1.25.0): the same five buckets over
+ * the locally swept suspect-to-dead durations, so that group's
+ * mean/max cannot hide a slow tail either — detect_latency_ms
+ * and probe_rtt_ms already carried histograms, suspect_to_dead_ms
+ * was the summary-only sibling. Same bounds as detection
+ * (100/250/500/1000) so the two halves of crash-to-DEAD read on
+ * one scale: a healthy sweep lands near the 300 ms suspect
+ * timeout (250-499), a stalled sweep shows up at >= 1000. Only
+ * locally swept deaths are bucketed, like the mean/max: a death
+ * learned from gossip adds no sample. */
+#define PULSE_SUSPECT_DEAD_HIST_BUCKETS 5
+#define PULSE_SUSPECT_DEAD_HIST_BOUNDS { 100, 250, 500, 1000 }
+
 /* Probe-RTT histogram (0.48.0): 5 buckets over the direct-probe
  * round-trip times, so the mean RTT cannot hide a slow tail — a
  * peer that usually answers in under a millisecond but sometimes
@@ -111,6 +124,7 @@ typedef struct {
     int64_t suspect_dead_samples;
     int64_t suspect_dead_sum_ms;
     int64_t suspect_dead_max_ms;
+    int64_t suspect_dead_hist[PULSE_SUSPECT_DEAD_HIST_BUCKETS];
     /* Suspicion-refutation window (0.19.0): SUSPECT -> ALIVE
      * transitions, i.e. suspicions that turned out wrong — the peer
      * was alive after all (a slow peer, a dropped probe, a transient
@@ -331,7 +345,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           indirect_requested=N indirect_answered=N
  *           indirect_unanswered=N indirect_relayless=N
  *           detect_latency_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
- *           suspect_to_dead_ms mean=X max=Y samples=N
+ *           suspect_to_dead_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           refute_latency_ms mean=X max=Y samples=N
  *           probe_rtt_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  * mean/max are "-" when there are no samples. The histograms are
@@ -389,6 +403,11 @@ void metrics_seed_rejoin_backoff_json(const pulse_metrics_t *m, char *buf,
  * "a,b,c,d,e" (no brackets) for embedding in a JSON array. */
 void metrics_detect_hist_json(const pulse_metrics_t *m, char *buf,
                               size_t len);
+
+/* Format the SUSPECT -> DEAD histogram (1.25.0) the same way,
+ * for the JSON suspect_to_dead_ms.hist array. */
+void metrics_suspect_dead_hist_json(const pulse_metrics_t *m, char *buf,
+                                    size_t len);
 
 /* Format the probe-RTT histogram the same way, for the JSON
  * probe_rtt_ms.hist array. */

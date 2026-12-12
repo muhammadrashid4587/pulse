@@ -128,6 +128,8 @@ if [ -n "$P1" ] \
    && printf '%s' "$P1" | grep -q '^pulse_joins_total 0$' \
    && printf '%s' "$P1" | grep -q '^# TYPE pulse_detect_latency_ms histogram$' \
    && printf '%s' "$P1" | grep -q '^pulse_detect_latency_ms_count 0$' \
+   && printf '%s' "$P1" | grep -q '^# TYPE pulse_suspect_to_dead_ms histogram$' \
+   && printf '%s' "$P1" | grep -q '^pulse_suspect_to_dead_ms_count 0$' \
    && printf '%s' "$P1" | grep -q '^pulse_member_info{member="127.0.0.1:17881",state="ALIVE",source="self"} 1$' \
    && printf '%s' "$P1" | grep -q '^pulse_member_info{member="127.0.0.1:17882",state="ALIVE",source="peer-file"} 1$' \
    && printf '%s' "$P1" | grep -q '^# TYPE pulse_member_rtt_ms gauge$' \
@@ -182,7 +184,10 @@ if wait_prom 18881 '^pulse_suspected_total [1-9][0-9]*$' 5 \
    && wait_prom 18881 '^pulse_member_rtt_max_ms\{member="127.0.0.1:17882"\} [0-9][0-9]*$' 5 \
    && wait_prom 18881 '^pulse_detect_latency_ms_count 1$' 5 \
    && wait_prom 18881 '^pulse_detect_latency_ms_sum [1-9][0-9]*$' 5 \
-   && wait_prom 18881 '^pulse_detect_latency_ms_bucket\{le="\+Inf"\} 1$' 5; then
+   && wait_prom 18881 '^pulse_detect_latency_ms_bucket\{le="\+Inf"\} 1$' 5 \
+   && wait_prom 18881 '^pulse_suspect_to_dead_ms_count 1$' 5 \
+   && wait_prom 18881 '^pulse_suspect_to_dead_ms_sum [1-9][0-9]*$' 5 \
+   && wait_prom 18881 '^pulse_suspect_to_dead_ms_bucket\{le="\+Inf"\} 1$' 5; then
     note ok "PROMETHEUS follows the death (counters rise, dead gauge 1, histogram gains a sample)"
 else
     note fail "PROMETHEUS follows the death (counters rise, dead gauge 1, histogram gains a sample)"

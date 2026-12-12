@@ -264,7 +264,7 @@ metrics="$(ctl 18401 METRICS)"
 if echo "$metrics" | grep -qE "suspected=[1-9][0-9]* dead=[1-9][0-9]*" \
    && echo "$metrics" | grep -qE "detect_latency_ms mean=[0-9]+ max=[0-9]+ samples=[1-9][0-9]*" \
    && echo "$metrics" | grep -qE "hist=\[[0-9,]+\]" \
-   && echo "$metrics" | grep -qE "suspect_to_dead_ms mean=[0-9]+ max=[0-9]+ samples=[1-9][0-9]*" \
+   && echo "$metrics" | grep -qE "suspect_to_dead_ms mean=[0-9]+ max=[0-9]+ samples=[1-9][0-9]* hist=\[[0-9,]+\]" \
    && echo "$metrics" | grep -qE "joins=[1-9][0-9]*"; then
     note ok "METRICS reports the detected kill with measured latencies"
 else
@@ -281,7 +281,7 @@ if echo "$json" | head -n 1 | python3 -c "import json,sys; json.load(sys.stdin)"
    && echo "$json" | grep -q '"dead":1' \
    && echo "$json" | grep -qE '"suspected":[1-9][0-9]*' \
    && echo "$json" | grep -qE '"detect_latency_ms":\{"mean":[0-9]+,"max":[0-9]+,"samples":[1-9][0-9]*,"hist":\[[0-9,]+\]\}' \
-   && echo "$json" | grep -qE '"suspect_to_dead_ms":\{"mean":[0-9]+,"max":[0-9]+,"samples":[1-9][0-9]*\}' \
+   && echo "$json" | grep -qE '"suspect_to_dead_ms":\{"mean":[0-9]+,"max":[0-9]+,"samples":[1-9][0-9]*,"hist":\[[0-9,]+\]\}' \
    && echo "$json" | grep -q "^END$"; then
     note ok "JSON after the kill lists the dead member with measured latencies"
 else

@@ -30,7 +30,8 @@ int main(void) {
     CHECK(strstr(buf, "suspected=0 dead=0 refutes=0 joins=0") != NULL);
     CHECK(strstr(buf, "joins=0 seed_rejoins=0") != NULL);
     CHECK(strstr(buf, "detect_latency_ms mean=- max=- samples=0") != NULL);
-    CHECK(strstr(buf, "suspect_to_dead_ms mean=- max=- samples=0") != NULL);
+    CHECK(strstr(buf, "suspect_to_dead_ms mean=- max=- samples=0 "
+                      "hist=[0,0,0,0,0]") != NULL);
     CHECK(strstr(buf, "probe_rtt_ms mean=- max=- samples=0 "
                       "hist=[0,0,0,0,0]") != NULL);
     CHECK(m.rtt_samples == 0 && m.rtt_hist[0] == 0 &&
@@ -39,6 +40,8 @@ int main(void) {
     metrics_detect_hist_json(&m, hbuf, sizeof hbuf);
     CHECK(strcmp(hbuf, "0,0,0,0,0") == 0);
     metrics_rtt_hist_json(&m, hbuf, sizeof hbuf);
+    CHECK(strcmp(hbuf, "0,0,0,0,0") == 0);
+    metrics_suspect_dead_hist_json(&m, hbuf, sizeof hbuf);
     CHECK(strcmp(hbuf, "0,0,0,0,0") == 0);
 
     /* Locally detected suspicions feed the latency stats: mean is the
@@ -129,7 +132,31 @@ int main(void) {
     CHECK(m.dead == 2);
     CHECK(m.suspect_dead_samples == 1);
     metrics_format(&m, buf, sizeof buf);
-    CHECK(strstr(buf, "suspect_to_dead_ms mean=300 max=300 samples=1") != NULL);
+    CHECK(strstr(buf, "suspect_to_dead_ms mean=300 max=300 samples=1 "
+                      "hist=[0,0,1,0,0]") != NULL);
+    /* SUSPECT -> DEAD histogram (1.25.0): same buckets and
+     * boundary rule as detection — 50 -> <100, 100 -> 100-249,
+     * 250 -> 250-499, 500 -> 500-999, 1000 -> >=1000 — and the
+     * buckets sum to suspect_dead_samples; the gossiped death
+     * above (-1) bucketed nothing. */
+    metrics_note_dead(&m, 50);
+    metrics_note_dead(&m, 100);
+    metrics_note_dead(&m, 250);
+    metrics_note_dead(&m, 500);
+    metrics_note_dead(&m, 1000);
+    CHECK(m.suspect_dead_hist[0] == 1);
+    CHECK(m.suspect_dead_hist[1] == 1);
+    CHECK(m.suspect_dead_hist[2] == 2); /* 300, 250 */
+    CHECK(m.suspect_dead_hist[3] == 1);
+    CHECK(m.suspect_dead_hist[4] == 1);
+    CHECK(m.suspect_dead_hist[0] + m.suspect_dead_hist[1] +
+          m.suspect_dead_hist[2] + m.suspect_dead_hist[3] +
+          m.suspect_dead_hist[4] == m.suspect_dead_samples);
+    metrics_suspect_dead_hist_json(&m, hbuf, sizeof hbuf);
+    CHECK(strcmp(hbuf, "1,1,2,1,1") == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "suspect_to_dead_ms mean=366 max=1000 samples=6 "
+                      "hist=[1,1,2,1,1]") != NULL);
 
     /* Refutes and joins are plain counters. */
     metrics_note_refute(&m);
