@@ -807,6 +807,27 @@ void member_probe_rate_history_hist(const member_t *m, const double *bounds,
  * all-zero raw for a NULL member or an unsampled one. */
 #define PULSE_PROBE_RATE_HIST_BUCKETS (PULSE_PROBE_RATE_HIST_NBOUNDS + 1)
 int member_probe_rate_history_buckets(const member_t *m, int64_t *raw);
+/* Cluster probe-rate histogram (1.34.0): the distribution of the
+ * current (live windowed) probe success rates across the table --
+ * one sample per non-self member with at least one direct probe
+ * in its window (member_probe_rate >= 0, the JSON/PROMETHEUS
+ * per-member gate; SUSPECT and DEAD members keep their last
+ * window rate until GC, like the pulse_member_probe_rate gauge;
+ * self and never-probed members excluded, never a fabricated
+ * zero) -- as raw counts in the same six buckets as the
+ * per-member sampled-history histogram above: <=0.5, (0.5,0.75],
+ * (0.75,0.9], (0.9,0.95], (0.95,1], >1, so current rates and
+ * sampled rates read on one scale and a rate exactly at a bound
+ * lands in that bound's bucket (the Prometheus le rule). The >1
+ * bucket is structurally 0 (a rate never exceeds 1); it rides so
+ * the raw form diffs exactly against the cumulative +Inf bucket.
+ * Snapshot of current rates, not a lifetime counter and not the
+ * sampled history: buckets sum to the returned member count, and
+ * *sum (when non-NULL) is the sum of those rates for the
+ * PROMETHEUS _sum. 0 and all-zero raw for a NULL table. */
+int member_probe_rate_hist(const member_table_t *t,
+                           const char *self_id, int64_t *raw,
+                           double *sum);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —

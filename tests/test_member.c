@@ -911,6 +911,45 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum_ms == 0);
     }
 
+    /* Cluster probe-rate histogram (1.34.0): current live
+     * windowed rates bucketed on the sampled-history bounds
+     * (0.5/0.75/0.9/0.95/1). Self (even with a rate) and a
+     * never-probed member excluded; SUSPECT and DEAD members
+     * keep their last rate; boundary rates in the bound's
+     * bucket; >1 structurally 0. */
+    {
+        member_table_t tpr;
+        member_table_init(&tpr);
+        static const int answered[] = {0, 10, 11, 15, 16, 18, 19, 20};
+        member_t *self = member_add(&tpr, "127.0.0.1:17420", &a4, 1);
+        self->probe_window_count = 20;
+        for (int k = 0; k < 20; k++) self->probe_window_answered[k] = 1;
+        member_add(&tpr, "127.0.0.1:17421", &a4, 1); /* never probed */
+        for (int i = 0; i < 8; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17430 + i);
+            member_t *mm = member_add(&tpr, id, &a4, 1);
+            mm->probe_window_count = 20;
+            for (int k = 0; k < 20; k++)
+                mm->probe_window_answered[k] = k < answered[i];
+            if (i == 0) mm->state = MEMBER_DEAD;    /* rate 0.00 */
+            if (i == 1) mm->state = MEMBER_SUSPECT; /* rate 0.50 */
+        }
+        int64_t raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+        double sum = -1.0;
+        int n = member_probe_rate_hist(&tpr, "127.0.0.1:17420",
+                                       raw, &sum);
+        CHECK(n == 8);
+        CHECK(raw[0] == 2 && raw[1] == 2 && raw[2] == 2 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 0);
+        CHECK(sum > 5.44 && sum < 5.46);
+        CHECK(member_probe_rate_hist(&tpr, "127.0.0.1:17420",
+                                     raw, NULL) == 8);
+        sum = -1.0;
+        CHECK(member_probe_rate_hist(NULL, NULL, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

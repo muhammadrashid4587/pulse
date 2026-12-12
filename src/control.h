@@ -454,6 +454,23 @@
  *       in PROMETHEUS. Always present, all zeros / 0 members
  *       when nobody is suspected. Snapshot, not lifetime;
  *       cluster-level, no per-member SNAPSHOT/EVENT field.
+ *       Cluster probe-rate histogram (1.34.0): the current
+ *       per-member live windowed probe success rates as one
+ *       distribution -- raw six buckets (<=0.5, (0.5,0.75],
+ *       (0.75,0.9], (0.9,0.95], (0.95,1], >1 structurally 0,
+ *       same bounds as the per-member sampled-history histogram,
+ *       bound in its own bucket) summing to the non-self members
+ *       with a probe in their window (SUSPECT/DEAD keep their
+ *       last rate until GC; self/never-probed excluded) -- as a
+ *       "PROBERATEHIST [a,b,c,d,e,f] <members>" line after the
+ *       LOWRATE lines in METRICS,
+ *       "probe_rate":{"members":N,"hist":[...]} in the JSON
+ *       metrics object (before suspect_age_ms), and the
+ *       cumulative pulse_probe_rate histogram (_sum/_count) in
+ *       PROMETHEUS. Always present, all zeros / 0 members before
+ *       any probe. Snapshot of current rates, not the sampled
+ *       history and not a lifetime counter; cluster-level, no
+ *       per-member SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

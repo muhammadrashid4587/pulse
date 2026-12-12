@@ -2270,7 +2270,7 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int nsushist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
+        int nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
@@ -2333,6 +2333,13 @@ int main(void) {
             } else if (nprobes < 2) {
                 CHECK(strcmp(line, want_probes[nprobes]) == 0);
                 nprobes++;
+            } else if (nprhist < 1) {
+                /* Cluster probe-rate histogram (1.34.0): one
+                 * PROBERATEHIST line after the (absent) LOWRATE
+                 * lines -- live rates 0.80 / 0.20 / DEAD 0.00. */
+                CHECK(strcmp(line,
+                             "PROBERATEHIST [2,0,1,0,0,0] 3") == 0);
+                nprhist++;
             } else if (nratehist < 3) {
                 CHECK(strcmp(line, want_ratehist[nratehist]) == 0);
                 nratehist++;
@@ -2370,6 +2377,7 @@ int main(void) {
         CHECK(nrtt == 2);
         CHECK(nrtthist == 2);
         CHECK(nprobes == 2);
+        CHECK(nprhist == 1);
         CHECK(nratehist == 3);
         CHECK(nflap == 2);
         CHECK(ntraffic == 1);
@@ -3436,6 +3444,17 @@ int main(void) {
         CHECK(strstr(preply, "pulse_last_seen_age_ms_bucket{le=\"30000\"} 2\n") != NULL);
         CHECK(strstr(preply, "pulse_last_seen_age_ms_bucket{le=\"+Inf\"} 2\n") != NULL);
         CHECK(strstr(preply, "pulse_last_seen_age_ms_count 2\n") != NULL);
+        /* Cluster probe-rate histogram (1.34.0): cumulative
+         * over live rates 0.80 / 0.20 / DEAD 0.00. */
+        CHECK(strstr(preply, "# HELP pulse_probe_rate ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_probe_rate histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_probe_rate_bucket{le=\"0.5\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_probe_rate_bucket{le=\"0.75\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_probe_rate_bucket{le=\"0.9\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_probe_rate_bucket{le=\"1\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_probe_rate_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_probe_rate_sum 1.00\n") != NULL);
+        CHECK(strstr(preply, "pulse_probe_rate_count 3\n") != NULL);
         /* Cluster suspect-age histogram (1.33.0): always
          * emitted, all zeros / count 0 -- nobody SUSPECT. */
         CHECK(strstr(preply, "# HELP pulse_suspect_age_ms ") != NULL);
@@ -3635,6 +3654,10 @@ int main(void) {
      * [0,0,1,0,1,0] after probe_rate_history; self null. */
     CHECK(strstr(reply, "\"probe_rate_hist_buckets\":[0,0,1,0,1,0],\"flap_count\"") != NULL);
     CHECK(strstr(reply, "\"probe_rate_history\":null,\"probe_rate_hist_buckets\":null,") != NULL);
+    /* JSON cluster probe-rate histogram (1.34.0): members 3
+     * (live 0.80 / 0.20, DEAD 0.00; self excluded), raw hist,
+     * before suspect_age_ms. */
+    CHECK(strstr(reply, "\"probe_rate\":{\"members\":3,\"hist\":[2,0,1,0,0,0]},\"suspect_age_ms\"") != NULL);
     /* JSON cluster suspect-age histogram (1.33.0): members 0,
      * all-zero hist, before last_seen_age_ms. */
     CHECK(strstr(reply, "\"suspect_age_ms\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"last_seen_age_ms\"") != NULL);

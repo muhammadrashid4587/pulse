@@ -1193,11 +1193,39 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  mem->id, member_probe_rate(mem));
         if (send_all(fd, lowline) != 0) return;
     }
+    /* Cluster probe-rate histogram (1.34.0): the current
+     * per-member live windowed probe success rates above as one
+     * distribution -- "PROBERATEHIST [a,b,c,d,e,f] <members>",
+     * raw six-bucket counts (<=0.5, (0.5,0.75], (0.75,0.9],
+     * (0.9,0.95], (0.95,1], >1 structurally 0, same bounds as
+     * the RATEHIST sampled-history buckets below, bound in its
+     * own bucket) summing to <members>, the non-self members
+     * with at least one direct probe in their window (SUSPECT/
+     * DEAD keep their last rate until GC, like the
+     * pulse_member_probe_rate gauge; self/never-probed excluded),
+     * after the LOWRATE lines. Always present, all zeros / 0
+     * members before any probe; a snapshot of current rates, not
+     * the sampled history and not a lifetime counter, so a
+     * healthy cluster piles into (0.95,1] and a lossy link walks
+     * left without bucketing every member series client-side.
+     * Same raw counts JSON reports as metrics.probe_rate and
+     * PROMETHEUS as cumulative pulse_probe_rate. */
+    {
+        int64_t raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+        int n = member_probe_rate_hist(&t, hooks->self_id, raw, NULL);
+        char prline[128];
+        snprintf(prline, sizeof prline,
+                 "\nPROBERATEHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, prline) != 0) return;
+    }
     /* Per-member probe-rate history (0.74.0): the last 16 sampled
      * windowed probe success rates JSON reports as
      * "probe_rate_history", summarised as one "RATEHIST <id>
      * <latest> <min> <samples>" line per member with at least one
-     * sample, after the LOWRATE lines — the latest is the most
+     * sample, after the PROBERATEHIST line — the latest is the most
      * recent probe-cycle sample, the minimum is the worst sample
      * in the window (the rate fails downward, so the minimum is
      * the interesting extreme, the mirror of phi history's
@@ -2072,6 +2100,27 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     metrics_suspect_dead_hist_json(&m, sdhist, sizeof sdhist);
     metrics_refute_hist_json(&m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(&m, prhist, sizeof prhist);
+    /* Cluster probe-rate histogram (1.34.0): the per-member
+     * live windowed "probe_rate" values as one distribution in
+     * the metrics object -- raw six-bucket counts (<=0.5,
+     * (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1
+     * structurally 0, same bounds as the per-member
+     * sampled-history histogram) summing to "members", the
+     * non-self members with a probe in their window (SUSPECT/
+     * DEAD keep their last rate until GC; self/never-probed
+     * excluded). Always present, all zeros with 0 members
+     * before any probe; a snapshot of current rates, not the
+     * sampled history and not a lifetime counter. Same raw
+     * counts METRICS reports as PROBERATEHIST and PROMETHEUS as
+     * cumulative pulse_probe_rate. */
+    int64_t prate_raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+    int prate_members = member_probe_rate_hist(&t, hooks->self_id,
+                                               prate_raw, NULL);
+    char pratehist[96];
+    snprintf(pratehist, sizeof pratehist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)prate_raw[0], (long long)prate_raw[1],
+             (long long)prate_raw[2], (long long)prate_raw[3],
+             (long long)prate_raw[4], (long long)prate_raw[5]);
     /* Cluster suspect-age histogram (1.33.0): the per-member
      * "suspect_ms" ages as one distribution in the metrics
      * object -- raw six-bucket counts (<=50, (50,100], (100,200],
@@ -2216,6 +2265,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"probe_rtt_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
+        "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
         "\"suspect_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_seen_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_gossip_age_ms\":{\"members\":%d,\"hist\":[%s]}},"
@@ -2252,7 +2302,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
-        sa_members, sahist, ls_members, lshist, lg_members, lghist,
+        prate_members, pratehist, sa_members, sahist,
+        ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
         (unsigned long long)ws.sessions,
         (unsigned long long)ws.delivered,
@@ -3400,6 +3451,42 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         ok &= prom_add(&buf, &cap, &used,
             "pulse_member_probe_rate{member=\"%s\"} %.2f\n",
             t.members[i].id, rate) == 0;
+    }
+    /* Cluster probe-rate histogram (1.34.0): the per-member
+     * gauges above as one cumulative histogram over current live
+     * windowed rates -- pulse_probe_rate, le 0.5/0.75/0.9/0.95/1/
+     * +Inf (same bounds as pulse_member_probe_rate_history, so
+     * current and sampled rates read on one scale), _sum the
+     * rates summed to two decimals like the gauges, _count the
+     * members counted (non-self, at least one probe in the
+     * window, DEAD until GC), so a scraper can alert on the
+     * share of the cluster below a rate bound without aggregating
+     * every member series. Always emitted, all zeros before any
+     * probe; raw buckets are successive differences, matching
+     * JSON/METRICS. Snapshot at scrape time, not lifetime
+     * observations and not the sampled history. */
+    {
+        static const double bounds[] = PULSE_PROBE_RATE_HIST_BOUNDS;
+        int64_t raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+        double sum = 0.0;
+        int n = member_probe_rate_hist(&t, hooks->self_id, raw, &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_probe_rate Current direct-probe success "
+            "rates across members.\n"
+            "# TYPE pulse_probe_rate histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_PROBE_RATE_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_probe_rate_bucket{le=\"%g\"} %lld\n",
+                bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_PROBE_RATE_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_probe_rate_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_probe_rate_sum %.2f\n"
+            "pulse_probe_rate_count %d\n",
+            (long long)cum, sum, n) == 0;
     }
     /* Suspicion age per member (0.58.0): how long each SUSPECT
      * member has been suspected, in ms — the same value JSON

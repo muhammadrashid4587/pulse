@@ -260,6 +260,28 @@ building block, not a production service mesh.
   than a lifetime counter. Cluster-level, so no per-member
   `SNAPSHOT`/`EVENT` field. See "Cluster suspect-age
   histogram" below.
+- Cluster probe-rate histogram (1.34.0): the current per-member
+  live windowed `probe_rate` values as one cluster distribution
+  — raw six-bucket counts (<=0.5, (0.5,0.75], (0.75,0.9],
+  (0.9,0.95], (0.95,1], >1 structurally 0, the same bounds as
+  the per-member sampled-history histogram (1.30.0) so current
+  and sampled rates read on one scale, a rate exactly at a
+  bound in that bound's bucket, the Prometheus `le` rule;
+  buckets summing to the non-self members with at least one
+  direct probe in their window, SUSPECT/DEAD keeping their last
+  rate until GC, self/never-probed excluded) as
+  `metrics.probe_rate` (`{"members":N,"hist":[...]}`) in `JSON`
+  (before `suspect_age_ms`), one
+  `PROBERATEHIST [a,b,c,d,e,f] <members>` line after the
+  `LOWRATE` lines in `METRICS`, and the cumulative
+  `pulse_probe_rate` histogram (`_sum`/`_count`) in
+  `PROMETHEUS`. Always present (all zeros, 0 members, before
+  any probe), a snapshot of current rates rather than the
+  sampled history or a lifetime counter, so a healthy cluster
+  piles into (0.95,1] and a lossy link walks left without
+  bucketing every member series client-side. Cluster-level, so
+  no per-member `SNAPSHOT`/`EVENT` field. See "Cluster
+  probe-rate histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3614,6 +3636,44 @@ field — freezing the whole distribution onto each
 member's event would duplicate it; the per-member frozen
 `suspect_ms` already rides there.
 
+## Cluster probe-rate histogram
+
+Since 1.34.0 the per-member live windowed probe success rates
+— `probe_rate` in `JSON`, `LOWRATE` lines in `METRICS`,
+`pulse_member_probe_rate` gauges in `PROMETHEUS` — also ride
+as one cluster-wide distribution, so "how much of the cluster
+is answering badly right now" is one read instead of bucketing
+every member client-side. One sample per non-self member with
+at least one direct probe in its window (the per-member
+`probe_rate` gate; `SUSPECT`/`DEAD` members keep their last
+window rate until GC, like the gauge; self and never-probed
+members excluded, never a fabricated zero), in six buckets:
+<=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 — the
+same bounds as the per-member sampled-history histogram
+(1.30.0), so the current shape and a member's sampled shape
+read on one scale; a rate exactly at a bound lands in that
+bound's bucket, the Prometheus `le` rule, and the >1 bucket is
+structurally 0 since a rate never exceeds 1, kept so the raw
+form diffs exactly against the cumulative counts. `JSON`
+reports it in the metrics object as `probe_rate`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts summing to
+`members`, before `suspect_age_ms`); `METRICS` carries one
+`PROBERATEHIST [a,b,c,d,e,f] <members>` line after the
+`LOWRATE` lines, same raw counts; `PROMETHEUS` carries the
+cumulative `pulse_probe_rate` histogram (`le="0.5"` …
+`le="1"`, `le="+Inf"`, `_sum` the rates summed to two
+decimals, `_count` the members counted), so each raw count is
+the difference of successive cumulative counts. Always present
+on all three — all zeros with 0 members before any probe,
+like the global latency histograms. It is a snapshot of
+current rates at read/scrape time, not the sampled history
+and not a lifetime counter: members walk left as a link turns
+lossy and back right as it recovers. Cluster-level, so it
+carries no per-member `WATCH` `SNAPSHOT`/`EVENT` field —
+freezing the whole distribution onto each member's event would
+duplicate it; the per-member frozen `probe_rate` already rides
+there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6303,3 +6363,4 @@ Done in 0.50.0.
 - ~~Cluster last-gossip-age histogram: per-member last-gossip ages rode on every surface but the cluster shape (how much of the cluster has stopped gossiping) needed client-side bucketing of every member; current ages across non-self members heard gossiping from (DEAD until GC, never-heard excluded) now bucket raw into <=100, (100,500], (500,1000], (1000,5000], (5000,30000], >30000 ms (bound in its own bucket, summing to members) as `metrics.last_gossip_age_ms` in `JSON`, `LASTGOSSIPHIST` in `METRICS`, and cumulative `pulse_last_gossip_age_ms` in `PROMETHEUS`, always present all-zero/0 before any gossip, a snapshot not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_last_gossip.sh`; 1.31.0.~~ Done in 1.31.0.
 - ~~Cluster last-seen-age histogram: per-member last-contact ages rode on every surface but the cluster shape (how much of the cluster has gone quiet) needed client-side bucketing of every member, and the last-gossip-age histogram (1.31.0) had no contact-side sibling to diff against; current ages across non-self members heard from (DEAD until GC, never-heard excluded) now bucket raw into <=100, (100,500], (500,1000], (1000,5000], (5000,30000], >30000 ms (same bounds as last-gossip, bound in its own bucket, summing to members) as `metrics.last_seen_age_ms` in `JSON`, `LASTSEENHIST` in `METRICS`, and cumulative `pulse_last_seen_age_ms` in `PROMETHEUS`, always present all-zero/0 before any contact, a snapshot not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_last_seen_ms.sh`; 1.32.0.~~ Done in 1.32.0.
 - ~~Cluster suspect-age histogram: per-member suspicion ages rode on every surface but the cluster shape (how many suspicions are nearing the suspect timeout) needed client-side bucketing of every member, and the last-seen/last-gossip histograms (1.31.0/1.32.0) had no suspicion-side sibling; current ages across non-self SUSPECT members (ALIVE/DEAD excluded) now bucket raw into <=50, (50,100], (100,200], (200,300], (300,1000], >1000 ms (finer than last-seen because a suspicion normally lives under the 300 ms default suspect timeout, bound in its own bucket, summing to members) as `metrics.suspect_age_ms` in `JSON`, `SUSPECTHIST` in `METRICS`, and cumulative `pulse_suspect_age_ms` in `PROMETHEUS`, always present all-zero/0 when nobody is suspected, a snapshot not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_suspect_ms.sh`; 1.33.0.~~ Done in 1.33.0.
+- ~~Cluster probe-rate histogram: per-member live probe rates rode on every surface but the cluster shape (how much of the cluster is answering badly right now) needed client-side bucketing of every member, and the age histograms (1.31.0-1.33.0) had no rate-side sibling; current live windowed rates across non-self members with a probe in their window (SUSPECT/DEAD until GC, self/never-probed excluded) now bucket raw into <=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 structurally 0 (same bounds as the per-member sampled-history histogram 1.30.0, bound in its own bucket, summing to members) as `metrics.probe_rate` in `JSON`, `PROBERATEHIST` in `METRICS`, and cumulative `pulse_probe_rate` in `PROMETHEUS`, always present all-zero/0 before any probe, a snapshot of current rates not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_probe_counts.sh`; 1.34.0.~~ Done in 1.34.0.
