@@ -640,8 +640,16 @@ static void format_snapshot_line(char *line, size_t cap,
         double latest, mx;
         int n;
         phi_history_stats(&m->phi, &latest, &mx, &n);
-        if (n > 0)
-            APPEND_COUNTERS(" phi_hist=%.2f %.2f %d", latest, mx, n);
+        if (n > 0) {
+            int64_t raw[PULSE_PHI_HIST_BUCKETS];
+            phi_history_buckets(&m->phi, raw);
+            APPEND_COUNTERS(" phi_hist=%.2f %.2f %d"
+                            " phi_hist_buckets=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                            latest, mx, n,
+                            (long long)raw[0], (long long)raw[1],
+                            (long long)raw[2], (long long)raw[3],
+                            (long long)raw[4], (long long)raw[5]);
+        }
     }
     if (member_traffic_total(m) > 0) {
         APPEND_COUNTERS(" traffic_sent_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
@@ -903,10 +911,17 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             int n;
             phi_history_stats(&mem->phi, &latest, &mx, &n);
             if (n == 0) continue;
-            char histline[128];
+            /* Raw phi buckets trail the summary (1.29.0), like
+             * DETECT/SUSPECTDEAD trail their histograms. */
+            int64_t raw[PULSE_PHI_HIST_BUCKETS];
+            phi_history_buckets(&mem->phi, raw);
+            char histline[192];
             snprintf(histline, sizeof histline,
-                     "\nPHIHIST %s %.2f %.2f %d",
-                     mem->id, latest, mx, n);
+                     "\nPHIHIST %s %.2f %.2f %d [%lld,%lld,%lld,%lld,%lld,%lld]",
+                     mem->id, latest, mx, n,
+                     (long long)raw[0], (long long)raw[1],
+                     (long long)raw[2], (long long)raw[3],
+                     (long long)raw[4], (long long)raw[5]);
             if (send_all(fd, histline) != 0) return;
         }
     }
@@ -1424,16 +1439,33 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
          * control-plane read: polling JSON must not move the
          * history it is reading. */
         char histbuf[512];
+        /* Raw phi histogram buckets (1.29.0): six counts over the
+         * sampled window (<=0.5, (0.5,1], (1,2], (2,4], (4,8],
+         * >8), summing to the phi_history length — the raw form
+         * of the PROMETHEUS cumulative histogram. Null under the
+         * phi gate, and null (not all zeros) when the gate passes
+         * but no sample has landed yet, like detect_hist. */
+        char phibucketsbuf[128];
         if (!phi_on || strcmp(mem->id, hooks->self_id) == 0 ||
             !mem->phi.have_last || mem->phi.count < PULSE_PHI_MIN_SAMPLES) {
             snprintf(phibuf, sizeof phibuf, "null");
             snprintf(histbuf, sizeof histbuf, "null");
+            snprintf(phibucketsbuf, sizeof phibucketsbuf, "null");
         } else {
             snprintf(phibuf, sizeof phibuf, "%.2f",
                      phi_value(&mem->phi, now));
             if (phi_history_json(&mem->phi, hooks->start_ms, histbuf,
                                  sizeof histbuf) < 0)
                 snprintf(histbuf, sizeof histbuf, "[]");
+            int64_t raw[PULSE_PHI_HIST_BUCKETS];
+            if (phi_history_buckets(&mem->phi, raw) == 0)
+                snprintf(phibucketsbuf, sizeof phibucketsbuf, "null");
+            else
+                snprintf(phibucketsbuf, sizeof phibucketsbuf,
+                         "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         (long long)raw[0], (long long)raw[1],
+                         (long long)raw[2], (long long)raw[3],
+                         (long long)raw[4], (long long)raw[5]);
         }
         /* Annotations are a JSON object: {"role":"worker"} — keys and
          * values are restricted to JSON-safe characters, so no
@@ -1794,7 +1826,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         }
         w = snprintf(buf + used, sizeof buf - used,
                      "%s{\"id\":\"%s\",\"incarnation\":%u,\"state\":\"%s\","
-                     "\"phi\":%s,\"phi_history\":%s,\"meta\":%s,\"rtt_ms\":%s,"
+                     "\"phi\":%s,\"phi_history\":%s,"
+                     "\"phi_hist_buckets\":%s,\"meta\":%s,\"rtt_ms\":%s,"
                      "\"rtt_mean_ms\":%s,\"rtt_max_ms\":%s,\"rtt_hist\":%s,\"slow\":%s,\"quiet\":%s,"
                      "\"gossip_stall\":%s,"
                      "\"suspect_ms\":%s,"
@@ -1820,7 +1853,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"refute_max_ms\":%s,\"refute_samples\":%lld,"
                      "\"refute_hist\":%s,\"phi_threshold_effective\":%s}",
                      i == 0 ? "" : ",", mem->id, mem->incarnation,
-                     member_state_name(mem->state), phibuf, histbuf, metajson,
+                     member_state_name(mem->state), phibuf, histbuf, phibucketsbuf,
+                     metajson,
                      rttbuf, rttmeanbuf, rttmaxbuf, rtthistbuf,
                      member_is_slow(mem, hooks->slow_rtt_threshold_ms)
                          ? "true"
@@ -4762,6 +4796,17 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          ev.phi_hist_latest,
                          ev.phi_hist_max,
                          (long long)ev.phi_hist_samples);
+                used = strlen(line);
+            }
+            if (ev.phi_hist_buckets[0] >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_hist_buckets=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.phi_hist_buckets[0],
+                         (long long)ev.phi_hist_buckets[1],
+                         (long long)ev.phi_hist_buckets[2],
+                         (long long)ev.phi_hist_buckets[3],
+                         (long long)ev.phi_hist_buckets[4],
+                         (long long)ev.phi_hist_buckets[5]);
                 used = strlen(line);
             }
             if (ev.traffic_sent_kinds[0] >= 0) {

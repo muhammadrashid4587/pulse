@@ -173,3 +173,17 @@ void phi_history_hist(const phi_accrual_t *p, const double *bounds,
     /* The +Inf bucket holds every sample. */
     counts[n_bounds] = p->hist_count;
 }
+
+int phi_history_buckets(const phi_accrual_t *p, int64_t *raw) {
+    static const double bounds[] = PULSE_PHI_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_PHI_HIST_BUCKETS; b++) raw[b] = 0;
+    int start = p->hist_head - p->hist_count;
+    if (start < 0) start += PULSE_PHI_HISTORY;
+    for (int k = 0; k < p->hist_count; k++) {
+        double v = p->hist_phi[(start + k) % PULSE_PHI_HISTORY];
+        int b = 0;
+        while (b < PULSE_PHI_HIST_NBOUNDS && v > bounds[b]) b++;
+        raw[b]++;
+    }
+    return p->hist_count;
+}

@@ -256,8 +256,11 @@
  *       and a peer never heard from has none either; a dead
  *       member keeps its last-known phi until GC.
  *       Per-member phi history in METRICS (0.86.0): after the
- *       PHI lines, one "PHIHIST <id> <latest> <max> <samples>"
- *       line per member with at least one sampled phi value —
+ *       PHI lines, one "PHIHIST <id> <latest> <max> <samples>
+ *       [a,b,c,d,e,f]" line per member with at least one
+ *       sampled phi value (raw phi buckets trailing since
+ *       1.29.0: <=0.5, (0.5,1], (1,2], (2,4], (4,8], >8,
+ *       summing to samples) —
  *       the latest probe-cycle sample, the maximum over the
  *       window, and how many of the 16 slots are filled, the
  *       same values JSON reports as "phi_history" and
@@ -396,6 +399,11 @@
  *       pulse_member_detect_latency_ms / pulse_member_suspect_dead_
  *       latency_ms, SNAPSHOT/EVENT frozen detect_hist=/
  *       suspect_dead_hist= after the matching aggregates.
+ *       Per-member phi histogram (1.29.0): JSON phi_hist_buckets
+ *       (raw six buckets, null gated/unsampled), PHIHIST trails
+ *       [a,b,c,d,e,f], SNAPSHOT/EVENT frozen phi_hist_buckets=
+ *       after phi_hist; PROMETHEUS cumulative histogram already
+ *       existed (pulse_member_phi_history).
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

@@ -164,6 +164,22 @@ building block, not a production service mesh.
   Unsampled/self carry null/no series; old event lines load
   without the fields. See "Per-member detect / suspect-dead
   histograms" below.
+- Per-member phi histogram (1.29.0): the sampled phi window
+  already bucketed cumulatively in `PROMETHEUS`
+  (`pulse_member_phi_history`, bounds 0.5/1/2/4/8) now also
+  rides as raw six-bucket counts (<=0.5, (0.5,1], (1,2],
+  (2,4], (4,8], >8 — a sample exactly at a bound in that
+  bound's bucket, the Prometheus `le` rule; buckets summing
+  to the window's sample count, at most 16, not a lifetime
+  counter) as `phi_hist_buckets` in `JSON` after
+  `phi_history` (null under the phi gate or before the first
+  sample), trailing `[a,b,c,d,e,f]` on the `METRICS`
+  `PHIHIST` line, and frozen `phi_hist_buckets=[...]` after
+  `phi_hist` on `WATCH` `SNAPSHOT`/`EVENT` lines and the
+  persisted events file (pre-1.29.0 lines load without it).
+  Same gate as `phi_hist` everywhere: phi mode, heartbeat
+  history, at least one sample; self/unsampled carry
+  null/no field. See "Per-member phi histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -963,7 +979,7 @@ the port beyond localhost.
 # END
 
 ./pulse-ctl 127.0.0.1:18401 JSON
-# {"id":"127.0.0.1:17101","uptime":42,"alive":2,"suspect":0,"dead":0,"total":2,"members":[{"id":"127.0.0.1:17101","incarnation":1,"state":"ALIVE","phi":null,"phi_history":null,"meta":{"role":"worker","zone":"us-east-1"},"rtt_ms":null,"rtt_mean_ms":null,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":null,"source":"self"},{"id":"127.0.0.1:17102","incarnation":1,"state":"ALIVE","phi":0.42,"phi_history":[[1200,0.18],[1300,0.21],[1400,0.42]],"meta":{},"rtt_ms":1,"rtt_mean_ms":0,"rtt_max_ms":1,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":12,"source":"peer-file"}],"metrics":{"suspected":1,"dead":1,"refutes":0,"joins":2,"seed_rejoins":0,"seed_rejoins_by_seed":{},"adaptive_fast_cycles":3,"suspect_refuted":0,"slow_peers":0,"quiet_peers":0,"detect_latency_ms":{"mean":203,"max":203,"samples":1,"hist":[0,0,1,0,0]},"suspect_to_dead_ms":{"mean":301,"max":301,"samples":1,"hist":[0,0,1,0,0]},"refute_latency_ms":{"mean":null,"max":0,"samples":0},"probe_rtt_ms":{"mean":0,"max":1,"samples":11,"hist":[10,1,0,0,0]}},"peer_file":{"path":"peers","last_reload":1795450000,"last_mtime":1795449900,"peers":3,"added":1,"dropped":0,"kept":0,"bad":0},"watch":{"subscribers":0,"sessions":0,"delivered":0,"filtered":0,"dropped":0,"paused":0,"streams":[]}}
+# {"id":"127.0.0.1:17101","uptime":42,"alive":2,"suspect":0,"dead":0,"total":2,"members":[{"id":"127.0.0.1:17101","incarnation":1,"state":"ALIVE","phi":null,"phi_history":null,"phi_hist_buckets":null,"meta":{"role":"worker","zone":"us-east-1"},"rtt_ms":null,"rtt_mean_ms":null,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":null,"source":"self"},{"id":"127.0.0.1:17102","incarnation":1,"state":"ALIVE","phi":0.42,"phi_history":[[1200,0.18],[1300,0.21],[1400,0.42]],"phi_hist_buckets":[3,0,0,0,0,0],"meta":{},"rtt_ms":1,"rtt_mean_ms":0,"rtt_max_ms":1,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":12,"source":"peer-file"}],"metrics":{"suspected":1,"dead":1,"refutes":0,"joins":2,"seed_rejoins":0,"seed_rejoins_by_seed":{},"adaptive_fast_cycles":3,"suspect_refuted":0,"slow_peers":0,"quiet_peers":0,"detect_latency_ms":{"mean":203,"max":203,"samples":1,"hist":[0,0,1,0,0]},"suspect_to_dead_ms":{"mean":301,"max":301,"samples":1,"hist":[0,0,1,0,0]},"refute_latency_ms":{"mean":null,"max":0,"samples":0},"probe_rtt_ms":{"mean":0,"max":1,"samples":11,"hist":[10,1,0,0,0]}},"peer_file":{"path":"peers","last_reload":1795450000,"last_mtime":1795449900,"peers":3,"added":1,"dropped":0,"kept":0,"bad":0},"watch":{"subscribers":0,"sessions":0,"delivered":0,"filtered":0,"dropped":0,"paused":0,"streams":[]}}
 # END
 ./pulse-ctl 127.0.0.1:18401 WATCH
 # OK watching
@@ -3334,6 +3350,37 @@ transition learned from gossip directly adds no sample to
 either. Local measurement only, never gossiped, no
 table-version bump; a DEAD member keeps its histograms until
 GC.
+
+## Per-member phi histogram
+
+Since 1.29.0 the per-member sampled phi window — the last 16
+probe-cycle phi values `JSON` reports as `phi_history` — also
+carries its shape as raw bucket counts on every surface, not
+only as the cumulative `pulse_member_phi_history` histogram
+`PROMETHEUS` has had since 0.52.0. The six buckets use the
+same bounds (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8); a
+sample exactly at a bound lands in that bound's bucket,
+matching the Prometheus `le` semantics — unlike the latency
+histograms above, where a boundary sample goes higher — and
+the buckets sum to the window's sample count. This is a
+window histogram, not a lifetime counter: as old samples
+scroll out of the 16-slot ring the buckets move with them,
+so it answers "how has phi been distributed lately", and
+the raw count in a bucket is the difference of successive
+Prometheus cumulative counts. `JSON` reports
+`phi_hist_buckets` after `phi_history`, null when phi mode
+is off, for self, without heartbeat history, or before the
+first sample lands (never all zeros); `METRICS` appends
+`[a,b,c,d,e,f]` to the `PHIHIST` line; the raw buckets ride
+frozen as `phi_hist_buckets=[a,b,c,d,e,f]` after `phi_hist`
+on `WATCH` `SNAPSHOT` and `EVENT` lines and in the persisted
+`<data-dir>/events` file, so a replayed SUSPECTED shows how
+many recent samples were already in the tail buckets when
+the suspicion fired; replay restores them and pre-1.29.0
+lines load with none. Sampling is unchanged — the prober
+thread samples phi once per probe cycle in phi mode only —
+and a DEAD member keeps its frozen buckets until GC, like
+its phi history.
 
 ## Slow-peer warning
 
@@ -6017,3 +6064,4 @@ Done in 0.50.0.
 - ~~Refute-latency histogram: after 1.25.0 `refute_latency_ms` was the last summary-only latency group, hiding false suspicions that only just beat the suspect timeout behind a healthy mean; it now carries `hist=[a,b,c,d,e]` / `"hist":[...]` / a cumulative `pulse_refute_latency_ms` histogram with `_sum`/`_count`, same 100/250/500/1000 bounds as detection/suspect-to-dead, buckets summing to samples, gossiped refutations adding no sample; covered by bucket-boundary unit tests in `tests/test_metrics.c`, canned/empty checks in `tests/test_control.c`, and widened `tests/test_refute.sh`/`tests/test_prometheus.sh`; 1.26.0.~~ Done in 1.26.0.
 - ~~Per-member refute split: global `refute_latency_ms` histogram (1.26.0) could not say which peer's false suspicions only just beat the timeout; per-member last/mean/max/samples/hist now ride `JSON`, `METRICS` `REFUTE` line, `PROMETHEUS` gauges + cumulative histogram, and frozen `SNAPSHOT`/`EVENT`/persisted fields, locally revived only, gossiped refutations adding no sample, unsampled/self absent, old event lines loading without it; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_refute.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.27.0.~~ Done in 1.27.0.
 - ~~Per-member detect/suspect-dead histograms: per-member refute (1.27.0) carried a histogram but per-member detect/suspect-dead were last/mean/max/samples only, hiding which peer's detections/sweeps had a slow tail; both now carry raw five-bucket histograms (100/250/500/1000, boundary higher, summing to samples) in `JSON` (`detect_hist`/`suspect_dead_hist`, null unsampled), trailing on `METRICS` `DETECT`/`SUSPECTDEAD`, cumulative `pulse_member_detect_latency_ms`/`pulse_member_suspect_dead_latency_ms` in `PROMETHEUS`, and frozen after the matching aggregates on `SNAPSHOT`/`EVENT`/persisted lines, sampling rules unchanged, old lines loading without them; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_detect_latency.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.28.0.~~ Done in 1.28.0.
+- ~~Per-member phi histogram: the sampled phi window was bucketed only cumulatively in `PROMETHEUS` (`pulse_member_phi_history`, 0.5/1/2/4/8), while `JSON`/`METRICS`/`SNAPSHOT`/`EVENT` carried only latest/max/samples and the raw list, so the shape of recent phi (mostly near 0 vs repeatedly in the tail) needed client-side bucketing; raw six-bucket counts (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8, boundary in the bound's bucket per Prometheus `le`, summing to the <=16 window samples, not lifetime) now ride as `phi_hist_buckets` in `JSON` (null gated/unsampled), trailing on `METRICS` `PHIHIST`, and frozen after `phi_hist` on `SNAPSHOT`/`EVENT`/persisted lines, old lines loading without them, sampling/gate unchanged; covered by unit tests in `tests/test_phi.c`/`tests/test_control.c`, integration in `tests/test_phi_history_metrics.sh`/`tests/test_phi_hist_event_log.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.29.0.~~ Done in 1.29.0.

@@ -191,7 +191,8 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t refute_max_ms, int64_t refute_samples,
                        const int64_t *refute_hist,
                        const int64_t *detect_hist,
-                       const int64_t *suspect_dead_hist) {
+                       const int64_t *suspect_dead_hist,
+                       const int64_t *phi_hist_buckets) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
     slot->type = type;
@@ -241,6 +242,9 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->phi_hist_latest = phi_hist_latest;
     slot->phi_hist_max = phi_hist_max;
     slot->phi_hist_samples = phi_hist_samples;
+    for (int b = 0; b < PULSE_PHI_HIST_BUCKETS; b++)
+        slot->phi_hist_buckets[b] =
+            phi_hist_buckets ? phi_hist_buckets[b] : -1;
     /* NULL kind arrays are no traffic: every count reads -1,
      * the same sentinel the other absent fields use. */
     for (int k = 0; k < PULSE_TRAFFIC_KINDS; k++) {
@@ -1238,6 +1242,70 @@ uint64_t pulse_event_record_latency_hist(pulse_event_log_t *log,
                                      const int64_t *refute_hist,
                                      const int64_t *detect_hist,
                                      const int64_t *suspect_dead_hist) {
+    return pulse_event_record_phi_buckets(
+        log, type, id, incarnation, unix_ts, phi, last_seen_ms, probes_sent, probes_answered, probe_rate, suspect_ms, rtt_mean_ms, flaps_10m, flap_count, traffic_sent, traffic_recv, rtt_hist, probe_rate_hist_latest, probe_rate_hist_min, probe_rate_hist_samples, last_gossip_ms, rtt_ms, rtt_max_ms, detect_ms, suspect_dead_ms, phi_hist_latest, phi_hist_max, phi_hist_samples, traffic_sent_kinds, traffic_recv_kinds, phi_hist_list_ms, phi_hist_list_phi, phi_hist_list_count, detect_mean_ms, detect_max_ms, detect_samples, suspect_dead_mean_ms, suspect_dead_max_ms, suspect_dead_samples, source, meta, meta_count, indirect_requested, indirect_answered, indirect_unanswered, indirect_relayless, relay_forwarded, relay_expired, relay_dropped, seed_rejoins, probe_rate_hist_list_ms, probe_rate_hist_list_rate, probe_rate_hist_list_count, refute_ms, refute_mean_ms, refute_max_ms, refute_samples, refute_hist, detect_hist, suspect_dead_hist, NULL);
+}
+
+uint64_t pulse_event_record_phi_buckets(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples,
+                                     const int64_t *traffic_sent_kinds,
+                                     const int64_t *traffic_recv_kinds,
+                                     const int64_t *phi_hist_list_ms,
+                                     const double *phi_hist_list_phi,
+                                     int64_t phi_hist_list_count,
+                                     int64_t detect_mean_ms,
+                                     int64_t detect_max_ms,
+                                     int64_t detect_samples,
+                                     int64_t suspect_dead_mean_ms,
+                                     int64_t suspect_dead_max_ms,
+                                     int64_t suspect_dead_samples,
+                                     const char *source,
+                                     const meta_kv_t *meta,
+                                     int meta_count,
+                                     int64_t indirect_requested,
+                                     int64_t indirect_answered,
+                                     int64_t indirect_unanswered,
+                                     int64_t indirect_relayless,
+                                     int64_t relay_forwarded,
+                                     int64_t relay_expired,
+                                     int64_t relay_dropped,
+                                     int64_t seed_rejoins,
+                                     const int64_t *probe_rate_hist_list_ms,
+                                     const double *probe_rate_hist_list_rate,
+                                     int64_t probe_rate_hist_list_count,
+                                     int64_t refute_ms,
+                                     int64_t refute_mean_ms,
+                                     int64_t refute_max_ms,
+                                     int64_t refute_samples,
+                                     const int64_t *refute_hist,
+                                     const int64_t *detect_hist,
+                                     const int64_t *suspect_dead_hist,
+                                     const int64_t *phi_hist_buckets) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -1261,7 +1329,8 @@ uint64_t pulse_event_record_latency_hist(pulse_event_log_t *log,
                probe_rate_hist_list_rate,
                probe_rate_hist_list_count, refute_ms,
                refute_mean_ms, refute_max_ms, refute_samples,
-               refute_hist, detect_hist, suspect_dead_hist);
+               refute_hist, detect_hist, suspect_dead_hist,
+               phi_hist_buckets);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
     return seq;
@@ -1523,6 +1592,14 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
                     held[i].phi_hist_latest,
                     held[i].phi_hist_max,
                     (long long)held[i].phi_hist_samples);
+        if (held[i].phi_hist_buckets[0] >= 0)
+            fprintf(f, " phi_hist_buckets=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                    (long long)held[i].phi_hist_buckets[0],
+                    (long long)held[i].phi_hist_buckets[1],
+                    (long long)held[i].phi_hist_buckets[2],
+                    (long long)held[i].phi_hist_buckets[3],
+                    (long long)held[i].phi_hist_buckets[4],
+                    (long long)held[i].phi_hist_buckets[5]);
         if (held[i].traffic_sent_kinds[0] >= 0) {
             fprintf(f, " traffic_sent_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
                     (long long)held[i].traffic_sent_kinds[0],
@@ -1919,6 +1996,24 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                 suspect_dead_hist[0]=a; suspect_dead_hist[1]=b2;
                 suspect_dead_hist[2]=c; suspect_dead_hist[3]=d;
                 suspect_dead_hist[4]=e;
+            }
+        }
+        /* Raw phi histogram buckets (1.29.0), parsed
+         * independently; old lines load all -1. Note the search
+         * string includes "_buckets=[" so it cannot match the
+         * phi_hist= summary or phi_hist_list=[. */
+        int64_t phi_hist_buckets[PULSE_PHI_HIST_BUCKETS];
+        for (int b = 0; b < PULSE_PHI_HIST_BUCKETS; b++)
+            phi_hist_buckets[b] = -1;
+        {
+            const char *at;
+            long long a,b2,c,d,e,g;
+            if ((at = strstr(line, " phi_hist_buckets=[")) &&
+                sscanf(at + 18, "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                       &a,&b2,&c,&d,&e,&g) == 6) {
+                phi_hist_buckets[0]=a; phi_hist_buckets[1]=b2;
+                phi_hist_buckets[2]=c; phi_hist_buckets[3]=d;
+                phi_hist_buckets[4]=e; phi_hist_buckets[5]=g;
             }
         }
         /* Per-member refute latency (1.27.0), parsed independently;
@@ -2335,7 +2430,9 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        refute_samples >= 0 ? refute_hist : NULL,
                        detect_hist[0] >= 0 ? detect_hist : NULL,
                        suspect_dead_hist[0] >= 0 ? suspect_dead_hist
-                                                  : NULL);
+                                                  : NULL,
+                       phi_hist_buckets[0] >= 0 ? phi_hist_buckets
+                                                : NULL);
             log->next_seq = seq + 1;
             loaded++;
         }

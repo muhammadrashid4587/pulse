@@ -1220,7 +1220,9 @@ static void test_event_log(void) {
         int64_t ref_hist[5] = {0, 1, 1, 0, 0};
         int64_t det_hist[5] = {0, 1, 1, 0, 0};
         int64_t sd_hist[5] = {0, 0, 2, 0, 0};
-        pulse_event_record_latency_hist(&saved, PULSE_EVENT_FLAP,
+        /* Buckets for list_phi: 3 <=0.5, 0, 1, 1, 3 in (4,8], 1 >8. */
+        int64_t phi_buckets[6] = {3, 0, 1, 1, 3, 1};
+        pulse_event_record_phi_buckets(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1233,7 +1235,7 @@ static void test_event_log(void) {
                                        8, 1, 2, 1, 5, 2, 1, 7,
                                        rate_ms, rate_vals, 6,
                                        120, 210, 300, 2, ref_hist,
-                                       det_hist, sd_hist);
+                                       det_hist, sd_hist, phi_buckets);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1498,6 +1500,10 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_latest == 7.42);
     CHECK(ev.phi_hist_max == 8.10);
     CHECK(ev.phi_hist_samples == 9);
+    /* Raw phi buckets (1.29.0) round-trip, summing to 9. */
+    CHECK(ev.phi_hist_buckets[0] == 3 && ev.phi_hist_buckets[1] == 0);
+    CHECK(ev.phi_hist_buckets[2] == 1 && ev.phi_hist_buckets[3] == 1);
+    CHECK(ev.phi_hist_buckets[4] == 3 && ev.phi_hist_buckets[5] == 1);
     /* The per-kind traffic counts recorded with the completion
      * come back with it (0.96.0): sent [40,30,2,1,25,22] and
      * received [38,28,1,1,24,26], summing to the totals. */
@@ -1914,6 +1920,8 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_latest == -1);
     CHECK(ev.phi_hist_max == -1);
     CHECK(ev.phi_hist_samples == -1);
+    /* Pre-1.29.0 line: phi buckets absent, all -1. */
+    CHECK(ev.phi_hist_buckets[0] == -1 && ev.phi_hist_buckets[5] == -1);
     /* A line without the per-kind traffic counts — the
      * pre-0.96.0 format — loads with all twelve counts -1, so
      * an old log still loads. */
@@ -3529,22 +3537,30 @@ int main(void) {
      * peer-file peer (no phi history) and the never-heard-from
      * dead peer have no PHIHIST line at all — and with phi
      * mode off there is no PHIHIST line for anyone. */
-    CHECK(strstr(reply, "\nPHIHIST 127.0.0.1:17901 0.80 0.80 3\n") != NULL);
+    CHECK(strstr(reply, "\nPHIHIST 127.0.0.1:17901 0.80 0.80 3 [2,1,0,0,0,0]\n") != NULL);
     CHECK(strstr(reply, "PHIHIST 127.0.0.1:17999") == NULL);
     CHECK(strstr(reply, "PHIHIST 127.0.0.1:17903") == NULL);
     CHECK(strstr(reply, "PHIHIST 127.0.0.1:17902") == NULL);
     {
         const char *phi = strstr(reply, "\nPHI 127.0.0.1:17901 30.00\n");
         const char *phihist =
-            strstr(reply, "\nPHIHIST 127.0.0.1:17901 0.80 0.80 3\n");
+            strstr(reply, "\nPHIHIST 127.0.0.1:17901 0.80 0.80 3 [2,1,0,0,0,0]\n");
         const char *end = strstr(reply, "\nEND\n");
         CHECK(phi != NULL && phihist != NULL && end != NULL &&
               phihist > phi && end > phihist);
     }
+    /* JSON phi buckets (1.29.0): canned [0.08,0.30,0.80] ->
+     * [2,1,0,0,0,0] after phi_history; self/no-history null. */
+    CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
+    CHECK(strstr(reply, "\"phi_hist_buckets\":[2,1,0,0,0,0],\"meta\"") != NULL);
+    CHECK(strstr(reply, "\"phi_hist_buckets\":null,\"meta\"") != NULL);
     g_phi_mode = 0;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHI ") == NULL);
     CHECK(strstr(reply, "\nPHIHIST ") == NULL);
+    CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
+    CHECK(strstr(reply, "\"phi_hist_buckets\":[") == NULL);
+    CHECK(strstr(reply, "\"phi_hist_buckets\":null") != NULL);
     /* No peer file: the peer-file gauges are absent entirely, not
      * zero — an absent metric is how Prometheus says "not
      * applicable" — while the rest of the exposition is unchanged. */
@@ -3691,6 +3707,7 @@ int main(void) {
                            " refute_max_ms=300 refute_samples=2"
                            " refute_hist=[0,1,1,0,0]"
                            " phi_hist=0.80 0.80 3"
+                           " phi_hist_buckets=[2,1,0,0,0,0]"
                            " traffic_sent_kinds=[40,30,2,1,25,22]"
                            " traffic_recv_kinds=[38,28,1,1,24,26]"
                            " phi_hist_list=[[") != NULL);

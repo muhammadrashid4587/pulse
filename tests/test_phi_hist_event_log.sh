@@ -147,12 +147,12 @@ fi
 sleep 1
 if [ "$(json_member 18983 127.0.0.1:17984 phi_history)" != "None" ] \
    && [ "$(json_member 18983 127.0.0.1:17984 phi_history)" != "[]" ] \
-   && ! grep -q 'phi_hist=' "$TMP/watch1.out"; then
+   && ! grep -q '^EVENT.*phi_hist=' "$TMP/watch1.out"; then
     note ok "no EVENT line carries phi_hist before any crash, though JSON already reports a phi_history"
 else
     note fail "no EVENT line carries phi_hist before any crash, though JSON already reports a phi_history"
     ctl 18983 JSON | sed -n '1p'
-    grep 'phi_hist=' "$TMP/watch1.out" || true
+    grep '^EVENT.*phi_hist=' "$TMP/watch1.out" || true
 fi
 
 # 2. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so
@@ -208,17 +208,43 @@ else
     grep '^EVENT.*DEAD 127.0.0.1:17984' "$TMP/watch1.out" | tail -n 1
 fi
 
+# Raw phi buckets (1.29.0) frozen on SUSPECTED and DEAD after
+# phi_hist: six counts summing to the frozen sample count, with
+# at least one sample in the (4,8] or >8 bucket (max >= 8).
+BUCKETS_OK="$(python3 - "$TMP/watch1.out" <<'PYEOF'
+import re, sys
+seen = {}
+for line in open(sys.argv[1]):
+    m = re.match(r'^EVENT \d+ (SUSPECTED|DEAD) 127\.0\.0\.1:17984 ', line)
+    if not m:
+        continue
+    h = re.search(r' phi_hist=[0-9.]+ [0-9.]+ (\d+) phi_hist_buckets=\[([0-9,]+)\]', line)
+    if h:
+        buckets = [int(x) for x in h.group(2).split(',')]
+        seen[m.group(1)] = (len(buckets) == 6 and
+                            sum(buckets) == int(h.group(1)) and
+                            buckets[4] + buckets[5] >= 1)
+print('ok' if seen.get('SUSPECTED') and seen.get('DEAD') else 'bad')
+PYEOF
+)"
+if [ "$BUCKETS_OK" = "ok" ]; then
+    note ok "SUSPECTED and DEAD carry frozen phi_hist_buckets summing to samples, tail bucket nonempty"
+else
+    note fail "SUSPECTED and DEAD carry frozen phi_hist_buckets summing to samples (got '$BUCKETS_OK')"
+    grep -E '^EVENT.*(SUSPECTED|DEAD) 127.0.0.1:17984' "$TMP/watch1.out" | tail -n 2
+fi
+
 # 4. The persisted <data-dir>/events file carries the same DEAD
 # line as the WATCH stream did, and a WATCH FROM 0 replay shows
 # it too, with the same frozen summary.
-if grep -Eq " DEAD 127.0.0.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( phi_hist_list=\[[^ ]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?\$" "$TMP/n1/events"; then
+if grep -Eq " DEAD 127.0.0.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N phi_hist_buckets=\[[0-9,]+\]( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( phi_hist_list=\[[^ ]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?\$" "$TMP/n1/events"; then
     note ok "persisted events file carries the DEAD line with phi_hist $DEAD_LATEST $DEAD_MAX $DEAD_N"
 else
     note fail "persisted events file carries the DEAD line with phi_hist $DEAD_LATEST $DEAD_MAX $DEAD_N"
     grep 'DEAD' "$TMP/n1/events" 2>/dev/null || echo "(no events file)"
 fi
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18983" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( phi_hist_list=\[[^ ]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?\$" 10; then
+if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17984 [0-9]+ [0-9]+ .* phi_hist=$DEAD_LATEST $DEAD_MAX $DEAD_N phi_hist_buckets=\[[0-9,]+\]( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( phi_hist_list=\[[^ ]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?\$" 10; then
     note ok "replayed WATCH shows the DEAD event with the same frozen phi_hist"
 else
     note fail "replayed WATCH shows the DEAD event with the same frozen phi_hist"

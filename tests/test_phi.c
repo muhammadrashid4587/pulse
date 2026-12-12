@@ -224,6 +224,31 @@ int main(void) {
     CHECK(counts[5] == 1);
     CHECK(sum == 1.0);
 
+    /* Raw phi buckets (1.29.0): same window/bounds, raw counts
+     * summing to samples; boundary sample in its bound's bucket. */
+    int64_t raw[PULSE_PHI_HIST_BUCKETS];
+    phi_accrual_t he;
+    phi_init(&he);
+    CHECK(phi_history_buckets(&he, raw) == 0);
+    for (int b = 0; b < PULSE_PHI_HIST_BUCKETS; b++)
+        CHECK(raw[b] == 0);
+    CHECK(phi_history_buckets(&hh, raw) == 3);
+    CHECK(raw[0] == 1 && raw[1] == 0 && raw[2] == 0);
+    CHECK(raw[3] == 0 && raw[4] == 1 && raw[5] == 1);
+    CHECK(phi_history_buckets(&hb, raw) == 1);
+    CHECK(raw[0] == 0 && raw[1] == 1 && raw[5] == 0);
+    /* Seed exact bounds 0.5 / 8.0 and just past 8: <= rule. */
+    phi_accrual_t hbound;
+    phi_init(&hbound);
+    hbound.hist_phi[0] = 0.5;
+    hbound.hist_phi[1] = 8.0;
+    hbound.hist_phi[2] = 8.01;
+    hbound.hist_count = 3;
+    hbound.hist_head = 3;
+    CHECK(phi_history_buckets(&hbound, raw) == 3);
+    CHECK(raw[0] == 1 && raw[4] == 1 && raw[5] == 1);
+    CHECK(raw[1] == 0 && raw[2] == 0 && raw[3] == 0);
+
     /* Adaptive phi threshold (1.1.0): the effective threshold is
      * the configured floor, or the peer's healthy envelope plus
      * the 2.0 margin, whichever is higher — a peer that never

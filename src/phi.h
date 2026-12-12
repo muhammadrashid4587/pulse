@@ -158,5 +158,15 @@ int phi_history_copy(const phi_accrual_t *p, int64_t start_ms,
  * the detection-latency and probe-RTT histograms. */
 void phi_history_hist(const phi_accrual_t *p, const double *bounds,
                       int n_bounds, int *counts, double *sum, int *count);
+/* Raw per-member phi histogram (1.29.0): the same sampled-history
+ * window and bounds as the PROMETHEUS cumulative histogram, as raw
+ * counts in six buckets — <=0.5, (0.5,1], (1,2], (2,4], (4,8],
+ * >8 — so a sample exactly at a bound lands in that bound's bucket
+ * (the <= rule above, unlike the latency histograms), buckets sum
+ * to the returned sample count (<= PULSE_PHI_HISTORY; this is the
+ * 16-sample window, not a lifetime counter), and raw[b] is the
+ * difference of successive PROMETHEUS cumulative counts. */
+#define PULSE_PHI_HIST_BUCKETS (PULSE_PHI_HIST_NBOUNDS + 1)
+int phi_history_buckets(const phi_accrual_t *p, int64_t *raw);
 
 #endif

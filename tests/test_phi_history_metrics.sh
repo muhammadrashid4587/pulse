@@ -151,6 +151,32 @@ else
     note fail "PHIHIST agrees with JSON phi_history (latest/max/samples) (json hist $AGREE, agree $JSON_AGREE, line '$HIST')"
 fi
 
+# Raw phi buckets (1.29.0): PHIHIST trails [a,b,c,d,e,f] summing
+# to its sample count, and JSON phi_hist_buckets sums to the
+# phi_history length in the same reply; self carries null.
+BUCKETS_OK="$(ctl 18931 METRICS | grep -E '^PHIHIST 127.0.0.1:17932 ' | python3 -c "
+import re, sys
+parts = sys.stdin.read().split()
+m = re.fullmatch(r'\[([0-9,]+)\]', parts[5]) if len(parts) == 6 else None
+buckets = [int(x) for x in m.group(1).split(',')] if m else []
+print('ok' if len(buckets) == 6 and sum(buckets) == int(parts[4]) else 'bad')
+" 2>/dev/null || echo bad)"
+JSON_BUCKETS_OK="$(ctl 18931 JSON | sed -n '1p' | python3 -c "
+import json, sys
+obj = json.load(sys.stdin)
+peer = [m for m in obj['members'] if m['id'] == '127.0.0.1:17932'][0]
+selfm = [m for m in obj['members'] if m['id'] == '127.0.0.1:17931'][0]
+b = peer.get('phi_hist_buckets')
+print('ok' if isinstance(b, list) and len(b) == 6 and sum(b) == len(peer.get('phi_history') or []) and selfm.get('phi_hist_buckets') is None else 'bad')
+" 2>/dev/null || echo bad)"
+if [ "$BUCKETS_OK" = "ok" ] && [ "$JSON_BUCKETS_OK" = "ok" ]; then
+    note ok "PHIHIST trails raw phi buckets summing to samples; JSON phi_hist_buckets sums to phi_history, self null"
+else
+    note fail "PHIHIST/JSON phi buckets (metrics '$BUCKETS_OK', json '$JSON_BUCKETS_OK')"
+    ctl 18931 METRICS | grep PHIHIST || true
+    ctl 18931 JSON | sed -n '1p'
+fi
+
 # 3. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so
 # it sends no graceful-leave announcement and node 1 has to detect
 # the death: the PHIHIST line for it must stay present while the

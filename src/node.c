@@ -565,6 +565,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     double phi_hist_latest = -1;
     double phi_hist_max = -1;
     int64_t phi_hist_samples = -1;
+    /* Raw phi histogram buckets (1.29.0), same gate as summary. */
+    int64_t phi_hist_buckets[PULSE_PHI_HIST_BUCKETS];
+    for (int b = 0; b < PULSE_PHI_HIST_BUCKETS; b++)
+        phi_hist_buckets[b] = -1;
     /* Full phi history at record time (0.97.0): the member's
      * whole 16-sample phi history — the same [age_ms, phi] pairs
      * JSON reports as "phi_history", oldest first, ages in ms
@@ -943,6 +947,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                         phi_history_copy(&m->phi, g_start_ms,
                                          phi_hist_list_ms,
                                          phi_hist_list_phi);
+                    phi_history_buckets(&m->phi, phi_hist_buckets);
                 }
             }
             /* Every event (0.91.0): the age is frozen on the
@@ -1007,7 +1012,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_latency_hist(
+    uint64_t seq = pulse_event_record_phi_buckets(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1030,7 +1035,8 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         refute_max_ms, refute_samples,
         refute_samples >= 0 ? refute_hist : NULL,
         detect_samples >= 0 ? detect_hist : NULL,
-        suspect_dead_samples >= 0 ? suspect_dead_hist : NULL);
+        suspect_dead_samples >= 0 ? suspect_dead_hist : NULL,
+        phi_hist_samples >= 0 ? phi_hist_buckets : NULL);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1222,6 +1228,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             fprintf(f, " phi_hist=%.2f %.2f %lld",
                     phi_hist_latest, phi_hist_max,
                     (long long)phi_hist_samples);
+        if (phi_hist_buckets[0] >= 0)
+            fprintf(f, " phi_hist_buckets=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                    (long long)phi_hist_buckets[0],
+                    (long long)phi_hist_buckets[1],
+                    (long long)phi_hist_buckets[2],
+                    (long long)phi_hist_buckets[3],
+                    (long long)phi_hist_buckets[4],
+                    (long long)phi_hist_buckets[5]);
         if (traffic_sent_kinds[0] >= 0) {
             fprintf(f, " traffic_sent_kinds=[%lld,%lld,%lld,%lld,%lld,%lld]",
                     (long long)traffic_sent_kinds[0],
