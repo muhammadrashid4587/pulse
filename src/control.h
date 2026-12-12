@@ -563,6 +563,25 @@
  *       when the table holds only self. Snapshot of the
  *       lifetime totals; cluster-level, no per-member
  *       SNAPSHOT/EVENT field.
+ *       Cluster seed-rejoin-backoff histogram (1.44.0): the
+ *       current per-member seed-rejoin backoff delays (every
+ *       non-self member; never re-joined / not a seed /
+ *       recovered-and-reset at 0, SUSPECT/DEAD until GC,
+ *       self excluded) bucketed raw on the schedule's own
+ *       steps (<=0, (0,5000], (5000,10000], (10000,20000],
+ *       (20000,30000], >30000 ms, bound in its own bucket)
+ *       summing to <members> -- as a "SEEDREJOINBACKOFFHIST
+ *       [a,b,c,d,e,f] <members>" line after the
+ *       SEEDREJOINHIST line in METRICS,
+ *       "seed_rejoin_backoff_ms_hist" {"members":N,
+ *       "hist":[...]} in the JSON metrics object (after
+ *       seed_rejoins_hist, before rtt_mean_ms), and the
+ *       cumulative pulse_seed_rejoin_backoff_ms_hist
+ *       histogram (_sum/_count) in PROMETHEUS. Always
+ *       present, all zeros / 0 members when the table holds
+ *       only self. Snapshot of the current (jittered)
+ *       delays; cluster-level, no per-member SNAPSHOT/EVENT
+ *       field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

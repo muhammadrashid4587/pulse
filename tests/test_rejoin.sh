@@ -155,6 +155,32 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 5c. Cluster seed-rejoin-backoff histogram (1.44.0): node 2's
+# table holds itself plus the healed seed, whose backoff reset
+# to 0 once it came back ALIVE, so the one non-self member sits
+# in the <=0 bucket (no backoff pending) on all three surfaces.
+if echo "$metrics" | grep -q "SEEDREJOINBACKOFFHIST \[1,0,0,0,0,0\] 1"; then
+    note ok "METRICS buckets the seed-rejoin backoff cluster-wide"
+else
+    note fail "METRICS buckets the seed-rejoin backoff cluster-wide"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -q '"seed_rejoin_backoff_ms_hist":{"members":1,"hist":\[1,0,0,0,0,0\]}'; then
+    note ok "JSON buckets the seed-rejoin backoff cluster-wide"
+else
+    note fail "JSON buckets the seed-rejoin backoff cluster-wide"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q 'pulse_seed_rejoin_backoff_ms_hist_bucket{le="0"} 1' \
+   && echo "$prom" | grep -q 'pulse_seed_rejoin_backoff_ms_hist_bucket{le="+Inf"} 1' \
+   && echo "$prom" | grep -q 'pulse_seed_rejoin_backoff_ms_hist_sum 0' \
+   && echo "$prom" | grep -q 'pulse_seed_rejoin_backoff_ms_hist_count 1'; then
+    note ok "PROMETHEUS histograms the seed-rejoin backoff cluster-wide"
+else
+    note fail "PROMETHEUS histograms the seed-rejoin backoff cluster-wide"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 6. Per-seed last rejoin (0.55.0): when each seed was last retried,
 # as unix milliseconds — a 13-digit timestamp, recent (this run),
 # in all three views, under the same seed key as the breakdown.

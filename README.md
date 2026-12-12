@@ -520,6 +520,39 @@ building block, not a production service mesh.
   member is GC'd or a new one joins at the left.
   Cluster-level, so no per-member `SNAPSHOT`/`EVENT`
   field. See "Cluster seed-rejoin-count histogram" below.
+- Cluster seed-rejoin-backoff histogram (1.44.0): the current
+  per-member seed-rejoin backoff delays as one cluster
+  distribution — raw six-bucket counts (<=0, (0,5000],
+  (5000,10000], (10000,20000], (20000,30000], >30000 ms,
+  the backoff schedule's own 5/10/20/30 s steps so each
+  bucket is one stage of an outage; a delay exactly at a
+  bound in that bound's bucket; summing to every non-self
+  member, never-re-joined, non-seed and recovered-and-reset
+  members counted at 0 since the delay is always a number,
+  so seeds climbing right together are an outage ageing
+  and one seed alone at the cap is a seed that is gone
+  while the rest recovered; SUSPECT/DEAD keeping their
+  delays until GC, self excluded, and a seed still backing
+  off that was GC'd or has not joined yet contributing no
+  sample, so the summed delays can sit below the per-seed
+  breakdown's; the delay is the jittered value actually
+  scheduled, so a stage can land either side of its bound
+  and a jittered-up cap reads >30000) as
+  `metrics.seed_rejoin_backoff_ms_hist`
+  (`{"members":N,"hist":[...]}`, the `_hist` key because
+  plain `seed_rejoin_backoff_ms` is the per-seed object) in
+  `JSON` (after `seed_rejoins_hist`, before `rtt_mean_ms`),
+  one `SEEDREJOINBACKOFFHIST [a,b,c,d,e,f] <members>` line
+  after the `SEEDREJOINHIST` line in `METRICS`, and the
+  cumulative `pulse_seed_rejoin_backoff_ms_hist` histogram
+  (`_sum`/`_count`, the `_hist` suffix because the plain
+  name is the labelled per-seed gauge) in `PROMETHEUS`.
+  Always present (all zeros, 0 members, when the table
+  holds only self), a snapshot of the current delays, so
+  the shape walks right as an outage ages and collapses
+  back to <=0 as seeds recover. Cluster-level, so no
+  per-member `SNAPSHOT`/`EVENT` field. See "Cluster
+  seed-rejoin-backoff histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -4325,6 +4358,62 @@ freezing the whole distribution onto each member's event
 would duplicate it; the per-member frozen `seed_rejoins`
 already rides there.
 
+## Cluster seed-rejoin-backoff histogram
+
+Since 1.44.0 the per-member current seed-rejoin backoff
+delays — the per-seed breakdown in
+`seed_rejoin_backoff_ms_by_seed` / `seed_rejoin_backoff_ms`
+/ `pulse_seed_rejoin_backoff_ms{seed=...}` — also ride as
+one cluster-wide distribution, so "are the seeds backing
+off together, or is one seed gone while the rest
+recovered" is one read instead of bucketing every per-seed
+series client-side. One sample per non-self member, its
+value the per-seed entry's scheduled delay when the member
+is a seed this node has re-joined, 0 when it has no entry:
+never-re-joined and non-seed members are counted at 0,
+and so is a seed that came back ALIVE and had its backoff
+reset, since the delay is always a number, never null —
+0 means no backoff pending. `SUSPECT`/`DEAD` members keep
+their delays until GC, like the breakdown; self is
+excluded, since a node never re-joins itself. A seed still
+backing off that has been GC'd, or has not joined yet,
+contributes no sample — it is not in the table to count —
+so the summed delays can sit below the per-seed
+breakdown's. Six buckets on the backoff schedule's own
+steps: <=0, (0,5000], (5000,10000], (10000,20000],
+(20000,30000], >30000 ms — each bucket one stage of an
+outage (no backoff pending, at or under the 5 s base, then
+the 10 s and 20 s doublings, up to the 30 s cap). The
+delay is the jittered value actually scheduled (±10% by
+default), so a stage can land either side of its bound
+and a jittered-up cap reads >30000; the buckets show the
+real waits, not the unjittered policy. A delay exactly at
+a bound lands in that bound's bucket, the Prometheus `le`
+rule. `JSON` reports it in the metrics object as
+`seed_rejoin_backoff_ms_hist`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts summing
+to `members`, after `seed_rejoins_hist`, before
+`rtt_mean_ms`; the `_hist` key because plain
+`seed_rejoin_backoff_ms` is the per-seed object);
+`METRICS` carries one `SEEDREJOINBACKOFFHIST [a,b,c,d,e,f]
+<members>` line after the `SEEDREJOINHIST` line, same raw
+counts; `PROMETHEUS` carries the cumulative
+`pulse_seed_rejoin_backoff_ms_hist` histogram (`le="0"` …
+`le="30000"`, `le="+Inf"`, `_sum` the delays summed across
+the counted members, `_count` the members counted; the
+`_hist` suffix because the plain name is the labelled
+per-seed gauge), so each raw count is the difference of
+successive cumulative counts. Always present on all
+three — all zeros with 0 members when the table holds
+only self. It is a snapshot of the current delays at
+read/scrape time, not a lifetime counter: the shape walks
+right as an outage ages through the schedule and collapses
+back to <=0 as seeds recover. Cluster-level, so it
+carries no per-member `WATCH` `SNAPSHOT`/`EVENT` field —
+freezing the whole distribution onto each member's event
+would duplicate it; the per-seed backoff already rides on
+the surfaces above.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -7024,3 +7113,4 @@ Done in 0.50.0.
 - ~~Cluster indirect-probe-counts histograms: per-member lifetime indirect-probe counts rode on every surface but the cluster shape (how much of the cluster keeps needing relays, how much answers after escalation, and how much only ever expires with nobody to ask) needed client-side bucketing of every member, and the probe-counts histograms (1.40.0) had no escalation-side sibling; current requested / answered / unanswered / relayless counts across every non-self member (never-escalated-about counted at 0 since the counts are always numbers, so a peer escalated about but never answering climbs the requested shape while sitting at <=0 answered and a relay-less-only peer climbs relayless alone, requested counting PING_REQs sent while the other three count resolved escalations, SUSPECT/DEAD until GC, self excluded) now bucket raw separately on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (same bounds as the probe counts, bound in its own bucket, each shape summing to members) as `metrics.indirect_requested_hist` / `indirect_answered_hist` / `indirect_unanswered_hist` / `indirect_relayless_hist` in `JSON` (`_hist` keys, since the plain `indirect_*` keys are the global scalars), `INDIRECTREQUESTEDHIST` / `INDIRECTANSWEREDHIST` / `INDIRECTUNANSWEREDHIST` / `INDIRECTRELAYLESSHIST` in `METRICS`, and cumulative `pulse_indirect_requested` / `pulse_indirect_answered` / `pulse_indirect_unanswered` / `pulse_indirect_relayless` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_indirect_member.sh`; 1.41.0.~~ Done in 1.41.0.
 - ~~Cluster relay-counts histograms: per-member lifetime relay counts rode on every surface but the cluster shape (how much of the cluster is shedding relay load, and how much never answers its relayed probes) needed client-side bucketing of every member, and the indirect-probe-counts histograms (1.41.0) had no relay-side sibling; current forwarded / expired / dropped counts across every non-self member (never-relayed-about counted at 0 since the counts are always numbers, so a peer climbing dropped while sitting at <=0 forwarded is shedding relay load and one climbing expired alone never answers, forwarded plus expired plus dropped every PING_REQ about the peer that resolved here, SUSPECT/DEAD until GC, self excluded) now bucket raw separately on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (same bounds as the indirect counts, bound in its own bucket, each shape summing to members) as `metrics.relay_forwarded_hist` / `relay_expired_hist` / `relay_dropped_hist` in `JSON`, `RELAYFORWARDEDHIST` / `RELAYEXPIREDHIST` / `RELAYDROPPEDHIST` in `METRICS`, and cumulative `pulse_relay_forwarded` / `pulse_relay_expired` / `pulse_relay_dropped` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_indirect_relay_member.sh`; 1.42.0.~~ Done in 1.42.0.
 - ~~Cluster seed-rejoin-count histogram: per-member lifetime seed-rejoin counts rode on every surface but the cluster shape (is one seed flapping while the rest of the cluster is quiet) needed client-side bucketing of every member, and the relay-counts histograms (1.42.0) had no rejoin-side sibling; current counts across every non-self member (never-re-joined and non-seed members counted at 0 since the count is always a number, so a seed climbing right alone is the one that keeps going down, SUSPECT/DEAD until GC, self excluded, a re-joined seed GC'd or not yet joined contributing no sample so the summed counts can sit below the `seed_rejoins` total) now bucket raw on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (same bounds as the relay counts, bound in its own bucket, summing to members) as `metrics.seed_rejoins_hist` in `JSON` (`_hist` key, since plain `seed_rejoins` is the global scalar), `SEEDREJOINHIST` in `METRICS`, and cumulative `pulse_seed_rejoins` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.43.0.~~ Done in 1.43.0.
+- ~~Cluster seed-rejoin-backoff histogram: per-seed current backoff delays rode on every surface but the cluster shape (are the seeds backing off together, or is one seed gone while the rest recovered) needed client-side bucketing of every per-seed series, and the seed-rejoin-count histogram (1.43.0) had no backoff-side sibling; current delays across every non-self member (never-re-joined, non-seed and recovered-and-reset members counted at 0 since the delay is always a number, so seeds climbing right together are an outage ageing and one seed alone at the cap is a seed that is gone, SUSPECT/DEAD until GC, self excluded, a seed still backing off GC'd or not yet joined contributing no sample so the summed delays can sit below the per-seed breakdown's, the delay the jittered value actually scheduled so a stage can land either side of its bound) now bucket raw on the schedule's own steps into <=0, (0,5000], (5000,10000], (10000,20000], (20000,30000], >30000 ms (bound in its own bucket, summing to members) as `metrics.seed_rejoin_backoff_ms_hist` in `JSON` (`_hist` key, since plain `seed_rejoin_backoff_ms` is the per-seed object), `SEEDREJOINBACKOFFHIST` in `METRICS`, and cumulative `pulse_seed_rejoin_backoff_ms_hist` in `PROMETHEUS` (`_hist` suffix, since the plain name is the labelled per-seed gauge), always present all-zero/0 when the table holds only self, a snapshot of the current delays, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.44.0.~~ Done in 1.44.0.

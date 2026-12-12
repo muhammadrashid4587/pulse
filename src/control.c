@@ -1828,6 +1828,43 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)raw[4], (long long)raw[5], n);
         if (send_all(fd, srhline) != 0) return;
     }
+    /* Cluster seed-rejoin-backoff histogram (1.44.0): the
+     * current per-member seed-rejoin backoff delays as one
+     * distribution -- "SEEDREJOINBACKOFFHIST [a,b,c,d,e,f]
+     * <members>", raw six-bucket counts (<=0, (0,5000],
+     * (5000,10000], (10000,20000], (20000,30000], >30000,
+     * the backoff schedule's own 5/10/20/30 s steps, bound
+     * in its own bucket) summing to <members>, every
+     * non-self member counted -- never re-joined (or not a
+     * seed, or ALIVE again and reset) at 0, since the delay
+     * is always a number, so seeds climbing right together
+     * are an outage ageing and one seed alone at the cap
+     * is a seed that is gone; SUSPECT/DEAD keeping their
+     * delays until GC, self excluded -- after the
+     * SEEDREJOINHIST line. A seed still backing off that
+     * was GC'd or has not joined yet contributes no
+     * sample, so the shape can sum below the per-seed
+     * breakdown. Always present, all zeros / 0 members
+     * when the table holds only self; a snapshot of the
+     * current (jittered) delays, so it walks right as an
+     * outage ages and collapses to <=0 as seeds recover,
+     * without bucketing every per-seed series client-side.
+     * Same raw counts JSON reports as
+     * metrics.seed_rejoin_backoff_ms_hist and PROMETHEUS as
+     * cumulative pulse_seed_rejoin_backoff_ms_hist. */
+    {
+        int64_t raw[PULSE_SEED_REJOIN_BACKOFF_HIST_BUCKETS];
+        int n = metrics_seed_rejoin_backoff_hist(&m, &t,
+                                                 hooks->self_id,
+                                                 raw, NULL);
+        char srbhline[160];
+        snprintf(srbhline, sizeof srbhline,
+                 "\nSEEDREJOINBACKOFFHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, srbhline) != 0) return;
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -2601,6 +2638,35 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)sr_raw[0], (long long)sr_raw[1],
              (long long)sr_raw[2], (long long)sr_raw[3],
              (long long)sr_raw[4], (long long)sr_raw[5]);
+    /* Cluster seed-rejoin-backoff histogram (1.44.0): the
+     * current per-member seed-rejoin backoff delays as one
+     * distribution in the metrics object -- raw six-bucket
+     * counts (<=0, (0,5000], (5000,10000], (10000,20000],
+     * (20000,30000], >30000, the backoff schedule's own
+     * 5/10/20/30 s steps) summing to "members", every
+     * non-self member counted (never re-joined, not a seed,
+     * or ALIVE again and reset at 0, so seeds climbing
+     * right together are an outage ageing and one seed
+     * alone at the cap is a seed that is gone; SUSPECT/DEAD
+     * keep their delays until GC; self excluded; a seed
+     * still backing off that was GC'd or has not joined yet
+     * contributes no sample, so the summed delays can sit
+     * below the per-seed breakdown's). The key carries a
+     * _hist suffix because the plain seed_rejoin_backoff_ms
+     * key is the per-seed object. Always present, all
+     * zeros with 0 members when the table holds only self;
+     * a snapshot of the current (jittered) delays. Same raw
+     * counts METRICS reports as SEEDREJOINBACKOFFHIST and
+     * PROMETHEUS as cumulative
+     * pulse_seed_rejoin_backoff_ms_hist. */
+    int64_t srb_raw[PULSE_SEED_REJOIN_BACKOFF_HIST_BUCKETS];
+    int seed_backoff_members = metrics_seed_rejoin_backoff_hist(
+        &m, &t, hooks->self_id, srb_raw, NULL);
+    char srbhist[96];
+    snprintf(srbhist, sizeof srbhist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)srb_raw[0], (long long)srb_raw[1],
+             (long long)srb_raw[2], (long long)srb_raw[3],
+             (long long)srb_raw[4], (long long)srb_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2820,6 +2886,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"relay_expired_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"relay_dropped_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"seed_rejoins_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"seed_rejoin_backoff_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2867,6 +2934,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         relay_members, relhist[0], relay_members, relhist[1],
         relay_members, relhist[2],
         seed_rejoin_members, srhist,
+        seed_backoff_members, srbhist,
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -5017,6 +5085,56 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_seed_rejoins_bucket{le=\"+Inf\"} %lld\n"
             "pulse_seed_rejoins_sum %lld\n"
             "pulse_seed_rejoins_count %d\n",
+            (long long)cum, (long long)sum, n) == 0;
+    }
+    /* Cluster seed-rejoin-backoff histogram (1.44.0): the
+     * current per-member seed-rejoin backoff delays as one
+     * cumulative histogram over current delays --
+     * pulse_seed_rejoin_backoff_ms_hist (the _hist suffix
+     * because the plain pulse_seed_rejoin_backoff_ms name
+     * is the labelled per-seed gauge above), le
+     * 0/5000/10000/20000/30000/+Inf on the backoff
+     * schedule's own 5/10/20/30 s steps, _sum the delays
+     * summed across the counted members, _count the members
+     * counted (every non-self member, never re-joined or
+     * not a seed or ALIVE again and reset at 0, DEAD until
+     * GC; a seed still backing off that was GC'd or has not
+     * joined yet contributes no sample, so _sum can sit
+     * below the pulse_seed_rejoin_backoff_ms gauge sum), so
+     * a scraper can alert on seeds piling at the cap -- an
+     * outage ageing -- without aggregating every per-seed
+     * series. Always emitted, all zeros when the table
+     * holds only self; raw buckets are successive
+     * differences, matching JSON/METRICS. Snapshot at scrape
+     * time of the current (jittered) delays: the shape
+     * walks right as an outage ages and collapses to <=0
+     * as seeds recover. */
+    {
+        static const int64_t bounds[] =
+            PULSE_SEED_REJOIN_BACKOFF_HIST_BOUNDS;
+        int64_t raw[PULSE_SEED_REJOIN_BACKOFF_HIST_BUCKETS];
+        int64_t sum = 0;
+        int n = metrics_seed_rejoin_backoff_hist(&m, &t,
+                                                 hooks->self_id,
+                                                 raw, &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_seed_rejoin_backoff_ms_hist Current "
+            "seed-rejoin backoff delay in ms per member as seed "
+            "across the cluster.\n"
+            "# TYPE pulse_seed_rejoin_backoff_ms_hist histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0;
+             b < PULSE_SEED_REJOIN_BACKOFF_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_seed_rejoin_backoff_ms_hist_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_SEED_REJOIN_BACKOFF_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_seed_rejoin_backoff_ms_hist_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_seed_rejoin_backoff_ms_hist_sum %lld\n"
+            "pulse_seed_rejoin_backoff_ms_hist_count %d\n",
             (long long)cum, (long long)sum, n) == 0;
     }
     /* Per-member relay counters (1.12.0): the relay-side ledger
