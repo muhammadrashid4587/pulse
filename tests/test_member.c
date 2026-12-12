@@ -1164,6 +1164,55 @@ int main(void) {
               rraw[5] == 0 && ssum == 0 && rsum == 0);
     }
 
+    /* Cluster probe-counts histograms (1.40.0): lifetime
+     * sent / answered counts bucketed on the decade
+     * 0/10/100/1000/10000 scale, both directions on one
+     * scale. Sent 0/10/100/1000/10000/10001/5 gives
+     * [1,2,1,1,1,1] (bound in its own bucket, never-probed
+     * counted at 0); answered 10001/10000/1000/100/10/0/0
+     * gives [2,1,1,1,1,1] -- the two shapes read against
+     * each other, so a peer climbing sent while at <=0
+     * answered is visible. Self (even with huge counts)
+     * excluded; SUSPECT and DEAD members keep theirs. */
+    {
+        member_table_t tpc;
+        member_table_init(&tpc);
+        static const int64_t sent[] =
+            {0, 10, 100, 1000, 10000, 10001, 5};
+        static const int64_t answered[] =
+            {10001, 10000, 1000, 100, 10, 0, 0};
+        member_t *self = member_add(&tpc, "127.0.0.1:17780", &a4, 1);
+        self->probes_sent = 999999;
+        self->probes_answered = 999999;
+        for (int i = 0; i < 7; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17790 + i);
+            member_t *mm = member_add(&tpc, id, &a4, 1);
+            mm->probes_sent = sent[i];
+            mm->probes_answered = answered[i];
+            if (i == 5) mm->state = MEMBER_SUSPECT;
+            if (i == 6) mm->state = MEMBER_DEAD;
+        }
+        int64_t sraw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+        int64_t araw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+        int64_t ssum = -1, asum = -1;
+        int n = member_probe_count_hist(&tpc, "127.0.0.1:17780",
+                                        sraw, araw, &ssum, &asum);
+        CHECK(n == 7);
+        CHECK(sraw[0] == 1 && sraw[1] == 2 && sraw[2] == 1 &&
+              sraw[3] == 1 && sraw[4] == 1 && sraw[5] == 1);
+        CHECK(araw[0] == 2 && araw[1] == 1 && araw[2] == 1 &&
+              araw[3] == 1 && araw[4] == 1 && araw[5] == 1);
+        CHECK(ssum == 21116 && asum == 21111);
+        CHECK(member_probe_count_hist(&tpc, "127.0.0.1:17780",
+                                      sraw, araw, NULL, NULL) == 7);
+        ssum = asum = -1;
+        CHECK(member_probe_count_hist(NULL, NULL, sraw, araw,
+                                      &ssum, &asum) == 0);
+        CHECK(sraw[0] == 0 && sraw[5] == 0 && araw[0] == 0 &&
+              araw[5] == 0 && ssum == 0 && asum == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

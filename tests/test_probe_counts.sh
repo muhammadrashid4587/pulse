@@ -160,13 +160,14 @@ fi
 # order is PHI, SUSPECT, SUSPECTHIST (1.33.0), LASTSEEN,
 # LASTSEENHIST (1.32.0), LASTGOSSIP (0.90.0), LASTGOSSIPHIST
 # (1.31.0), RTT, RTTMEANHIST (1.36.0), RTTHIST (0.85.0),
-# PROBES, then PROBERATEHIST (1.34.0) after the (absent)
+# PROBES, PROBESSENTHIST / PROBESANSWEREDHIST (1.40.0),
+# then PROBERATEHIST (1.34.0) after the (absent)
 # LOWRATE lines.
-METRICS_ORDER="$(ctl 18961 METRICS | grep -E '^(LASTSEEN|LASTSEENHIST|LASTGOSSIP|LASTGOSSIPHIST|RTT|RTTMEANHIST|RTTHIST|PROBES|PROBERATEHIST|END)( |$)' | awk '{print $1}' | tr '\n' ' ')"
-if [ "$METRICS_ORDER" = "LASTSEEN LASTSEENHIST LASTGOSSIP LASTGOSSIPHIST RTT RTTMEANHIST RTTHIST PROBES PROBES PROBERATEHIST END " ]; then
-    note ok "PROBES lines ride after the RTTHIST lines, PROBERATEHIST after them"
+METRICS_ORDER="$(ctl 18961 METRICS | grep -E '^(LASTSEEN|LASTSEENHIST|LASTGOSSIP|LASTGOSSIPHIST|RTT|RTTMEANHIST|RTTHIST|PROBES|PROBESSENTHIST|PROBESANSWEREDHIST|PROBERATEHIST|END)( |$)' | awk '{print $1}' | tr '\n' ' ')"
+if [ "$METRICS_ORDER" = "LASTSEEN LASTSEENHIST LASTGOSSIP LASTGOSSIPHIST RTT RTTMEANHIST RTTHIST PROBES PROBES PROBESSENTHIST PROBESANSWEREDHIST PROBERATEHIST END " ]; then
+    note ok "PROBES lines ride after the RTTHIST lines, probe-counts histograms and PROBERATEHIST after them"
 else
-    note fail "PROBES lines ride after the RTTHIST lines, PROBERATEHIST after them (got '$METRICS_ORDER')"
+    note fail "PROBES lines ride after the RTTHIST lines, probe-counts histograms and PROBERATEHIST after them (got '$METRICS_ORDER')"
     ctl 18961 METRICS
 fi
 
@@ -188,6 +189,25 @@ if [ "$PR_JSON" = "2 2 6 True" ] \
     note ok "cluster probe-rate histogram counts live + never-answering peers on all surfaces ($PR_METRICS)"
 else
     note fail "cluster probe-rate histogram counts 2 peers (json '$PR_JSON', metrics '$PR_METRICS', prom '$PR_PROM_COUNT' '$PR_PROM_INF')"
+fi
+
+# Cluster probe-counts histograms (1.40.0): the live peer and
+# the never-started peer are the two counted members on all
+# three surfaces; both have been probed (sent <=0 bucket 0)
+# but only the live peer answered (answered <=0 bucket 1).
+PC_JSON="$(ctl 18961 JSON | sed -n '1p' | python3 -c "
+import json,sys
+m=json.load(sys.stdin)['metrics']
+s,a=m['probes_sent'],m['probes_answered']
+print(s['members'], sum(s['hist']), s['hist'][0], a['members'], sum(a['hist']), a['hist'][0])")"
+PC_METRICS="$(ctl 18961 METRICS | grep -E '^PROBES(SENT|ANSWERED)HIST ' | tr '\n' ' ')"
+PC_PROM="$(ctl 18961 PROMETHEUS | grep -F -e 'pulse_probes_sent_bucket{le="0"} 0' -e 'pulse_probes_answered_bucket{le="0"} 1' -e 'pulse_probes_sent_count 2' -e 'pulse_probes_answered_count 2' | tr '\n' ' ')"
+if [ "$PC_JSON" = "2 2 0 2 2 1" ] \
+   && echo "$PC_METRICS" | grep -Eq '^PROBESSENTHIST \[0(,[0-9]+){5}\] 2 PROBESANSWEREDHIST \[1(,[0-9]+){5}\] 2 $' \
+   && [ "$PC_PROM" = 'pulse_probes_sent_bucket{le="0"} 0 pulse_probes_sent_count 2 pulse_probes_answered_bucket{le="0"} 1 pulse_probes_answered_count 2 ' ]; then
+    note ok "cluster probe-counts histograms count live + never-answering peers on all surfaces ($PC_METRICS)"
+else
+    note fail "cluster probe-counts histograms count 2 peers (json '$PC_JSON', metrics '$PC_METRICS', prom '$PC_PROM')"
 fi
 
 # 3. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so

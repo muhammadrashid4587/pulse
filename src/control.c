@@ -1229,10 +1229,50 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)mem->probes_answered);
         if (send_all(fd, probeline) != 0) return;
     }
+    /* Cluster probe-counts histograms (1.40.0): the current
+     * per-member lifetime direct-probe counts, sent and
+     * answered separately on one decade scale --
+     * "PROBESSENTHIST [a,b,c,d,e,f] <members>" and
+     * "PROBESANSWEREDHIST [a,b,c,d,e,f] <members>", raw
+     * six-bucket counts (<=0, (0,10], (10,100], (100,1000],
+     * (1000,10000], >10000, same bounds as the traffic-totals
+     * histograms, bound in its own bucket) each summing to
+     * <members>, every non-self member counted -- never
+     * probed at 0, since the counts are always numbers, so a
+     * peer probed but never answering climbs the sent shape
+     * while sitting at <=0 answered; SUSPECT/DEAD keeping
+     * their counts until GC, self excluded -- after the
+     * PROBES lines. Always present, all zeros / 0 members
+     * when the table holds only self; a snapshot of the
+     * lifetime counts, so each shape only walks right until
+     * a member is GC'd or a new one joins at the left,
+     * without bucketing every member series client-side. Same
+     * raw counts JSON reports as metrics.probes_sent /
+     * metrics.probes_answered and PROMETHEUS as cumulative
+     * pulse_probes_sent / pulse_probes_answered. */
+    {
+        int64_t sent_raw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+        int64_t ans_raw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+        int n = member_probe_count_hist(&t, hooks->self_id,
+                                        sent_raw, ans_raw,
+                                        NULL, NULL);
+        char phline[256];
+        snprintf(phline, sizeof phline,
+                 "\nPROBESSENTHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d"
+                 "\nPROBESANSWEREDHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)sent_raw[0], (long long)sent_raw[1],
+                 (long long)sent_raw[2], (long long)sent_raw[3],
+                 (long long)sent_raw[4], (long long)sent_raw[5], n,
+                 (long long)ans_raw[0], (long long)ans_raw[1],
+                 (long long)ans_raw[2], (long long)ans_raw[3],
+                 (long long)ans_raw[4], (long long)ans_raw[5], n);
+        if (send_all(fd, phline) != 0) return;
+    }
     /* Low-probe-rate warning (0.68.0): the recent probe success
      * rate JSON reports as "probe_rate", as one "LOWRATE <id>
      * <rate>" line per member that counts as low-probe-rate,
-     * after the PROBES lines, under the same rule as JSON's
+     * after the PROBESSENTHIST / PROBESANSWEREDHIST lines,
+     * under the same rule as JSON's
      * "low_probe_rate" — ALIVE, at least
      * PULSE_PROBE_WINDOW_MIN direct probes in the window, and a
      * rate below the configured threshold — two decimals like
@@ -2326,6 +2366,35 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)tr_raw[0], (long long)tr_raw[1],
              (long long)tr_raw[2], (long long)tr_raw[3],
              (long long)tr_raw[4], (long long)tr_raw[5]);
+    /* Cluster probe-counts histograms (1.40.0): the
+     * per-member lifetime direct-probe counts sent / answered
+     * as two distributions in the metrics object -- raw
+     * six-bucket counts (<=0, (0,10], (10,100], (100,1000],
+     * (1000,10000], >10000, one decade scale for both
+     * directions, same bounds as the traffic totals) each
+     * summing to "members", every non-self member counted
+     * (never probed at 0, so a peer probed but never
+     * answering sits at <=0 answered while its sent count
+     * climbs; SUSPECT/DEAD keep their counts until GC; self
+     * excluded). Always present, all zeros with 0 members
+     * when the table holds only self; a snapshot of the
+     * lifetime counts. Same raw counts METRICS reports as
+     * PROBESSENTHIST / PROBESANSWEREDHIST and PROMETHEUS as
+     * cumulative pulse_probes_sent / pulse_probes_answered. */
+    int64_t ps_raw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+    int64_t pa_raw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+    int probe_members = member_probe_count_hist(&t, hooks->self_id,
+                                                ps_raw, pa_raw,
+                                                NULL, NULL);
+    char pshist[96], pahist[96];
+    snprintf(pshist, sizeof pshist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)ps_raw[0], (long long)ps_raw[1],
+             (long long)ps_raw[2], (long long)ps_raw[3],
+             (long long)ps_raw[4], (long long)ps_raw[5]);
+    snprintf(pahist, sizeof pahist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)pa_raw[0], (long long)pa_raw[1],
+             (long long)pa_raw[2], (long long)pa_raw[3],
+             (long long)pa_raw[4], (long long)pa_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2535,6 +2604,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"flaps_10m\":{\"members\":%d,\"hist\":[%s]},"
         "\"traffic_sent\":{\"members\":%d,\"hist\":[%s]},"
         "\"traffic_recv\":{\"members\":%d,\"hist\":[%s]},"
+        "\"probes_sent\":{\"members\":%d,\"hist\":[%s]},"
+        "\"probes_answered\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2576,6 +2647,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.rtt_samples, prhist,
         fc_members, fchist, f10_members, f10hist,
         traffic_members, tshist, traffic_members, trhist,
+        probe_members, pshist, probe_members, pahist,
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -4436,6 +4508,66 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                     (long long)cum) == 0;
             }
             cum += dirs[d].raw[PULSE_TRAFFIC_HIST_NBOUNDS];
+            ok &= prom_add(&buf, &cap, &used,
+                "%s_bucket{le=\"+Inf\"} %lld\n"
+                "%s_sum %lld\n"
+                "%s_count %d\n",
+                dirs[d].name, (long long)cum,
+                dirs[d].name, (long long)dirs[d].sum,
+                dirs[d].name, n) == 0;
+        }
+    }
+    /* Cluster probe-counts histograms (1.40.0): the
+     * per-member lifetime direct-probe counts sent / answered
+     * as two cumulative histograms over current counts --
+     * pulse_probes_sent and pulse_probes_answered, le
+     * 0/10/100/1000/10000/+Inf on one decade scale (same
+     * bounds as pulse_traffic_sent / pulse_traffic_recv),
+     * _sum the counts summed across the counted members,
+     * _count the members counted (every non-self member,
+     * never probed at 0, DEAD until GC), so a scraper can
+     * alert on the share of the cluster never answering --
+     * at <=0 answered while the sent shape climbs -- without
+     * aggregating every member series. Always emitted, all
+     * zeros when the table holds only self; raw buckets are
+     * successive differences, matching JSON/METRICS.
+     * Snapshot at scrape time of the lifetime counts: each
+     * shape only walks right until a member is GC'd or a new
+     * one joins at the left. */
+    {
+        static const int64_t bounds[] = PULSE_PROBE_COUNT_HIST_BOUNDS;
+        int64_t sent_raw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+        int64_t ans_raw[PULSE_PROBE_COUNT_HIST_BUCKETS];
+        int64_t sent_sum = 0, ans_sum = 0;
+        int n = member_probe_count_hist(&t, hooks->self_id,
+                                        sent_raw, ans_raw,
+                                        &sent_sum, &ans_sum);
+        const struct {
+            const char *name;
+            const char *help;
+            const int64_t *raw;
+            int64_t sum;
+        } dirs[2] = {
+            {"pulse_probes_sent",
+             "Lifetime direct probes sent per member across "
+             "the cluster.", sent_raw, sent_sum},
+            {"pulse_probes_answered",
+             "Lifetime direct probes answered per member "
+             "across the cluster.", ans_raw, ans_sum},
+        };
+        for (int d = 0; d < 2; d++) {
+            ok &= prom_add(&buf, &cap, &used,
+                "# HELP %s %s\n# TYPE %s histogram\n",
+                dirs[d].name, dirs[d].help, dirs[d].name) == 0;
+            int64_t cum = 0;
+            for (int b = 0; b < PULSE_PROBE_COUNT_HIST_NBOUNDS; b++) {
+                cum += dirs[d].raw[b];
+                ok &= prom_add(&buf, &cap, &used,
+                    "%s_bucket{le=\"%lld\"} %lld\n",
+                    dirs[d].name, (long long)bounds[b],
+                    (long long)cum) == 0;
+            }
+            cum += dirs[d].raw[PULSE_PROBE_COUNT_HIST_NBOUNDS];
             ok &= prom_add(&buf, &cap, &used,
                 "%s_bucket{le=\"+Inf\"} %lld\n"
                 "%s_sum %lld\n"

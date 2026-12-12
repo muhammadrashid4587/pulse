@@ -94,6 +94,21 @@
 #define PULSE_TRAFFIC_HIST_NBOUNDS 5
 #define PULSE_TRAFFIC_HIST_BUCKETS 6
 
+/* Cluster probe-counts histograms (1.40.0): bucket bounds for
+ * the distributions of current per-member lifetime direct-probe
+ * counts, sent and answered separately on one scale. Same decade
+ * bounds as the traffic totals above, so probe volume and gossip
+ * volume read on one scale: <=0 (never probed / never answered),
+ * (0,10], (10,100], (100,1000], (1000,10000], >10000. 0 is a
+ * real value here (the counts are always numbers), so silent
+ * members are counted, not excluded; reading sent against
+ * answered is the point -- a peer climbing the sent shape while
+ * sitting at <=0 answered is being probed and never answering,
+ * and answered never sits right of sent for the same member. */
+#define PULSE_PROBE_COUNT_HIST_BOUNDS { 0, 10, 100, 1000, 10000 }
+#define PULSE_PROBE_COUNT_HIST_NBOUNDS 5
+#define PULSE_PROBE_COUNT_HIST_BUCKETS 6
+
 /* Per-member refute-latency histogram (1.27.0): same five buckets
  * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
  * Bounds duplicated here because member.h cannot include metrics.h. */
@@ -988,6 +1003,31 @@ int member_traffic_hist(const member_table_t *t,
                         const char *self_id, int64_t *sent_raw,
                         int64_t *recv_raw, int64_t *sent_sum,
                         int64_t *recv_sum);
+/* Cluster probe-counts histograms (1.40.0): the distributions
+ * of the current per-member lifetime direct-probe counts
+ * (probes_sent / probes_answered) across the table -- one
+ * sample per non-self member in each direction, members never
+ * probed included at 0 (the counts are always numbers, so 0 is
+ * a real reading; a peer probed but never answering sits at
+ * <=0 answered while its sent count climbs, which is exactly
+ * the asymmetry the pair exists to show; SUSPECT and DEAD
+ * members keep their counts until GC, like the PROBES line and
+ * the pulse_member_probes_*_total counters; self excluded,
+ * since a node never probes itself) -- as raw counts in
+ * PULSE_PROBE_COUNT_HIST_BOUNDS buckets (<=0, (0,10], (10,100],
+ * (100,1000], (1000,10000], >10000), a count exactly at a
+ * bound in that bound's bucket (the Prometheus le rule).
+ * Snapshot of the lifetime counts: each shape only walks right
+ * until a member is GC'd or a new one joins at the left. Both
+ * bucket arrays sum to the returned member count, and
+ * *sent_sum / *answered_sum (when non-NULL) are the counts
+ * summed across those members for the PROMETHEUS _sums. 0 and
+ * all-zero raw for a NULL table. */
+int member_probe_count_hist(const member_table_t *t,
+                            const char *self_id, int64_t *sent_raw,
+                            int64_t *answered_raw,
+                            int64_t *sent_sum,
+                            int64_t *answered_sum);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —
