@@ -1071,6 +1071,27 @@ int64_t member_last_seen_age_ms(const member_t *m, int64_t now) {
     return now - m->last_seen_ms;
 }
 
+int member_last_seen_age_hist(const member_table_t *t,
+                              const char *self_id, int64_t now,
+                              int64_t *raw, int64_t *sum_ms) {
+    static const int64_t bounds[] = PULSE_LAST_SEEN_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_LAST_SEEN_HIST_BUCKETS; b++) raw[b] = 0;
+    if (sum_ms) *sum_ms = 0;
+    if (!t) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        if (self_id && strcmp(t->members[i].id, self_id) == 0) continue;
+        int64_t age = member_last_seen_age_ms(&t->members[i], now);
+        if (age < 0) continue;
+        int b = 0;
+        while (b < PULSE_LAST_SEEN_HIST_NBOUNDS && age > bounds[b]) b++;
+        raw[b]++;
+        n++;
+        if (sum_ms) *sum_ms += age;
+    }
+    return n;
+}
+
 /* Flap counter (0.75.0): record one completed flap cycle —
  * the member left SUSPECT for ALIVE or DEAD after a suspicion
  * that started from ALIVE on this node. Bumps the lifetime

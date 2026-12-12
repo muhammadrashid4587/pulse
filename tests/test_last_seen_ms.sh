@@ -150,6 +150,33 @@ else
     ctl 18941 PROMETHEUS
 fi
 
+# Cluster last-seen-age histogram (1.32.0): JSON metrics
+# last_seen_age_ms, METRICS LASTSEENHIST and the cumulative
+# PROMETHEUS pulse_last_seen_age_ms all count exactly the one
+# heard-from peer (self and the never-started peer excluded),
+# buckets summing to 1.
+LS_JSON="$(ctl 18941 JSON | sed -n '1p' | python3 -c "
+import json, sys
+g=json.load(sys.stdin)['metrics']['last_seen_age_ms']
+print(g['members'], sum(g['hist']), len(g['hist']))
+" 2>/dev/null)"
+LS_METRICS="$(ctl 18941 METRICS | grep '^LASTSEENHIST ' || true)"
+LS_PROM_COUNT="$(ctl 18941 PROMETHEUS | grep '^pulse_last_seen_age_ms_count ' || true)"
+LS_PROM_INF="$(ctl 18941 PROMETHEUS | grep '^pulse_last_seen_age_ms_bucket{le=\"+Inf\"} ' || true)"
+if [ "$LS_JSON" = "1 1 6" ] \
+   && echo "$LS_METRICS" | grep -Eq '^LASTSEENHIST \[[0-9]+(,[0-9]+){5}\] 1$' \
+   && python3 -c "
+import re, sys
+m=re.match(r'LASTSEENHIST \[([0-9,]+)\] 1', sys.argv[1])
+exit(0 if m and sum(int(x) for x in m.group(1).split(',')) == 1 else 1)
+" "$LS_METRICS" \
+   && [ "$LS_PROM_COUNT" = "pulse_last_seen_age_ms_count 1" ] \
+   && [ "$LS_PROM_INF" = 'pulse_last_seen_age_ms_bucket{le="+Inf"} 1' ]; then
+    note ok "cluster last-seen-age histogram counts the one heard-from peer on JSON/METRICS/PROMETHEUS ($LS_METRICS)"
+else
+    note fail "cluster last-seen-age histogram counts the one heard-from peer (json '$LS_JSON', metrics '$LS_METRICS', prom '$LS_PROM_COUNT' '$LS_PROM_INF')"
+fi
+
 # 3. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so
 # it sends no graceful-leave announcement and node 1 has to detect
 # the death through probing.

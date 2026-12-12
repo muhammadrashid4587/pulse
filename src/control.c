@@ -984,6 +984,31 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, seenline) != 0) return;
         }
     }
+    /* Cluster last-seen-age histogram (1.32.0): the LASTSEEN
+     * ages above as one distribution -- "LASTSEENHIST
+     * [a,b,c,d,e,f] <members>" after the LASTSEEN lines, raw
+     * counts in <=100, (100,500], (500,1000], (1000,5000],
+     * (5000,30000], >30000 ms buckets (bound in its own bucket,
+     * same bounds as LASTGOSSIPHIST), summing to <members>, the
+     * non-self members heard from (DEAD included until GC).
+     * Always present, all zeros with 0 members before any
+     * contact, like the global latency histograms: a healthy
+     * cluster piles into the first buckets, a partition walks
+     * right, without the consumer bucketing every LASTSEEN line
+     * itself. A snapshot of current ages, not a lifetime
+     * counter. */
+    {
+        int64_t raw[PULSE_LAST_SEEN_HIST_BUCKETS];
+        int n = member_last_seen_age_hist(&t, hooks->self_id,
+                                          pulse_now_ms(), raw, NULL);
+        char histline[128];
+        snprintf(histline, sizeof histline,
+                 "\nLASTSEENHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, histline) != 0) return;
+    }
     /* Time since last gossip per member (0.90.0): how long since
      * this node last received a GOSSIP, SYNC or JOIN datagram from
      * each member, in ms, as one "LASTGOSSIP <id> <ms>" line per
@@ -2022,6 +2047,26 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     metrics_suspect_dead_hist_json(&m, sdhist, sizeof sdhist);
     metrics_refute_hist_json(&m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(&m, prhist, sizeof prhist);
+    /* Cluster last-seen-age histogram (1.32.0): the per-member
+     * "last_seen_ms" ages as one distribution in the metrics
+     * object -- raw six-bucket counts (<=100, (100,500],
+     * (500,1000], (1000,5000], (5000,30000], >30000 ms, same
+     * bounds as last_gossip_age_ms) summing to "members", the
+     * non-self members heard from (DEAD included until GC,
+     * never-heard excluded). Always present, all zeros with 0
+     * members before any contact, like the global latency
+     * histograms; a snapshot of current ages, not a lifetime
+     * counter. The same raw counts METRICS reports as
+     * LASTSEENHIST and PROMETHEUS as the cumulative
+     * pulse_last_seen_age_ms histogram. */
+    int64_t ls_raw[PULSE_LAST_SEEN_HIST_BUCKETS];
+    int ls_members = member_last_seen_age_hist(
+        &t, hooks->self_id, now, ls_raw, NULL);
+    char lshist[96];
+    snprintf(lshist, sizeof lshist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)ls_raw[0], (long long)ls_raw[1],
+             (long long)ls_raw[2], (long long)ls_raw[3],
+             (long long)ls_raw[4], (long long)ls_raw[5]);
     /* Cluster last-gossip-age histogram (1.31.0): the per-member
      * "last_gossip_ms" ages as one distribution in the metrics
      * object -- raw six-bucket counts (<=100, (100,500],
@@ -2129,6 +2174,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"probe_rtt_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
+        "\"last_seen_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_gossip_age_ms\":{\"members\":%d,\"hist\":[%s]}},"
         "\"peer_file\":%s,"
         "\"watch\":{\"subscribers\":%d,\"sessions\":%llu,"
@@ -2163,7 +2209,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
-        lg_members, lghist,
+        ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
         (unsigned long long)ws.sessions,
         (unsigned long long)ws.delivered,
@@ -3357,6 +3403,42 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         ok &= prom_add(&buf, &cap, &used,
             "pulse_member_last_seen_ms{member=\"%s\"} %lld\n",
             t.members[i].id, (long long)age) == 0;
+    }
+    /* Cluster last-seen-age histogram (1.32.0): the per-member
+     * gauges above as one cumulative histogram over current ages
+     * -- pulse_last_seen_age_ms, le 100/500/1000/5000/30000/
+     * +Inf (same bounds as pulse_last_gossip_age_ms), _sum the
+     * ages summed, _count the members counted (non-self, heard
+     * from, DEAD until GC), so a scraper can alert on the share
+     * of the cluster past a silence bound without aggregating
+     * every member series. Always emitted, all zeros before any
+     * contact, like the global latency histograms; raw buckets
+     * are successive differences, matching JSON/METRICS. A
+     * snapshot of current ages at scrape time, not lifetime
+     * observations. */
+    {
+        static const int64_t bounds[] = PULSE_LAST_SEEN_HIST_BOUNDS;
+        int64_t raw[PULSE_LAST_SEEN_HIST_BUCKETS];
+        int64_t sum_ms = 0;
+        int n = member_last_seen_age_hist(&t, hooks->self_id, now,
+                                          raw, &sum_ms);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_last_seen_age_ms Current last-contact "
+            "ages across members, in ms.\n"
+            "# TYPE pulse_last_seen_age_ms histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_LAST_SEEN_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_last_seen_age_ms_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_LAST_SEEN_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_last_seen_age_ms_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_last_seen_age_ms_sum %lld\n"
+            "pulse_last_seen_age_ms_count %d\n",
+            (long long)cum, (long long)sum_ms, n) == 0;
     }
     /* Time since last gossip per member (0.90.0): how long since
      * this node last received a GOSSIP, SYNC or JOIN datagram

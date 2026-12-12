@@ -834,6 +834,43 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum_ms == 0);
     }
 
+    /* Cluster last-seen-age histogram (1.32.0): same shape and
+     * bounds as the last-gossip histogram above, over last-contact
+     * ages. Self (however old its stamp) and a never-heard member
+     * are excluded; a DEAD member counts until GC. Boundary ages
+     * land in the bound's own bucket. */
+    {
+        member_table_t ts;
+        member_table_init(&ts);
+        int64_t base = now + 200000;
+        static const int64_t ages[] = {0, 100, 101, 500, 501,
+                                       1000, 5000, 30000, 30001, 60000};
+        member_t *self = member_add(&ts, "127.0.0.1:17300", &a4, 1);
+        self->last_seen_ms = base - 999999;
+        member_add(&ts, "127.0.0.1:17301", &a4, 1); /* never heard */
+        for (int i = 0; i < 10; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17310 + i);
+            member_t *mm = member_add(&ts, id, &a4, 1);
+            mm->last_seen_ms = base - ages[i];
+            if (i == 9) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_LAST_SEEN_HIST_BUCKETS];
+        int64_t sum_ms = -1;
+        int n = member_last_seen_age_hist(&ts, "127.0.0.1:17300",
+                                          base, raw, &sum_ms);
+        CHECK(n == 10);
+        CHECK(raw[0] == 2 && raw[1] == 2 && raw[2] == 2 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 2);
+        CHECK(sum_ms == 127203);
+        CHECK(member_last_seen_age_hist(&ts, "127.0.0.1:17300",
+                                        base, raw, NULL) == 10);
+        sum_ms = -1;
+        CHECK(member_last_seen_age_hist(NULL, NULL, base, raw,
+                                        &sum_ms) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum_ms == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

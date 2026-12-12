@@ -984,6 +984,29 @@ int64_t member_suspect_age_ms(const member_t *m, int64_t now);
  * contact time until GC, so its age keeps growing — how long it
  * has been silent, which is the point. */
 int64_t member_last_seen_age_ms(const member_t *m, int64_t now);
+/* Cluster last-seen-age histogram (1.32.0): the distribution of
+ * the current last-contact ages across the table -- one sample per
+ * non-self member heard from (DEAD included until GC, like the
+ * LASTSEEN line; never-heard members and self excluded, never a
+ * fabricated zero) -- as raw counts in six buckets: <=100,
+ * (100,500], (500,1000], (1000,5000], (5000,30000], >30000 ms,
+ * the same bounds as the cluster last-gossip-age histogram
+ * (1.31.0) so contact silence and gossip silence read on one
+ * scale: the bounds span the probe interval (100 ms), the
+ * suspect timeout scale, and the 10 s anti-entropy sync, so a
+ * healthy cluster piles into the first buckets and a partition
+ * walks right; an age exactly at a bound lands in that bound's
+ * bucket (the Prometheus le rule). It is a snapshot of current
+ * ages, not a lifetime counter: buckets sum to the returned
+ * member count, and *sum_ms (when non-NULL) is the sum of those
+ * ages, for the PROMETHEUS _sum. 0 and all-zero raw for a NULL
+ * table. */
+#define PULSE_LAST_SEEN_HIST_NBOUNDS 5
+#define PULSE_LAST_SEEN_HIST_BOUNDS {100, 500, 1000, 5000, 30000}
+#define PULSE_LAST_SEEN_HIST_BUCKETS (PULSE_LAST_SEEN_HIST_NBOUNDS + 1)
+int member_last_seen_age_hist(const member_table_t *t,
+                              const char *self_id, int64_t now,
+                              int64_t *raw, int64_t *sum_ms);
 
 int member_count_state(const member_table_t *t, member_state_t state);
 /* Force-remove a member (operator action, e.g. the control plane's
