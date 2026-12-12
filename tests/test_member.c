@@ -636,6 +636,31 @@ int main(void) {
         CHECK(counts[4]==0 && sum==0 && n==0);
     }
     CHECK(m3->refute_samples == 0);
+    /* Per-member detect/suspect-dead histograms (1.28.0): the
+     * samples above bucket raw, summing to samples. */
+    CHECK(m2->detect_hist[0]==0 && m2->detect_hist[1]==2);
+    CHECK(m2->detect_hist[2]==1 && m2->detect_hist[4]==0);
+    CHECK(m2->suspect_dead_hist[1]==0 && m2->suspect_dead_hist[2]==3);
+    {
+        int counts[5]; int64_t sum; int n;
+        member_detect_hist(m2, counts, &sum, &n);
+        CHECK(counts[0]==0 && counts[1]==2 && counts[2]==3 && counts[4]==3);
+        CHECK(sum==650 && n==3);
+        member_suspect_dead_hist(m2, counts, &sum, &n);
+        CHECK(counts[1]==0 && counts[2]==3 && counts[4]==3);
+        CHECK(sum==906 && n==3);
+        member_detect_hist(NULL, counts, &sum, &n);
+        CHECK(counts[4]==0 && sum==0 && n==0);
+        member_suspect_dead_hist(NULL, counts, &sum, &n);
+        CHECK(counts[4]==0 && sum==0 && n==0);
+    }
+    /* Boundaries land in the higher bucket, both halves. */
+    member_note_detect(&t, "127.0.0.1:17103", 99);
+    member_note_detect(&t, "127.0.0.1:17103", 100);
+    member_note_suspect_dead(&t, "127.0.0.1:17103", 999);
+    member_note_suspect_dead(&t, "127.0.0.1:17103", 1000);
+    CHECK(m3->detect_hist[0]==1 && m3->detect_hist[1]==1);
+    CHECK(m3->suspect_dead_hist[3]==1 && m3->suspect_dead_hist[4]==1);
     CHECK(t.version == v_before);
 
     /* suspicion age (0.58.0): -1 unless the member is SUSPECT, then

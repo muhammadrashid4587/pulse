@@ -390,6 +390,12 @@
  *       refute_ms/mean/max/samples/hist, PROMETHEUS
  *       pulse_member_refute_* gauges + histogram, SNAPSHOT/EVENT
  *       frozen refute_* fields. Gossiped refutations add no sample.
+ *       Per-member detect/suspect-dead histograms (1.28.0): DETECT/
+ *       SUSPECTDEAD lines trail raw [hist], JSON detect_hist/
+ *       suspect_dead_hist (null unsampled), PROMETHEUS cumulative
+ *       pulse_member_detect_latency_ms / pulse_member_suspect_dead_
+ *       latency_ms, SNAPSHOT/EVENT frozen detect_hist=/
+ *       suspect_dead_hist= after the matching aggregates.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

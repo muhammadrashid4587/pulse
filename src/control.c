@@ -598,17 +598,29 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)m->suspect_dead_last_ms);
     if (m->detect_samples > 0)
         APPEND_COUNTERS(" detect_mean_ms=%lld detect_max_ms=%lld"
-                        " detect_samples=%lld",
+                        " detect_samples=%lld"
+                        " detect_hist=[%lld,%lld,%lld,%lld,%lld]",
                         (long long)member_detect_mean_ms(m),
                         (long long)m->detect_max_ms,
-                        (long long)m->detect_samples);
+                        (long long)m->detect_samples,
+                        (long long)m->detect_hist[0],
+                        (long long)m->detect_hist[1],
+                        (long long)m->detect_hist[2],
+                        (long long)m->detect_hist[3],
+                        (long long)m->detect_hist[4]);
     if (m->suspect_dead_samples > 0)
         APPEND_COUNTERS(" suspect_dead_mean_ms=%lld"
                         " suspect_dead_max_ms=%lld"
-                        " suspect_dead_samples=%lld",
+                        " suspect_dead_samples=%lld"
+                        " suspect_dead_hist=[%lld,%lld,%lld,%lld,%lld]",
                         (long long)member_suspect_dead_mean_ms(m),
                         (long long)m->suspect_dead_max_ms,
-                        (long long)m->suspect_dead_samples);
+                        (long long)m->suspect_dead_samples,
+                        (long long)m->suspect_dead_hist[0],
+                        (long long)m->suspect_dead_hist[1],
+                        (long long)m->suspect_dead_hist[2],
+                        (long long)m->suspect_dead_hist[3],
+                        (long long)m->suspect_dead_hist[4]);
     /* Per-member refute latency (1.27.0), same gate/order as EVENT. */
     if (m->refute_samples > 0)
         APPEND_COUNTERS(" refute_ms=%lld refute_mean_ms=%lld"
@@ -1242,13 +1254,18 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
     for (int i = 0; i < t.count; i++) {
         const member_t *mem = &t.members[i];
         if (mem->detect_samples == 0) continue;
-        char detectline[128];
+        char detectline[192];
         snprintf(detectline, sizeof detectline,
-                 "\nDETECT %s %lld %lld %lld %lld",
+                 "\nDETECT %s %lld %lld %lld %lld [%lld,%lld,%lld,%lld,%lld]",
                  mem->id, (long long)mem->detect_last_ms,
                  (long long)member_detect_mean_ms(mem),
                  (long long)mem->detect_max_ms,
-                 (long long)mem->detect_samples);
+                 (long long)mem->detect_samples,
+                 (long long)mem->detect_hist[0],
+                 (long long)mem->detect_hist[1],
+                 (long long)mem->detect_hist[2],
+                 (long long)mem->detect_hist[3],
+                 (long long)mem->detect_hist[4]);
         if (send_all(fd, detectline) != 0) return;
     }
     /* Per-member SUSPECT -> DEAD duration (0.81.0): how long
@@ -1275,13 +1292,18 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
     for (int i = 0; i < t.count; i++) {
         const member_t *mem = &t.members[i];
         if (mem->suspect_dead_samples == 0) continue;
-        char sdline[128];
+        char sdline[192];
         snprintf(sdline, sizeof sdline,
-                 "\nSUSPECTDEAD %s %lld %lld %lld %lld",
+                 "\nSUSPECTDEAD %s %lld %lld %lld %lld [%lld,%lld,%lld,%lld,%lld]",
                  mem->id, (long long)mem->suspect_dead_last_ms,
                  (long long)member_suspect_dead_mean_ms(mem),
                  (long long)mem->suspect_dead_max_ms,
-                 (long long)mem->suspect_dead_samples);
+                 (long long)mem->suspect_dead_samples,
+                 (long long)mem->suspect_dead_hist[0],
+                 (long long)mem->suspect_dead_hist[1],
+                 (long long)mem->suspect_dead_hist[2],
+                 (long long)mem->suspect_dead_hist[3],
+                 (long long)mem->suspect_dead_hist[4]);
         if (send_all(fd, sdline) != 0) return;
     }
     /* Per-member refute latency (1.27.0): one
@@ -1684,10 +1706,12 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
          * it SUSPECT. A DEAD member keeps its values until GC,
          * like its RTT and probe counts. */
         char detectbuf[32], detectmeanbuf[32], detectmaxbuf[32];
+        char detecthistbuf[128];
         if (mem->detect_samples == 0) {
             snprintf(detectbuf, sizeof detectbuf, "null");
             snprintf(detectmeanbuf, sizeof detectmeanbuf, "null");
             snprintf(detectmaxbuf, sizeof detectmaxbuf, "null");
+            snprintf(detecthistbuf, sizeof detecthistbuf, "null");
         } else {
             snprintf(detectbuf, sizeof detectbuf, "%lld",
                      (long long)mem->detect_last_ms);
@@ -1695,12 +1719,21 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)member_detect_mean_ms(mem));
             snprintf(detectmaxbuf, sizeof detectmaxbuf, "%lld",
                      (long long)mem->detect_max_ms);
+            snprintf(detecthistbuf, sizeof detecthistbuf,
+                     "[%lld,%lld,%lld,%lld,%lld]",
+                     (long long)mem->detect_hist[0],
+                     (long long)mem->detect_hist[1],
+                     (long long)mem->detect_hist[2],
+                     (long long)mem->detect_hist[3],
+                     (long long)mem->detect_hist[4]);
         }
         char sdeadbuf[32], sdeadmeanbuf[32], sdeadmaxbuf[32];
+        char sdeadhistbuf[128];
         if (mem->suspect_dead_samples == 0) {
             snprintf(sdeadbuf, sizeof sdeadbuf, "null");
             snprintf(sdeadmeanbuf, sizeof sdeadmeanbuf, "null");
             snprintf(sdeadmaxbuf, sizeof sdeadmaxbuf, "null");
+            snprintf(sdeadhistbuf, sizeof sdeadhistbuf, "null");
         } else {
             snprintf(sdeadbuf, sizeof sdeadbuf, "%lld",
                      (long long)mem->suspect_dead_last_ms);
@@ -1708,6 +1741,13 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)member_suspect_dead_mean_ms(mem));
             snprintf(sdeadmaxbuf, sizeof sdeadmaxbuf, "%lld",
                      (long long)mem->suspect_dead_max_ms);
+            snprintf(sdeadhistbuf, sizeof sdeadhistbuf,
+                     "[%lld,%lld,%lld,%lld,%lld]",
+                     (long long)mem->suspect_dead_hist[0],
+                     (long long)mem->suspect_dead_hist[1],
+                     (long long)mem->suspect_dead_hist[2],
+                     (long long)mem->suspect_dead_hist[3],
+                     (long long)mem->suspect_dead_hist[4]);
         }
         /* Per-member refute latency (1.27.0): nulls until sampled,
          * samples always a number, hist raw buckets or null. */
@@ -1771,9 +1811,11 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"flap_rate\":%s,\"traffic\":%s,"
                      "\"detect_ms\":%s,\"detect_mean_ms\":%s,"
                      "\"detect_max_ms\":%s,\"detect_samples\":%lld,"
+                     "\"detect_hist\":%s,"
                      "\"suspect_dead_ms\":%s,\"suspect_dead_mean_ms\":%s,"
                      "\"suspect_dead_max_ms\":%s,"
                      "\"suspect_dead_samples\":%lld,"
+                     "\"suspect_dead_hist\":%s,"
                      "\"refute_ms\":%s,\"refute_mean_ms\":%s,"
                      "\"refute_max_ms\":%s,\"refute_samples\":%lld,"
                      "\"refute_hist\":%s,\"phi_threshold_effective\":%s}",
@@ -1821,9 +1863,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                          : "false",
                      trafficbuf,
                      detectbuf, detectmeanbuf, detectmaxbuf,
-                     (long long)mem->detect_samples,
+                     (long long)mem->detect_samples, detecthistbuf,
                      sdeadbuf, sdeadmeanbuf, sdeadmaxbuf,
-                     (long long)mem->suspect_dead_samples,
+                     (long long)mem->suspect_dead_samples, sdeadhistbuf,
                      refbuf, refmeanbuf, refmaxbuf,
                      (long long)mem->refute_samples, refhistbuf,
                      effthreshbuf);
@@ -2914,6 +2956,41 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             t.members[i].id,
             (long long)t.members[i].detect_samples) == 0;
     }
+    /* Per-member detect histogram (1.28.0). */
+    {
+        static const int64_t bounds[] = PULSE_MEMBER_DETECT_HIST_BOUNDS;
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_detect_latency_ms Detection latency "
+            "in ms, per member, cumulative histogram.\n"
+            "# TYPE pulse_member_detect_latency_ms histogram\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (t.members[i].detect_samples == 0) continue;
+            int counts[PULSE_MEMBER_DETECT_HIST_NBOUNDS + 1];
+            int64_t sum;
+            int n;
+            member_detect_hist(&t.members[i], counts, &sum, &n);
+            if (n == 0) continue;
+            for (int bb = 0; bb <= PULSE_MEMBER_DETECT_HIST_NBOUNDS; bb++) {
+                if (bb < PULSE_MEMBER_DETECT_HIST_NBOUNDS) {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_detect_latency_ms_bucket{member="
+                        "\"%s\",le=\"%lld\"} %d\n",
+                        t.members[i].id, (long long)bounds[bb],
+                        counts[bb]) == 0;
+                } else {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_detect_latency_ms_bucket{member="
+                        "\"%s\",le=\"+Inf\"} %d\n",
+                        t.members[i].id, counts[bb]) == 0;
+                }
+            }
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_detect_latency_ms_sum{member=\"%s\"} %lld\n"
+                "pulse_member_detect_latency_ms_count{member=\"%s\"} %d\n",
+                t.members[i].id, (long long)sum, t.members[i].id,
+                n) == 0;
+        }
+    }
     /* Per-member SUSPECT -> DEAD duration (0.81.0): how long
      * each peer sat SUSPECT before the sweep declared it DEAD —
      * the last, mean and worst duration and how many deaths the
@@ -2973,6 +3050,41 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_member_suspect_dead_samples{member=\"%s\"} %lld\n",
             t.members[i].id,
             (long long)t.members[i].suspect_dead_samples) == 0;
+    }
+    /* Per-member suspect-dead histogram (1.28.0). */
+    {
+        static const int64_t bounds[] = PULSE_MEMBER_SUSPECT_DEAD_HIST_BOUNDS;
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_suspect_dead_latency_ms SUSPECT to DEAD duration "
+            "in ms, per member, cumulative histogram.\n"
+            "# TYPE pulse_member_suspect_dead_latency_ms histogram\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (t.members[i].suspect_dead_samples == 0) continue;
+            int counts[PULSE_MEMBER_DETECT_HIST_NBOUNDS + 1];
+            int64_t sum;
+            int n;
+            member_suspect_dead_hist(&t.members[i], counts, &sum, &n);
+            if (n == 0) continue;
+            for (int bb = 0; bb <= PULSE_MEMBER_DETECT_HIST_NBOUNDS; bb++) {
+                if (bb < PULSE_MEMBER_DETECT_HIST_NBOUNDS) {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_suspect_dead_latency_ms_bucket{member="
+                        "\"%s\",le=\"%lld\"} %d\n",
+                        t.members[i].id, (long long)bounds[bb],
+                        counts[bb]) == 0;
+                } else {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_suspect_dead_latency_ms_bucket{member="
+                        "\"%s\",le=\"+Inf\"} %d\n",
+                        t.members[i].id, counts[bb]) == 0;
+                }
+            }
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_suspect_dead_latency_ms_sum{member=\"%s\"} %lld\n"
+                "pulse_member_suspect_dead_latency_ms_count{member=\"%s\"} %d\n",
+                t.members[i].id, (long long)sum, t.members[i].id,
+                n) == 0;
+        }
     }
     /* Per-member refute latency (1.27.0): last/mean/max/samples
      * gauges plus cumulative histogram, sampled members only. */
@@ -4598,6 +4710,16 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          (long long)ev.detect_samples);
                 used = strlen(line);
             }
+            if (ev.detect_hist[0] >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " detect_hist=[%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.detect_hist[0],
+                         (long long)ev.detect_hist[1],
+                         (long long)ev.detect_hist[2],
+                         (long long)ev.detect_hist[3],
+                         (long long)ev.detect_hist[4]);
+                used = strlen(line);
+            }
             if (ev.suspect_dead_samples >= 0) {
                 snprintf(line + used, sizeof line - used,
                          " suspect_dead_mean_ms=%lld "
@@ -4606,6 +4728,16 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          (long long)ev.suspect_dead_mean_ms,
                          (long long)ev.suspect_dead_max_ms,
                          (long long)ev.suspect_dead_samples);
+                used = strlen(line);
+            }
+            if (ev.suspect_dead_hist[0] >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " suspect_dead_hist=[%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.suspect_dead_hist[0],
+                         (long long)ev.suspect_dead_hist[1],
+                         (long long)ev.suspect_dead_hist[2],
+                         (long long)ev.suspect_dead_hist[3],
+                         (long long)ev.suspect_dead_hist[4]);
                 used = strlen(line);
             }
             if (ev.refute_samples >= 0) {

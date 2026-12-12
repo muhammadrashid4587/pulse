@@ -143,6 +143,27 @@ building block, not a production service mesh.
   global. Unsampled/self carry nulls/0/no line or series; old
   event lines load without the fields. See "Per-member refute
   latency" below.
+- Per-member detect / suspect-dead histograms (1.28.0): the
+  per-member detect and suspect-dead splits carried only
+  last/mean/worst/samples, so which peer's detections or sweeps
+  had a slow tail hid behind its mean even though the globals
+  and per-member refute (1.27.0) carried histograms. Each now
+  also carries a raw five-bucket histogram (same 100/250/500/
+  1000 bounds, boundary samples in the higher bucket, buckets
+  summing to samples) as `detect_hist` / `suspect_dead_hist`
+  in `JSON` (null unsampled), trailing `[a,b,c,d,e]` on the
+  `METRICS` `DETECT` / `SUSPECTDEAD` lines, cumulative
+  `pulse_member_detect_latency_ms` /
+  `pulse_member_suspect_dead_latency_ms` histograms in
+  `PROMETHEUS`, and frozen `detect_hist=[...]` /
+  `suspect_dead_hist=[...]` after the matching aggregates on
+  `WATCH` `SNAPSHOT`/`EVENT` lines and the persisted events
+  file. Sampling rules unchanged: detect only for a locally
+  raised suspicion of a heard-from peer, suspect-dead only for
+  a locally swept death; gossip-learned transitions add none.
+  Unsampled/self carry null/no series; old event lines load
+  without the fields. See "Per-member detect / suspect-dead
+  histograms" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3286,6 +3307,34 @@ coming back is a restart, not a refutation. Local measurement
 only: never gossiped, never persisted in the member table, no
 table-version bump; a DEAD member keeps its values until GC.
 
+## Per-member detect / suspect-dead histograms
+
+Since 1.28.0 each member's detection-latency and
+suspect-to-dead splits carry the same five-bucket histogram
+(<100, 100-249, 250-499, 500-999, >=1000 ms) as their globals
+and the per-member refute split (1.27.0), so all three
+per-member latency shapes read on one scale and a peer whose
+detections are usually fast with a slow tail no longer reads
+as its mean. `JSON` reports `detect_hist` /
+`suspect_dead_hist` as raw buckets after the matching sample
+count, null until sampled; `METRICS` appends `[a,b,c,d,e]` to
+the `DETECT` / `SUSPECTDEAD` lines; `PROMETHEUS` adds
+cumulative `pulse_member_detect_latency_ms` /
+`pulse_member_suspect_dead_latency_ms` histograms with
+`_sum`/`_count`, sampled members only. The raw buckets ride
+frozen as `detect_hist=[a,b,c,d,e]` /
+`suspect_dead_hist=[a,b,c,d,e]` after the matching aggregates
+on `WATCH` `SNAPSHOT` and `EVENT` lines and in the persisted
+`<data-dir>/events` file; replay restores them and
+pre-1.28.0 lines load with none. Sampling is unchanged:
+detect samples only a suspicion this node raised itself for a
+peer it had heard from, suspect-dead only a death the local
+sweep declared (including a gossip-learned suspicion), and a
+transition learned from gossip directly adds no sample to
+either. Local measurement only, never gossiped, no
+table-version bump; a DEAD member keeps its histograms until
+GC.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -5967,3 +6016,4 @@ Done in 0.50.0.
 - ~~SUSPECT-to-DEAD histogram: `detect_latency_ms` and `probe_rtt_ms` carried five-bucket histograms on `METRICS`/`JSON`/`PROMETHEUS` but their sibling `suspect_to_dead_ms` was mean/max/samples only, hiding a slow sweep tail behind a healthy mean; it now carries `hist=[a,b,c,d,e]` / `"hist":[...]` / a cumulative `pulse_suspect_to_dead_ms` histogram with `_sum`/`_count`, same 100/250/500/1000 bounds as detection, buckets summing to samples, gossiped deaths adding no sample; covered by bucket-boundary unit tests in `tests/test_metrics.c`, canned/empty checks in `tests/test_control.c`, and widened `tests/test_control.sh`/`tests/test_prometheus.sh`; 1.25.0.~~ Done in 1.25.0.
 - ~~Refute-latency histogram: after 1.25.0 `refute_latency_ms` was the last summary-only latency group, hiding false suspicions that only just beat the suspect timeout behind a healthy mean; it now carries `hist=[a,b,c,d,e]` / `"hist":[...]` / a cumulative `pulse_refute_latency_ms` histogram with `_sum`/`_count`, same 100/250/500/1000 bounds as detection/suspect-to-dead, buckets summing to samples, gossiped refutations adding no sample; covered by bucket-boundary unit tests in `tests/test_metrics.c`, canned/empty checks in `tests/test_control.c`, and widened `tests/test_refute.sh`/`tests/test_prometheus.sh`; 1.26.0.~~ Done in 1.26.0.
 - ~~Per-member refute split: global `refute_latency_ms` histogram (1.26.0) could not say which peer's false suspicions only just beat the timeout; per-member last/mean/max/samples/hist now ride `JSON`, `METRICS` `REFUTE` line, `PROMETHEUS` gauges + cumulative histogram, and frozen `SNAPSHOT`/`EVENT`/persisted fields, locally revived only, gossiped refutations adding no sample, unsampled/self absent, old event lines loading without it; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_refute.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.27.0.~~ Done in 1.27.0.
+- ~~Per-member detect/suspect-dead histograms: per-member refute (1.27.0) carried a histogram but per-member detect/suspect-dead were last/mean/max/samples only, hiding which peer's detections/sweeps had a slow tail; both now carry raw five-bucket histograms (100/250/500/1000, boundary higher, summing to samples) in `JSON` (`detect_hist`/`suspect_dead_hist`, null unsampled), trailing on `METRICS` `DETECT`/`SUSPECTDEAD`, cumulative `pulse_member_detect_latency_ms`/`pulse_member_suspect_dead_latency_ms` in `PROMETHEUS`, and frozen after the matching aggregates on `SNAPSHOT`/`EVENT`/persisted lines, sampling rules unchanged, old lines loading without them; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_detect_latency.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.28.0.~~ Done in 1.28.0.

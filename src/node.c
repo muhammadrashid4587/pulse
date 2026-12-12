@@ -538,6 +538,13 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     int64_t refute_hist[PULSE_MEMBER_REFUTE_HIST_BUCKETS];
     for (int b = 0; b < PULSE_MEMBER_REFUTE_HIST_BUCKETS; b++)
         refute_hist[b] = -1;
+    /* Per-member detect/suspect-dead histograms (1.28.0). */
+    int64_t detect_hist[PULSE_MEMBER_DETECT_HIST_BUCKETS];
+    int64_t suspect_dead_hist[PULSE_MEMBER_SUSPECT_DEAD_HIST_BUCKETS];
+    for (int b = 0; b < PULSE_MEMBER_DETECT_HIST_BUCKETS; b++) {
+        detect_hist[b] = -1;
+        suspect_dead_hist[b] = -1;
+    }
     /* Phi-history summary at record time (0.95.0): the latest
      * and maximum sampled phi in the member's 16-sample phi
      * history and how many samples the window holds when the
@@ -886,11 +893,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 detect_mean_ms = member_detect_mean_ms(m);
                 detect_max_ms = m->detect_max_ms;
                 detect_samples = m->detect_samples;
+                for (int b = 0; b < PULSE_MEMBER_DETECT_HIST_BUCKETS; b++)
+                    detect_hist[b] = m->detect_hist[b];
             }
             if (m->suspect_dead_samples > 0) {
                 suspect_dead_mean_ms = member_suspect_dead_mean_ms(m);
                 suspect_dead_max_ms = m->suspect_dead_max_ms;
                 suspect_dead_samples = m->suspect_dead_samples;
+                for (int b = 0;
+                     b < PULSE_MEMBER_SUSPECT_DEAD_HIST_BUCKETS; b++)
+                    suspect_dead_hist[b] = m->suspect_dead_hist[b];
             }
             if (m->refute_samples > 0) {
                 refute_ms = m->refute_last_ms;
@@ -995,7 +1007,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_refute(
+    uint64_t seq = pulse_event_record_latency_hist(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1016,7 +1028,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         probe_rate_hist_list_ms, probe_rate_hist_list_rate,
         probe_rate_hist_list_count, refute_ms, refute_mean_ms,
         refute_max_ms, refute_samples,
-        refute_samples >= 0 ? refute_hist : NULL);
+        refute_samples >= 0 ? refute_hist : NULL,
+        detect_samples >= 0 ? detect_hist : NULL,
+        suspect_dead_samples >= 0 ? suspect_dead_hist : NULL);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1170,6 +1184,13 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     (long long)detect_mean_ms,
                     (long long)detect_max_ms,
                     (long long)detect_samples);
+        if (detect_hist[0] >= 0)
+            fprintf(f, " detect_hist=[%lld,%lld,%lld,%lld,%lld]",
+                    (long long)detect_hist[0],
+                    (long long)detect_hist[1],
+                    (long long)detect_hist[2],
+                    (long long)detect_hist[3],
+                    (long long)detect_hist[4]);
         if (suspect_dead_samples >= 0)
             fprintf(f, " suspect_dead_mean_ms=%lld "
                        "suspect_dead_max_ms=%lld "
@@ -1177,6 +1198,13 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     (long long)suspect_dead_mean_ms,
                     (long long)suspect_dead_max_ms,
                     (long long)suspect_dead_samples);
+        if (suspect_dead_hist[0] >= 0)
+            fprintf(f, " suspect_dead_hist=[%lld,%lld,%lld,%lld,%lld]",
+                    (long long)suspect_dead_hist[0],
+                    (long long)suspect_dead_hist[1],
+                    (long long)suspect_dead_hist[2],
+                    (long long)suspect_dead_hist[3],
+                    (long long)suspect_dead_hist[4]);
         if (refute_samples >= 0)
             fprintf(f, " refute_ms=%lld refute_mean_ms=%lld "
                        "refute_max_ms=%lld refute_samples=%lld "

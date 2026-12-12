@@ -45,6 +45,17 @@
 #define PULSE_MEMBER_REFUTE_HIST_NBOUNDS 4
 #define PULSE_MEMBER_REFUTE_HIST_BUCKETS 5
 
+/* Per-member detect / suspect-dead histograms (1.28.0): same five
+ * buckets as the global detect_latency_ms / suspect_to_dead_ms and
+ * per-member refute histograms, 100/250/500/1000 ms, so all three
+ * per-member latency shapes read on one scale. */
+#define PULSE_MEMBER_DETECT_HIST_BOUNDS { 100, 250, 500, 1000 }
+#define PULSE_MEMBER_DETECT_HIST_NBOUNDS 4
+#define PULSE_MEMBER_DETECT_HIST_BUCKETS 5
+#define PULSE_MEMBER_SUSPECT_DEAD_HIST_BOUNDS { 100, 250, 500, 1000 }
+#define PULSE_MEMBER_SUSPECT_DEAD_HIST_NBOUNDS 4
+#define PULSE_MEMBER_SUSPECT_DEAD_HIST_BUCKETS 5
+
 /* Flap counter (0.75.0): how many completed flap cycles to keep
  * timestamps for per peer — the same 16-slot ring the histories
  * use — and how far back the recent-flap count looks. A flap is
@@ -303,6 +314,10 @@ typedef struct {
     int64_t suspect_dead_sum_ms;
     int64_t suspect_dead_samples;
     int64_t suspect_dead_max_ms;
+    /* Raw histogram buckets (1.28.0), summing to the matching
+     * sample count; boundary samples land in the higher bucket. */
+    int64_t detect_hist[PULSE_MEMBER_DETECT_HIST_BUCKETS];
+    int64_t suspect_dead_hist[PULSE_MEMBER_SUSPECT_DEAD_HIST_BUCKETS];
     /* Per-member refute latency (1.27.0): last/mean/worst time this
      * peer sat SUSPECT before locally reviving, samples, and raw
      * histogram buckets — per-member split of global
@@ -686,6 +701,12 @@ int64_t member_detect_mean_ms(const member_t *m);
  * was ever measured — a peer never declared DEAD by the sweep
  * has no mean to report. */
 int64_t member_suspect_dead_mean_ms(const member_t *m);
+/* Cumulative detect / suspect-dead histogram counts (NBOUNDS+1),
+ * sum and count, mirroring member_refute_hist; zero for NULL. */
+void member_detect_hist(const member_t *m, int *counts, int64_t *sum,
+                        int *count);
+void member_suspect_dead_hist(const member_t *m, int *counts,
+                              int64_t *sum, int *count);
 /* Record one locally measured refute latency (1.27.0): ms peer sat
  * SUSPECT before direct contact revived it. Unknown/negative ignored. */
 void member_note_refute(member_table_t *t, const char *id,

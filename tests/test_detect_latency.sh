@@ -269,6 +269,26 @@ else
     ctl 18991 METRICS
 fi
 
+# 3b. Per-member histograms (1.28.0): DETECT/SUSPECTDEAD lines carry
+# raw buckets summing to samples, JSON detect_hist/suspect_dead_hist
+# agree, PROMETHEUS cumulative +Inf counts agree; self null/absent.
+HIST_JSON="$(ctl 18991 JSON | sed -n '1p' | python3 -c "
+import json,sys
+ms={m['id']:m for m in json.load(sys.stdin)['members']}
+peer=ms['127.0.0.1:17992']; selfm=ms['127.0.0.1:17991']
+print(sum(peer['detect_hist']),sum(peer['suspect_dead_hist']),selfm['detect_hist'],selfm['suspect_dead_hist'])
+")"
+PROM_DET_INF="$(ctl 18991 PROMETHEUS | grep '^pulse_member_detect_latency_ms_bucket{member="127.0.0.1:17992",le="+Inf"} ' | awk '{print $2}')"
+PROM_SD_INF="$(ctl 18991 PROMETHEUS | grep '^pulse_member_suspect_dead_latency_ms_bucket{member="127.0.0.1:17992",le="+Inf"} ' | awk '{print $2}')"
+if echo "$DETECT_PEER2" | grep -Eq ' \[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\]$' \
+   && echo "$SDEAD_PEER" | grep -Eq ' \[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\]$' \
+   && [ "$HIST_JSON" = "1 1 None None" ] \
+   && [ "$PROM_DET_INF" = "1" ] && [ "$PROM_SD_INF" = "1" ]; then
+    note ok "per-member detect/suspect-dead histograms agree (json sums $HIST_JSON, prom +Inf $PROM_DET_INF/$PROM_SD_INF)"
+else
+    note fail "per-member detect/suspect-dead histograms agree (detect '$DETECT_PEER2', sdead '$SDEAD_PEER', json '$HIST_JSON', prom +Inf '$PROM_DET_INF'/'$PROM_SD_INF')"
+fi
+
 # 4. The DETECT and SUSPECTDEAD lines ride after the TRAFFIC lines,
 # before END — the established per-member order is PHI, SUSPECT,
 # LASTSEEN, RTT, PROBES, TRAFFIC, DETECT, SUSPECTDEAD.

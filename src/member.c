@@ -624,6 +624,17 @@ int64_t member_traffic_recv_total(const member_t *m) {
     return total;
 }
 
+/* Bucket for a latency on the shared 100/250/500/1000 scale;
+ * boundary samples land in the higher bucket. */
+static int latency_bucket(int64_t ms) {
+    static const int64_t bounds[] = PULSE_MEMBER_DETECT_HIST_BOUNDS;
+    int bucket = 0;
+    while (bucket < PULSE_MEMBER_DETECT_HIST_NBOUNDS &&
+           ms >= bounds[bucket])
+        bucket++;
+    return bucket;
+}
+
 void member_note_detect(member_table_t *t, const char *id,
                         int64_t latency_ms) {
     if (latency_ms < 0) return;
@@ -633,6 +644,7 @@ void member_note_detect(member_table_t *t, const char *id,
     m->detect_sum_ms += latency_ms;
     m->detect_samples++;
     if (latency_ms > m->detect_max_ms) m->detect_max_ms = latency_ms;
+    m->detect_hist[latency_bucket(latency_ms)]++;
 }
 
 void member_note_suspect_dead(member_table_t *t, const char *id,
@@ -645,6 +657,7 @@ void member_note_suspect_dead(member_table_t *t, const char *id,
     m->suspect_dead_samples++;
     if (duration_ms > m->suspect_dead_max_ms)
         m->suspect_dead_max_ms = duration_ms;
+    m->suspect_dead_hist[latency_bucket(duration_ms)]++;
 }
 
 int64_t member_detect_mean_ms(const member_t *m) {
@@ -657,6 +670,36 @@ int64_t member_suspect_dead_mean_ms(const member_t *m) {
     return m->suspect_dead_sum_ms / m->suspect_dead_samples;
 }
 
+static void cumulative_hist(const int64_t *raw, int64_t sum_ms,
+                            int *counts, int64_t *sum, int *count) {
+    for (int b = 0; b <= PULSE_MEMBER_DETECT_HIST_NBOUNDS; b++)
+        counts[b] = 0;
+    *sum = 0;
+    *count = 0;
+    if (!raw) return;
+    *sum = sum_ms;
+    int64_t cumulative = 0;
+    for (int b = 0; b < PULSE_MEMBER_DETECT_HIST_NBOUNDS; b++) {
+        cumulative += raw[b];
+        counts[b] = (int)cumulative;
+    }
+    cumulative += raw[PULSE_MEMBER_DETECT_HIST_NBOUNDS];
+    counts[PULSE_MEMBER_DETECT_HIST_NBOUNDS] = (int)cumulative;
+    *count = counts[PULSE_MEMBER_DETECT_HIST_NBOUNDS];
+}
+
+void member_detect_hist(const member_t *m, int *counts, int64_t *sum,
+                        int *count) {
+    cumulative_hist(m ? m->detect_hist : NULL,
+                    m ? m->detect_sum_ms : 0, counts, sum, count);
+}
+
+void member_suspect_dead_hist(const member_t *m, int *counts,
+                              int64_t *sum, int *count) {
+    cumulative_hist(m ? m->suspect_dead_hist : NULL,
+                    m ? m->suspect_dead_sum_ms : 0, counts, sum, count);
+}
+
 void member_note_refute(member_table_t *t, const char *id,
                         int64_t duration_ms) {
     if (duration_ms < 0) return;
@@ -666,12 +709,7 @@ void member_note_refute(member_table_t *t, const char *id,
     m->refute_sum_ms += duration_ms;
     m->refute_samples++;
     if (duration_ms > m->refute_max_ms) m->refute_max_ms = duration_ms;
-    static const int64_t bounds[] = PULSE_MEMBER_REFUTE_HIST_BOUNDS;
-    int bucket = 0;
-    while (bucket < PULSE_MEMBER_REFUTE_HIST_NBOUNDS &&
-           duration_ms >= bounds[bucket])
-        bucket++;
-    m->refute_hist[bucket]++;
+    m->refute_hist[latency_bucket(duration_ms)]++;
 }
 
 int64_t member_refute_mean_ms(const member_t *m) {
@@ -681,20 +719,8 @@ int64_t member_refute_mean_ms(const member_t *m) {
 
 void member_refute_hist(const member_t *m, int *counts, int64_t *sum,
                         int *count) {
-    for (int b = 0; b <= PULSE_MEMBER_REFUTE_HIST_NBOUNDS; b++)
-        counts[b] = 0;
-    *sum = 0;
-    *count = 0;
-    if (!m) return;
-    *sum = m->refute_sum_ms;
-    int64_t cumulative = 0;
-    for (int b = 0; b < PULSE_MEMBER_REFUTE_HIST_NBOUNDS; b++) {
-        cumulative += m->refute_hist[b];
-        counts[b] = (int)cumulative;
-    }
-    cumulative += m->refute_hist[PULSE_MEMBER_REFUTE_HIST_NBOUNDS];
-    counts[PULSE_MEMBER_REFUTE_HIST_NBOUNDS] = (int)cumulative;
-    *count = counts[PULSE_MEMBER_REFUTE_HIST_NBOUNDS];
+    cumulative_hist(m ? m->refute_hist : NULL,
+                    m ? m->refute_sum_ms : 0, counts, sum, count);
 }
 
 double member_probe_rate(const member_t *m) {

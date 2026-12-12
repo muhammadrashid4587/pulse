@@ -267,10 +267,13 @@ static void snapshot_full_table(member_table_t *out) {
         m->detect_sum_ms = 450;
         m->detect_samples = 2;
         m->detect_max_ms = 300;
+        m->detect_hist[1] = 1; /* 150 */
+        m->detect_hist[2] = 1; /* 300 */
         m->suspect_dead_last_ms = 301;
         m->suspect_dead_sum_ms = 602;
         m->suspect_dead_samples = 2;
         m->suspect_dead_max_ms = 302;
+        m->suspect_dead_hist[2] = 2; /* 301, 302 */
         m->refute_last_ms = 120;
         m->refute_sum_ms = 420;
         m->refute_samples = 2;
@@ -357,10 +360,13 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         m->detect_sum_ms = 450;
         m->detect_samples = 2;
         m->detect_max_ms = 300;
+        m->detect_hist[1] = 1; /* 150 */
+        m->detect_hist[2] = 1; /* 300 */
         m->suspect_dead_last_ms = 301;
         m->suspect_dead_sum_ms = 602;
         m->suspect_dead_samples = 2;
         m->suspect_dead_max_ms = 302;
+        m->suspect_dead_hist[2] = 2; /* 301, 302 */
         m->refute_last_ms = 120;
         m->refute_sum_ms = 420;
         m->refute_samples = 2;
@@ -545,6 +551,7 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         m->suspect_dead_sum_ms = 1000;
         m->suspect_dead_samples = 1;
         m->suspect_dead_max_ms = 1000;
+        m->suspect_dead_hist[4] = 1; /* 1000 boundary */
         /* No probe ever answered: rtt_ms stays -1, so PROMETHEUS
          * has no rtt gauge for this peer (0.40.0). Recent-probe
          * window (0.68.0): 5 sent / 0 answered — rate 0.00, a
@@ -1211,7 +1218,9 @@ static void test_event_log(void) {
         int64_t rate_ms[6] = {700, 800, 900, 1000, 1100, 1200};
         double rate_vals[6] = {0.80, 0.85, 0.90, 0.92, 0.94, 0.96};
         int64_t ref_hist[5] = {0, 1, 1, 0, 0};
-        pulse_event_record_refute(&saved, PULSE_EVENT_FLAP,
+        int64_t det_hist[5] = {0, 1, 1, 0, 0};
+        int64_t sd_hist[5] = {0, 0, 2, 0, 0};
+        pulse_event_record_latency_hist(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1223,7 +1232,8 @@ static void test_event_log(void) {
                                        "seed", sm_meta, 2,
                                        8, 1, 2, 1, 5, 2, 1, 7,
                                        rate_ms, rate_vals, 6,
-                                       120, 210, 300, 2, ref_hist);
+                                       120, 210, 300, 2, ref_hist,
+                                       det_hist, sd_hist);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1479,6 +1489,9 @@ static void test_event_log(void) {
     CHECK(ev.refute_max_ms == 300 && ev.refute_samples == 2);
     CHECK(ev.refute_hist[0]==0 && ev.refute_hist[1]==1);
     CHECK(ev.refute_hist[2]==1 && ev.refute_hist[4]==0);
+    CHECK(ev.detect_hist[0]==0 && ev.detect_hist[1]==1);
+    CHECK(ev.detect_hist[2]==1 && ev.detect_hist[4]==0);
+    CHECK(ev.suspect_dead_hist[2]==2 && ev.suspect_dead_hist[4]==0);
     /* The phi-history summary recorded with the completion
      * comes back with it (0.95.0): latest sampled phi 7.42,
      * maximum 8.10, 9 samples in the window. */
@@ -1935,6 +1948,7 @@ static void test_event_log(void) {
     CHECK(ev.detect_max_ms == -1);
     CHECK(ev.refute_ms == -1 && ev.refute_samples == -1);
     CHECK(ev.refute_hist[0] == -1);
+    CHECK(ev.detect_hist[0] == -1 && ev.suspect_dead_hist[0] == -1);
     CHECK(ev.detect_samples == -1);
     CHECK(ev.suspect_dead_mean_ms == -1);
     CHECK(ev.suspect_dead_max_ms == -1);
@@ -2018,7 +2032,7 @@ int main(void) {
      * PROMETHEUS reply past 8 KB, cutting off the tail lines),
      * and a truncated reply drops the watch "streams" array at
      * the end. */
-    char reply[16384];
+    char reply[32768]; /* PROMETHEUS outgrew 16 KB (1.28.0) */
 
     /* RELOAD success: the exact outcome line, no END trailer (like
      * LEAVE/META, a single-line reply). */
@@ -2210,10 +2224,10 @@ int main(void) {
          * 17902 has no DETECT line: it has no heartbeat gap to
          * measure. */
         const char *want_detect[1] = {
-            "DETECT 127.0.0.1:17901 203 225 300 2"};
+            "DETECT 127.0.0.1:17901 203 225 300 2 [0,1,1,0,0]"};
         const char *want_suspectdead[2] = {
-            "SUSPECTDEAD 127.0.0.1:17901 301 301 302 2",
-            "SUSPECTDEAD 127.0.0.1:17902 1000 1000 1000 1"};
+            "SUSPECTDEAD 127.0.0.1:17901 301 301 302 2 [0,0,2,0,0]",
+            "SUSPECTDEAD 127.0.0.1:17902 1000 1000 1000 1 [0,0,0,0,1]"};
         /* Per-member indirect counters in METRICS (1.10.0): the
          * INDIRECT lines ride after the SUSPECTDEAD lines, in
          * table order — 17901 (6 requested, 2 answered, 1
@@ -2639,10 +2653,12 @@ int main(void) {
             peer ? strstr(peer,
                           "\"detect_ms\":203,\"detect_mean_ms\":225,"
                           "\"detect_max_ms\":300,\"detect_samples\":2,"
+                          "\"detect_hist\":[0,1,1,0,0],"
                           "\"suspect_dead_ms\":301,"
                           "\"suspect_dead_mean_ms\":301,"
                           "\"suspect_dead_max_ms\":302,"
                           "\"suspect_dead_samples\":2,"
+                          "\"suspect_dead_hist\":[0,0,2,0,0],"
                           "\"refute_ms\":120,\"refute_mean_ms\":210,"
                           "\"refute_max_ms\":300,\"refute_samples\":2,"
                           "\"refute_hist\":[0,1,1,0,0]")
@@ -2657,10 +2673,12 @@ int main(void) {
                                "\"detect_mean_ms\":null,"
                                "\"detect_max_ms\":null,"
                                "\"detect_samples\":0,"
+                               "\"detect_hist\":null,"
                                "\"suspect_dead_ms\":1000,"
                                "\"suspect_dead_mean_ms\":1000,"
                                "\"suspect_dead_max_ms\":1000,"
-                               "\"suspect_dead_samples\":1")
+                               "\"suspect_dead_samples\":1,"
+                               "\"suspect_dead_hist\":[0,0,0,0,1]")
                       : NULL;
         next_id = peer ? strstr(peer + 1, "\"id\":") : NULL;
         CHECK(peer != NULL && detect != NULL &&
@@ -2671,10 +2689,12 @@ int main(void) {
                                "\"detect_mean_ms\":null,"
                                "\"detect_max_ms\":null,"
                                "\"detect_samples\":0,"
+                               "\"detect_hist\":null,"
                                "\"suspect_dead_ms\":null,"
                                "\"suspect_dead_mean_ms\":null,"
                                "\"suspect_dead_max_ms\":null,"
-                               "\"suspect_dead_samples\":0")
+                               "\"suspect_dead_samples\":0,"
+                               "\"suspect_dead_hist\":null")
                       : NULL;
         next_id = peer ? strstr(peer + 1, "\"id\":") : NULL;
         CHECK(peer != NULL && detect != NULL &&
@@ -2687,10 +2707,12 @@ int main(void) {
                                "\"detect_mean_ms\":null,"
                                "\"detect_max_ms\":null,"
                                "\"detect_samples\":0,"
+                               "\"detect_hist\":null,"
                                "\"suspect_dead_ms\":null,"
                                "\"suspect_dead_mean_ms\":null,"
                                "\"suspect_dead_max_ms\":null,"
-                               "\"suspect_dead_samples\":0")
+                               "\"suspect_dead_samples\":0,"
+                               "\"suspect_dead_hist\":null")
                       : NULL;
         next_id = peer ? strstr(peer, "\"id\":\"127.0.0.1:17901\"") : NULL;
         CHECK(peer != NULL && detect != NULL &&
@@ -2753,15 +2775,15 @@ int main(void) {
          * (1000 / 1000 / 1000 / 1). The never-suspected 17903
          * and self have no line of either kind, and the
          * never-heard-from 17902 has no DETECT line. */
-        const char *detect = strstr(reply, "DETECT 127.0.0.1:17901 203 225 300 2\n");
+        const char *detect = strstr(reply, "DETECT 127.0.0.1:17901 203 225 300 2 [0,1,1,0,0]\n");
         CHECK(detect != NULL);
         CHECK(strstr(reply, "DETECT 127.0.0.1:17902") == NULL);
         CHECK(strstr(reply, "DETECT 127.0.0.1:17903") == NULL);
         CHECK(strstr(reply, "DETECT 127.0.0.1:17999") == NULL);
         CHECK(detect != NULL && flap != NULL && detect > flap);
-        const char *sdead = strstr(reply, "SUSPECTDEAD 127.0.0.1:17901 301 301 302 2\n");
+        const char *sdead = strstr(reply, "SUSPECTDEAD 127.0.0.1:17901 301 301 302 2 [0,0,2,0,0]\n");
         CHECK(sdead != NULL);
-        CHECK(strstr(reply, "SUSPECTDEAD 127.0.0.1:17902 1000 1000 1000 1\n") != NULL);
+        CHECK(strstr(reply, "SUSPECTDEAD 127.0.0.1:17902 1000 1000 1000 1 [0,0,0,0,1]\n") != NULL);
         CHECK(strstr(reply, "SUSPECTDEAD 127.0.0.1:17903") == NULL);
         CHECK(strstr(reply, "SUSPECTDEAD 127.0.0.1:17999") == NULL);
         CHECK(sdead != NULL && detect != NULL && sdead > detect);
@@ -3326,6 +3348,19 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_refute_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"+Inf\"} 2\n") != NULL);
         CHECK(strstr(preply, "pulse_member_refute_latency_ms_sum{member=\"127.0.0.1:17901\"} 420\n") != NULL);
         CHECK(strstr(preply, "pulse_member_refute_latency_ms_count{member=\"127.0.0.1:17901\"} 2\n") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_member_detect_latency_ms histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_detect_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"100\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_detect_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"250\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_detect_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"+Inf\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_detect_latency_ms_sum{member=\"127.0.0.1:17901\"} 450\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_detect_latency_ms_count{member=\"127.0.0.1:17901\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_detect_latency_ms_bucket{member=\"127.0.0.1:17902\"") == NULL);
+        CHECK(strstr(preply, "# TYPE pulse_member_suspect_dead_latency_ms histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_suspect_dead_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"250\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_suspect_dead_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"500\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_suspect_dead_latency_ms_sum{member=\"127.0.0.1:17901\"} 602\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_suspect_dead_latency_ms_count{member=\"127.0.0.1:17902\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_suspect_dead_latency_ms_bucket{member=\"127.0.0.1:17903\"") == NULL);
         /* Time since last contact per member (0.59.0): one
          * pulse_member_last_seen_ms gauge sample per member heard
          * from — the seed peer and the peer-file peer, both heard
@@ -3647,9 +3682,11 @@ int main(void) {
                            " detect_ms=203 suspect_dead_ms=301"
                            " detect_mean_ms=225 detect_max_ms=300"
                            " detect_samples=2"
+                           " detect_hist=[0,1,1,0,0]"
                            " suspect_dead_mean_ms=301"
                            " suspect_dead_max_ms=302"
                            " suspect_dead_samples=2"
+                           " suspect_dead_hist=[0,0,2,0,0]"
                            " refute_ms=120 refute_mean_ms=210"
                            " refute_max_ms=300 refute_samples=2"
                            " refute_hist=[0,1,1,0,0]"
@@ -4380,6 +4417,7 @@ int main(void) {
                            " suspect_dead_mean_ms=1000"
                            " suspect_dead_max_ms=1000"
                            " suspect_dead_samples=1"
+                           " suspect_dead_hist=[0,0,0,0,1]"
                            " probe_rate_hist_list=[[") != NULL);
         /* Its frozen probe-rate list (1.23.0) ends at the
          * 0.00 sample, before its metadata. */
