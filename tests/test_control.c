@@ -2271,7 +2271,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
-        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2431,11 +2431,24 @@ int main(void) {
                     "INDIRECTRELAYLESSHIST [2,1,0,0,0,0] 3"};
                 CHECK(strcmp(line, want_ih[nindirecthist]) == 0);
                 nindirecthist++;
-            } else {
-                CHECK(nrelay < 2);
-                if (nrelay < 2)
-                    CHECK(strcmp(line, want_relay[nrelay]) == 0);
+            } else if (nrelay < 2) {
+                CHECK(strcmp(line, want_relay[nrelay]) == 0);
                 nrelay++;
+            } else if (nrelayhist < 3) {
+                /* Cluster relay-counts histograms (1.42.0):
+                 * RELAY*HIST after the RELAY lines -- canned
+                 * 17901 (4/1/2), 17903 (0/0/5), DEAD 17902
+                 * all zero, so forwarded/expired bucket
+                 * [2,1,0,0,0,0] and dropped [1,2,0,0,0,0],
+                 * self excluded. */
+                static const char *want_rh[3] = {
+                    "RELAYFORWARDEDHIST [2,1,0,0,0,0] 3",
+                    "RELAYEXPIREDHIST [2,1,0,0,0,0] 3",
+                    "RELAYDROPPEDHIST [1,2,0,0,0,0] 3"};
+                CHECK(strcmp(line, want_rh[nrelayhist]) == 0);
+                nrelayhist++;
+            } else {
+                CHECK(0);
             }
             line = strtok_r(NULL, "\n", &save);
         }
@@ -2462,6 +2475,7 @@ int main(void) {
         CHECK(nindirect == 2);
         CHECK(nindirecthist == 4);
         CHECK(nrelay == 2);
+        CHECK(nrelayhist == 3);
         CHECK(line != NULL && strcmp(line, "END") == 0);
     }
 
@@ -3525,6 +3539,28 @@ int main(void) {
         CHECK(strstr(preply, "pulse_indirect_relayless_bucket{le=\"+Inf\"} 3\n") != NULL);
         CHECK(strstr(preply, "pulse_indirect_relayless_sum 3\n") != NULL);
         CHECK(strstr(preply, "pulse_indirect_relayless_count 3\n") != NULL);
+        /* Cluster relay-counts histograms (1.42.0): canned
+         * 17901 (4/1/2), 17903 (0/0/5), DEAD 17902 all zero --
+         * cumulative le=0:2 forwarded/expired, 1 dropped,
+         * le=10..+Inf:3 in every shape, sums 4/1/7. The
+         * trailing space in the HELP check keeps it apart
+         * from the pulse_member_relay_*_total counters. */
+        CHECK(strstr(preply, "# HELP pulse_relay_forwarded ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_relay_forwarded histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_forwarded_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_forwarded_bucket{le=\"10\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_forwarded_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_forwarded_sum 4\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_forwarded_count 3\n") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_relay_expired histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_expired_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_expired_sum 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_expired_count 3\n") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_relay_dropped histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_dropped_bucket{le=\"0\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_dropped_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_dropped_sum 7\n") != NULL);
+        CHECK(strstr(preply, "pulse_relay_dropped_count 3\n") != NULL);
         /* Per-member detection latency in PROMETHEUS (0.81.0):
          * the last, mean and worst locally measured
          * last-contact -> SUSPECT latency ride as gauges, one
@@ -3893,7 +3929,14 @@ int main(void) {
      * raw hist [2,1,0,0,0,0], _hist keys because the plain
      * indirect_* keys are the global scalars, before
      * rtt_mean_ms. */
-    CHECK(strstr(reply, "\"indirect_requested_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_answered_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_unanswered_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_relayless_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
+    CHECK(strstr(reply, "\"indirect_requested_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_answered_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_unanswered_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_relayless_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"relay_forwarded_hist\"") != NULL);
+    /* JSON cluster relay-counts histograms (1.42.0):
+     * members 3 (canned 17901 4/1/2, 17903 0/0/5, DEAD
+     * 17902 all zero; self excluded), forwarded/expired raw
+     * hists [2,1,0,0,0,0], dropped [1,2,0,0,0,0], _hist
+     * keys matching the indirect_*_hist shape, before
+     * rtt_mean_ms. */
+    CHECK(strstr(reply, "\"relay_forwarded_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"relay_expired_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"relay_dropped_hist\":{\"members\":3,\"hist\":[1,2,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
     /* JSON cluster RTT-mean histogram (1.36.0): members 2
      * (canned means 2 / 0; self/never-answered excluded), raw
      * hist, before phi. */

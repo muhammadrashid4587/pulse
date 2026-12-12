@@ -1752,6 +1752,47 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)mem->relay_dropped);
         if (send_all(fd, relline) != 0) return;
     }
+    /* Cluster relay-counts histograms (1.42.0): the current
+     * per-member lifetime relay counts, forwarded / expired /
+     * dropped separately on one decade scale --
+     * "RELAYFORWARDEDHIST [a,b,c,d,e,f] <members>" and its
+     * EXPIRED / DROPPED siblings, raw six-bucket counts
+     * (<=0, (0,10], (10,100], (100,1000], (1000,10000],
+     * >10000, same bounds as the indirect-counts histograms,
+     * bound in its own bucket) each summing to <members>,
+     * every non-self member counted -- never relayed about
+     * at 0, since the counts are always numbers, so a peer
+     * climbing dropped while sitting at <=0 forwarded is
+     * shedding relay load, and one climbing expired alone
+     * never answers its relayed probes; SUSPECT/DEAD keeping
+     * their counts until GC, self excluded -- after the
+     * RELAY lines. Always present, all zeros / 0 members
+     * when the table holds only self; a snapshot of the
+     * lifetime counts, so each shape only walks right until
+     * a member is GC'd or a new one joins at the left,
+     * without bucketing every member series client-side.
+     * Same raw counts JSON reports as metrics.relay_*_hist
+     * and PROMETHEUS as cumulative pulse_relay_forwarded /
+     * _expired / _dropped. */
+    {
+        static const char *names[PULSE_RELAY_COUNT_HIST_KINDS] = {
+            "RELAYFORWARDEDHIST", "RELAYEXPIREDHIST",
+            "RELAYDROPPEDHIST"};
+        int64_t raw[PULSE_RELAY_COUNT_HIST_KINDS]
+                   [PULSE_RELAY_COUNT_HIST_BUCKETS];
+        int n = member_relay_count_hist(&t, hooks->self_id,
+                                        raw, NULL);
+        for (int k = 0; k < PULSE_RELAY_COUNT_HIST_KINDS; k++) {
+            char rhline[160];
+            snprintf(rhline, sizeof rhline,
+                     "\n%s [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                     names[k], (long long)raw[k][0],
+                     (long long)raw[k][1], (long long)raw[k][2],
+                     (long long)raw[k][3], (long long)raw[k][4],
+                     (long long)raw[k][5], n);
+            if (send_all(fd, rhline) != 0) return;
+        }
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -2469,6 +2510,36 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                  (long long)ind_raw[k][0], (long long)ind_raw[k][1],
                  (long long)ind_raw[k][2], (long long)ind_raw[k][3],
                  (long long)ind_raw[k][4], (long long)ind_raw[k][5]);
+    /* Cluster relay-counts histograms (1.42.0): the
+     * per-member lifetime relay counts forwarded / expired /
+     * dropped as three distributions in the metrics object
+     * -- raw six-bucket counts (<=0, (0,10], (10,100],
+     * (100,1000], (1000,10000], >10000, one decade scale
+     * for all three, same bounds as the indirect counts)
+     * each summing to "members", every non-self member
+     * counted (never relayed about at 0, so a peer climbing
+     * dropped while at <=0 forwarded is shedding relay
+     * load, and one climbing expired alone never answers
+     * its relayed probes; SUSPECT/DEAD keep their counts
+     * until GC; self excluded). The keys carry a _hist
+     * suffix to match the indirect_*_hist keys above and
+     * stay apart from the per-member relay_* fields. Always
+     * present, all zeros with 0 members when the table
+     * holds only self; a snapshot of the lifetime counts.
+     * Same raw counts METRICS reports as RELAY*HIST and
+     * PROMETHEUS as cumulative pulse_relay_forwarded /
+     * _expired / _dropped. */
+    int64_t rel_raw[PULSE_RELAY_COUNT_HIST_KINDS]
+                   [PULSE_RELAY_COUNT_HIST_BUCKETS];
+    int relay_members = member_relay_count_hist(
+        &t, hooks->self_id, rel_raw, NULL);
+    char relhist[PULSE_RELAY_COUNT_HIST_KINDS][96];
+    for (int k = 0; k < PULSE_RELAY_COUNT_HIST_KINDS; k++)
+        snprintf(relhist[k], sizeof relhist[k],
+                 "%lld,%lld,%lld,%lld,%lld,%lld",
+                 (long long)rel_raw[k][0], (long long)rel_raw[k][1],
+                 (long long)rel_raw[k][2], (long long)rel_raw[k][3],
+                 (long long)rel_raw[k][4], (long long)rel_raw[k][5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2684,6 +2755,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"indirect_answered_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"indirect_unanswered_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"indirect_relayless_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"relay_forwarded_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"relay_expired_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"relay_dropped_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2728,6 +2802,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         probe_members, pshist, probe_members, pahist,
         indirect_members, indhist[0], indirect_members, indhist[1],
         indirect_members, indhist[2], indirect_members, indhist[3],
+        relay_members, relhist[0], relay_members, relhist[1],
+        relay_members, relhist[2],
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -4767,6 +4843,71 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                     "%s{member=\"%s\"} %lld\n",
                     names[k], mem->id, (long long)v) == 0;
             }
+        }
+    }
+    /* Cluster relay-counts histograms (1.42.0): the
+     * per-member lifetime relay counts forwarded / expired /
+     * dropped as three cumulative histograms over current
+     * counts -- pulse_relay_forwarded / _expired / _dropped
+     * (no _total: that suffix is the pulse_member_relay_*_total
+     * labelled counters below and the global
+     * pulse_indirect_*_total scalars above), le
+     * 0/10/100/1000/10000/+Inf on one decade scale (same
+     * bounds as pulse_indirect_requested and siblings), _sum
+     * the counts summed across the counted members, _count
+     * the members counted (every non-self member, never
+     * relayed about at 0, DEAD until GC), so a scraper can
+     * alert on the share of the cluster shedding relay load
+     * -- climbing dropped while at <=0 forwarded -- without
+     * aggregating every member series. Always emitted, all
+     * zeros when the table holds only self; raw buckets are
+     * successive differences, matching JSON/METRICS. Snapshot
+     * at scrape time of the lifetime counts: each shape only
+     * walks right until a member is GC'd or a new one joins
+     * at the left. */
+    {
+        static const int64_t bounds[] =
+            PULSE_RELAY_COUNT_HIST_BOUNDS;
+        int64_t raw[PULSE_RELAY_COUNT_HIST_KINDS]
+                   [PULSE_RELAY_COUNT_HIST_BUCKETS];
+        int64_t sums[PULSE_RELAY_COUNT_HIST_KINDS] = {0};
+        int n = member_relay_count_hist(&t, hooks->self_id,
+                                        raw, sums);
+        const struct {
+            const char *name;
+            const char *help;
+        } kinds[PULSE_RELAY_COUNT_HIST_KINDS] = {
+            {"pulse_relay_forwarded",
+             "Lifetime relayed probes forwarded per member as "
+             "target across the cluster."},
+            {"pulse_relay_expired",
+             "Lifetime relayed probes expired unanswered per "
+             "member across the cluster."},
+            {"pulse_relay_dropped",
+             "Lifetime PING_REQs dropped, relay table full, "
+             "per member across the cluster."},
+        };
+        for (int k = 0; k < PULSE_RELAY_COUNT_HIST_KINDS; k++) {
+            ok &= prom_add(&buf, &cap, &used,
+                "# HELP %s %s\n# TYPE %s histogram\n",
+                kinds[k].name, kinds[k].help, kinds[k].name) == 0;
+            int64_t cum = 0;
+            for (int b = 0; b < PULSE_RELAY_COUNT_HIST_NBOUNDS;
+                 b++) {
+                cum += raw[k][b];
+                ok &= prom_add(&buf, &cap, &used,
+                    "%s_bucket{le=\"%lld\"} %lld\n",
+                    kinds[k].name, (long long)bounds[b],
+                    (long long)cum) == 0;
+            }
+            cum += raw[k][PULSE_RELAY_COUNT_HIST_NBOUNDS];
+            ok &= prom_add(&buf, &cap, &used,
+                "%s_bucket{le=\"+Inf\"} %lld\n"
+                "%s_sum %lld\n"
+                "%s_count %d\n",
+                kinds[k].name, (long long)cum,
+                kinds[k].name, (long long)sums[k],
+                kinds[k].name, n) == 0;
         }
     }
     /* Per-member relay counters (1.12.0): the relay-side ledger

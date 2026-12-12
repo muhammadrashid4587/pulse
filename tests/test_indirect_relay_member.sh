@@ -21,6 +21,10 @@
 #     has no RELAY line.
 #  3. JSON's member fields and the PROMETHEUS labelled counters
 #     agree with the METRICS line the same way.
+#  4. Cluster relay-counts histograms (1.42.0): the one
+#     non-self member buckets at <=0 forwarded and above 0
+#     dropped on JSON (relay_*_hist), METRICS (RELAY*HIST)
+#     and PROMETHEUS (pulse_relay_* histograms).
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -134,6 +138,38 @@ if [ -n "$J_DROP" ] && [ "$J_DROP" -ge "$DROP" ] && \
     note ok "per-member relay dropped agrees across surfaces: METRICS $DROP, JSON $J_DROP, PROMETHEUS $P_DROP"
 else
     note fail "per-member relay counters across surfaces (METRICS expired $EXP dropped $DROP, JSON expired ${J_EXP:-?} dropped ${J_DROP:-?}, PROMETHEUS dropped ${P_DROP:-?})"
+fi
+
+# Cluster relay-counts histograms (1.42.0): one non-self
+# member, never forwarded, dropped climbing -- forwarded
+# shape sits at <=0, dropped above 0, members 1 everywhere
+# (expired may still be draining, so only its shape sum is
+# checked).
+RH_JSON="$(ctl 18946 JSON | sed -n '1p' | python3 -c "
+import json, sys
+m = json.load(sys.stdin)['metrics']
+out = []
+for k in ('relay_forwarded_hist', 'relay_expired_hist',
+          'relay_dropped_hist'):
+    g = m[k]
+    out.append('%d %d %d' % (g['members'], sum(g['hist']), g['hist'][0]))
+print(' '.join(out))
+")"
+RH_METRICS="$(ctl 18946 METRICS | grep -E '^RELAY(FORWARDED|EXPIRED|DROPPED)HIST ' | tr '\n' ' ')"
+RH_PROM="$(ctl 18946 PROMETHEUS)"
+case "$RH_JSON" in
+    "1 1 1 1 1 "*" 1 1 0") RH_JSON_OK=1 ;;
+    *) RH_JSON_OK=0 ;;
+esac
+if [ "$RH_JSON_OK" -eq 1 ] \
+   && echo "$RH_METRICS" | grep -Eq '^RELAYFORWARDEDHIST \[1(,[0-9]+){5}\] 1 RELAYEXPIREDHIST \[[0-9]+(,[0-9]+){5}\] 1 RELAYDROPPEDHIST \[0(,[0-9]+){5}\] 1 $' \
+   && printf '%s\n' "$RH_PROM" | grep -q '^# TYPE pulse_relay_forwarded histogram$' \
+   && printf '%s\n' "$RH_PROM" | grep -q '^pulse_relay_forwarded_bucket{le="0"} 1$' \
+   && printf '%s\n' "$RH_PROM" | grep -q '^pulse_relay_dropped_bucket{le="0"} 0$' \
+   && printf '%s\n' "$RH_PROM" | grep -q '^pulse_relay_dropped_count 1$'; then
+    note ok "cluster relay-counts histograms count the shed target on all surfaces ($RH_METRICS)"
+else
+    note fail "cluster relay-counts histograms (json '$RH_JSON', metrics '$RH_METRICS')"
 fi
 
 echo "test_indirect_relay_member: $PASS passed, $FAIL failed"

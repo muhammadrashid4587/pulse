@@ -1271,6 +1271,60 @@ int main(void) {
               raw[3][5] == 0 && sums[0] == 0 && sums[3] == 0);
     }
 
+    /* Cluster relay-counts histograms (1.42.0): lifetime
+     * forwarded / expired / dropped counts bucketed on the
+     * decade 0/10/100/1000/10000 scale, all three shapes on
+     * one scale. Forwarded 0/10/100/1000/10000/10001/5 gives
+     * [1,2,1,1,1,1] (bound in its own bucket, never-relayed-
+     * about counted at 0); expired the mirror gives
+     * [2,1,1,1,1,1]; dropped 0/0/0/0/0/0/11 gives
+     * [6,0,1,0,0,0] -- the shapes read against each other, so
+     * a peer climbing dropped while at <=0 forwarded, or
+     * expired alone, is visible. Self (even with huge counts)
+     * excluded; SUSPECT and DEAD members keep theirs. */
+    {
+        member_table_t trc;
+        member_table_init(&trc);
+        static const int64_t forwarded[] =
+            {0, 10, 100, 1000, 10000, 10001, 5};
+        static const int64_t expired[] =
+            {10001, 10000, 1000, 100, 10, 0, 0};
+        member_t *self = member_add(&trc, "127.0.0.1:17880", &a4, 1);
+        self->relay_forwarded = 999999;
+        self->relay_expired = 999999;
+        self->relay_dropped = 999999;
+        for (int i = 0; i < 7; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17890 + i);
+            member_t *mm = member_add(&trc, id, &a4, 1);
+            mm->relay_forwarded = forwarded[i];
+            mm->relay_expired = expired[i];
+            mm->relay_dropped = (i == 6) ? 11 : 0;
+            if (i == 5) mm->state = MEMBER_SUSPECT;
+            if (i == 6) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_RELAY_COUNT_HIST_KINDS]
+                   [PULSE_RELAY_COUNT_HIST_BUCKETS];
+        int64_t sums[PULSE_RELAY_COUNT_HIST_KINDS] = {-1, -1, -1};
+        int n = member_relay_count_hist(&trc, "127.0.0.1:17880",
+                                        raw, sums);
+        CHECK(n == 7);
+        CHECK(raw[0][0] == 1 && raw[0][1] == 2 && raw[0][2] == 1 &&
+              raw[0][3] == 1 && raw[0][4] == 1 && raw[0][5] == 1);
+        CHECK(raw[1][0] == 2 && raw[1][1] == 1 && raw[1][2] == 1 &&
+              raw[1][3] == 1 && raw[1][4] == 1 && raw[1][5] == 1);
+        CHECK(raw[2][0] == 6 && raw[2][1] == 0 && raw[2][2] == 1 &&
+              raw[2][3] == 0 && raw[2][5] == 0);
+        CHECK(sums[0] == 21116 && sums[1] == 21111 &&
+              sums[2] == 11);
+        CHECK(member_relay_count_hist(&trc, "127.0.0.1:17880",
+                                      raw, NULL) == 7);
+        sums[0] = sums[1] = sums[2] = -1;
+        CHECK(member_relay_count_hist(NULL, NULL, raw, sums) == 0);
+        CHECK(raw[0][0] == 0 && raw[0][5] == 0 && raw[2][0] == 0 &&
+              raw[2][5] == 0 && sums[0] == 0 && sums[2] == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

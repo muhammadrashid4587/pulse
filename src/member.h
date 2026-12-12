@@ -131,6 +131,27 @@
 #define PULSE_INDIRECT_COUNT_HIST_BUCKETS 6
 #define PULSE_INDIRECT_COUNT_HIST_KINDS 4
 
+/* Cluster relay-counts histograms (1.42.0): bucket bounds for
+ * the distributions of current per-member lifetime relay
+ * counts -- forwarded, expired and dropped (the 1.12.0
+ * relay-side ledger) separately on one scale. Same decade
+ * bounds as the indirect counts above, so requester-side
+ * escalation volume and relay-side load read on one scale:
+ * <=0 (nobody asked this node to relay about the peer / none
+ * resolved that way), (0,10], (10,100], (100,1000],
+ * (1000,10000], >10000. 0 is a real value here (the counts
+ * are always numbers), so quiet members are counted, not
+ * excluded; reading the three shapes against each other is
+ * the point -- a peer climbing dropped while sitting at <=0
+ * forwarded is the shed-load case, and one climbing expired
+ * alone is a target that never answers its relayed probes.
+ * Forwarded plus expired plus dropped is every PING_REQ
+ * about the peer that resolved here. */
+#define PULSE_RELAY_COUNT_HIST_BOUNDS { 0, 10, 100, 1000, 10000 }
+#define PULSE_RELAY_COUNT_HIST_NBOUNDS 5
+#define PULSE_RELAY_COUNT_HIST_BUCKETS 6
+#define PULSE_RELAY_COUNT_HIST_KINDS 3
+
 /* Per-member refute-latency histogram (1.27.0): same five buckets
  * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
  * Bounds duplicated here because member.h cannot include metrics.h. */
@@ -1079,6 +1100,34 @@ int member_indirect_count_hist(
     const member_table_t *t, const char *self_id,
     int64_t raw[PULSE_INDIRECT_COUNT_HIST_KINDS]
                [PULSE_INDIRECT_COUNT_HIST_BUCKETS],
+    int64_t *sums);
+/* Cluster relay-counts histograms (1.42.0): the distributions
+ * of the current per-member lifetime relay counts
+ * (relay_forwarded / relay_expired / relay_dropped, in that
+ * ledger order in raw/sums) across the table -- one sample
+ * per non-self member in each of the three shapes, members
+ * nobody asked this node to relay about included at 0 (the
+ * counts are always numbers, so 0 is a real reading; a peer
+ * climbing dropped while at <=0 forwarded is shedding relay
+ * load, and one climbing expired alone never answers its
+ * relayed probes, which is exactly the asymmetry the three
+ * shapes exist to show; SUSPECT and DEAD members keep their
+ * counts until GC, like the RELAY line and the
+ * pulse_member_relay_*_total counters; self excluded, since
+ * a node is never asked to relay about itself) -- as raw
+ * counts in PULSE_RELAY_COUNT_HIST_BOUNDS buckets (<=0,
+ * (0,10], (10,100], (100,1000], (1000,10000], >10000), a
+ * count exactly at a bound in that bound's bucket (the
+ * Prometheus le rule). Snapshot of the lifetime counts: each
+ * shape only walks right until a member is GC'd or a new one
+ * joins at the left. Every bucket array sums to the returned
+ * member count, and sums (when non-NULL) holds the counts
+ * summed across those members per kind for the PROMETHEUS
+ * _sums. 0 and all-zero raw for a NULL table. */
+int member_relay_count_hist(
+    const member_table_t *t, const char *self_id,
+    int64_t raw[PULSE_RELAY_COUNT_HIST_KINDS]
+               [PULSE_RELAY_COUNT_HIST_BUCKETS],
     int64_t *sums);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within

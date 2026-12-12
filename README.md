@@ -460,6 +460,38 @@ building block, not a production service mesh.
   joins at the left. Cluster-level, so no per-member
   `SNAPSHOT`/`EVENT` field. See "Cluster
   indirect-probe-counts histograms" below.
+- Cluster relay-counts histograms (1.42.0): the current
+  per-member lifetime relay counts, forwarded / expired /
+  dropped separately on one decade scale, as three cluster
+  distributions — raw six-bucket counts (<=0, (0,10],
+  (10,100], (100,1000], (1000,10000], >10000, the same
+  bounds as the indirect-counts histograms so requester-side
+  escalation volume and relay-side load read on one scale; a
+  count exactly at a bound in that bound's bucket; each shape
+  summing to every non-self member, never-relayed-about
+  counted at 0 since the counts are always numbers, so a
+  peer climbing dropped while sitting at <=0 forwarded is
+  shedding relay load, and one climbing expired alone never
+  answers its relayed probes; forwarded plus expired plus
+  dropped is every PING_REQ about the peer that resolved
+  here; SUSPECT/DEAD keeping their counts until GC, self
+  excluded) as `metrics.relay_forwarded_hist` /
+  `relay_expired_hist` / `relay_dropped_hist`
+  (`{"members":N,"hist":[...]}`, `_hist` keys matching the
+  `indirect_*_hist` shape) in `JSON` (after
+  `indirect_relayless_hist`, before `rtt_mean_ms`), one
+  `RELAYFORWARDEDHIST [a,b,c,d,e,f] <members>` line and its
+  `EXPIRED` / `DROPPED` siblings after the `RELAY` lines in
+  `METRICS`, and the cumulative `pulse_relay_forwarded` /
+  `pulse_relay_expired` / `pulse_relay_dropped` histograms
+  (`_sum`/`_count`, no `_total` — that suffix is the
+  per-member and global scalar counters) in `PROMETHEUS`.
+  Always present (all zeros, 0 members, when the table holds
+  only self), a snapshot of the lifetime counts, so each
+  shape only walks right until a member is GC'd or a new one
+  joins at the left. Cluster-level, so no per-member
+  `SNAPSHOT`/`EVENT` field. See "Cluster relay-counts
+  histograms" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -4167,6 +4199,56 @@ whole distribution onto each member's event would
 duplicate it; the per-member frozen indirect counts
 already ride there.
 
+## Cluster relay-counts histograms
+
+Since 1.42.0 the per-member lifetime relay counts —
+`relay_forwarded` / `relay_expired` / `relay_dropped` per
+member in `JSON`, the `RELAY` lines in `METRICS`, the
+`pulse_member_relay_*_total` counters in `PROMETHEUS` — also
+ride as three cluster-wide distributions, one per count on
+one scale, so "how much of the cluster is shedding relay
+load, and how much never answers its relayed probes" is one
+read instead of bucketing every member client-side. One
+sample per non-self member in each shape, members nobody
+asked this node to relay about included at 0: the counts
+are always numbers, never null, so 0 is a real reading —
+and reading the three shapes against each other is the
+point, since a peer climbing dropped while sitting at <=0
+forwarded is the shed-load case, and one climbing expired
+alone is a target that never answers, which no single shape
+says. Forwarded plus expired plus dropped is every
+`PING_REQ` about the peer that resolved here. `SUSPECT`/
+`DEAD` members keep their counts until GC, like the `RELAY`
+line; self is excluded, since a node is never asked to relay
+about itself. Six buckets on a decade scale: <=0, (0,10],
+(10,100], (100,1000], (1000,10000], >10000 — the same
+bounds as the indirect-counts histograms (1.41.0), so
+requester-side escalation volume and relay-side load read
+on one scale. A count exactly at a bound lands in that
+bound's bucket, the Prometheus `le` rule. `JSON` reports
+them in the metrics object as `relay_forwarded_hist` /
+`relay_expired_hist` / `relay_dropped_hist`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts each
+summing to `members`, after `indirect_relayless_hist`,
+before `rtt_mean_ms`); `METRICS` carries one
+`RELAYFORWARDEDHIST [a,b,c,d,e,f] <members>` line and its
+`RELAYEXPIREDHIST` / `RELAYDROPPEDHIST` siblings after the
+`RELAY` lines, same raw counts; `PROMETHEUS` carries the
+cumulative `pulse_relay_forwarded` / `pulse_relay_expired` /
+`pulse_relay_dropped` histograms (`le="0"` … `le="10000"`,
+`le="+Inf"`, `_sum` the counts summed across the counted
+members, `_count` the members counted; no `_total` suffix,
+which stays the scalar counters), so each raw count is the
+difference of successive cumulative counts. Always present
+on all three — all zeros with 0 members when the table
+holds only self. It is a snapshot of the lifetime counts at
+read/scrape time: each shape only walks right as relaying
+accumulates, until a member is GC'd or a new one joins at
+the left. Cluster-level, so it carries no per-member
+`WATCH` `SNAPSHOT`/`EVENT` field — freezing the whole
+distribution onto each member's event would duplicate it;
+the per-member frozen relay counts already ride there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6864,3 +6946,4 @@ Done in 0.50.0.
 - ~~Cluster traffic-totals histograms: per-member lifetime gossip traffic totals rode on every surface but the cluster shape (how much of the cluster we actually talk to, and how much never answers) needed client-side bucketing of every member, and the flap histograms (1.37.0-1.38.0) had no traffic-side sibling; current sent and received totals across every non-self member (never-exchanged counted at 0 since the totals are always numbers, so a peer probed but never heard from climbs the sent shape while sitting at <=0 received, SUSPECT/DEAD until GC, self excluded) now bucket raw separately on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (bound in its own bucket, each shape summing to members) as `metrics.traffic_sent` / `metrics.traffic_recv` in `JSON`, `TRAFFICSENTHIST` / `TRAFFICRECVHIST` in `METRICS`, and cumulative `pulse_traffic_sent` / `pulse_traffic_recv` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime totals, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_traffic_counters.sh`; 1.39.0.~~ Done in 1.39.0.
 - ~~Cluster probe-counts histograms: per-member lifetime direct-probe counts rode on every surface but the cluster shape (how much of the cluster we actually probe, and how much never answers) needed client-side bucketing of every member, and the traffic-totals histograms (1.39.0) had no probe-side sibling; current sent and answered counts across every non-self member (never-probed counted at 0 since the counts are always numbers, so a peer probed but never answering climbs the sent shape while sitting at <=0 answered and answered never sits right of sent for the same member, SUSPECT/DEAD until GC, self excluded) now bucket raw separately on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (same bounds as the traffic totals, bound in its own bucket, each shape summing to members) as `metrics.probes_sent` / `metrics.probes_answered` in `JSON`, `PROBESSENTHIST` / `PROBESANSWEREDHIST` in `METRICS`, and cumulative `pulse_probes_sent` / `pulse_probes_answered` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_probe_counts.sh`; 1.40.0.~~ Done in 1.40.0.
 - ~~Cluster indirect-probe-counts histograms: per-member lifetime indirect-probe counts rode on every surface but the cluster shape (how much of the cluster keeps needing relays, how much answers after escalation, and how much only ever expires with nobody to ask) needed client-side bucketing of every member, and the probe-counts histograms (1.40.0) had no escalation-side sibling; current requested / answered / unanswered / relayless counts across every non-self member (never-escalated-about counted at 0 since the counts are always numbers, so a peer escalated about but never answering climbs the requested shape while sitting at <=0 answered and a relay-less-only peer climbs relayless alone, requested counting PING_REQs sent while the other three count resolved escalations, SUSPECT/DEAD until GC, self excluded) now bucket raw separately on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (same bounds as the probe counts, bound in its own bucket, each shape summing to members) as `metrics.indirect_requested_hist` / `indirect_answered_hist` / `indirect_unanswered_hist` / `indirect_relayless_hist` in `JSON` (`_hist` keys, since the plain `indirect_*` keys are the global scalars), `INDIRECTREQUESTEDHIST` / `INDIRECTANSWEREDHIST` / `INDIRECTUNANSWEREDHIST` / `INDIRECTRELAYLESSHIST` in `METRICS`, and cumulative `pulse_indirect_requested` / `pulse_indirect_answered` / `pulse_indirect_unanswered` / `pulse_indirect_relayless` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_indirect_member.sh`; 1.41.0.~~ Done in 1.41.0.
+- ~~Cluster relay-counts histograms: per-member lifetime relay counts rode on every surface but the cluster shape (how much of the cluster is shedding relay load, and how much never answers its relayed probes) needed client-side bucketing of every member, and the indirect-probe-counts histograms (1.41.0) had no relay-side sibling; current forwarded / expired / dropped counts across every non-self member (never-relayed-about counted at 0 since the counts are always numbers, so a peer climbing dropped while sitting at <=0 forwarded is shedding relay load and one climbing expired alone never answers, forwarded plus expired plus dropped every PING_REQ about the peer that resolved here, SUSPECT/DEAD until GC, self excluded) now bucket raw separately on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (same bounds as the indirect counts, bound in its own bucket, each shape summing to members) as `metrics.relay_forwarded_hist` / `relay_expired_hist` / `relay_dropped_hist` in `JSON`, `RELAYFORWARDEDHIST` / `RELAYEXPIREDHIST` / `RELAYDROPPEDHIST` in `METRICS`, and cumulative `pulse_relay_forwarded` / `pulse_relay_expired` / `pulse_relay_dropped` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_indirect_relay_member.sh`; 1.42.0.~~ Done in 1.42.0.

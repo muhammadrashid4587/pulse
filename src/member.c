@@ -1059,6 +1059,38 @@ int member_indirect_count_hist(
     return n;
 }
 
+int member_relay_count_hist(
+    const member_table_t *t, const char *self_id,
+    int64_t raw[PULSE_RELAY_COUNT_HIST_KINDS]
+               [PULSE_RELAY_COUNT_HIST_BUCKETS],
+    int64_t *sums) {
+    static const int64_t bounds[] = PULSE_RELAY_COUNT_HIST_BOUNDS;
+    for (int k = 0; k < PULSE_RELAY_COUNT_HIST_KINDS; k++) {
+        for (int b = 0; b < PULSE_RELAY_COUNT_HIST_BUCKETS; b++)
+            raw[k][b] = 0;
+        if (sums) sums[k] = 0;
+    }
+    if (!t) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        const member_t *mem = &t->members[i];
+        if (self_id && strcmp(mem->id, self_id) == 0) continue;
+        const int64_t counts[PULSE_RELAY_COUNT_HIST_KINDS] = {
+            mem->relay_forwarded, mem->relay_expired,
+            mem->relay_dropped};
+        for (int k = 0; k < PULSE_RELAY_COUNT_HIST_KINDS; k++) {
+            int b = 0;
+            while (b < PULSE_RELAY_COUNT_HIST_NBOUNDS &&
+                   counts[k] > bounds[b])
+                b++;
+            raw[k][b]++;
+            if (sums) sums[k] += counts[k];
+        }
+        n++;
+    }
+    return n;
+}
+
 void member_rtt_hist(const member_t *m, int *counts, int64_t *sum,
                      int *count) {
     for (int b = 0; b <= PULSE_MEMBER_RTT_HIST_NBOUNDS; b++)
