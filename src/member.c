@@ -943,6 +943,27 @@ int member_flap_count_hist(const member_table_t *t,
     return n;
 }
 
+int member_flaps_10m_hist(const member_table_t *t,
+                          const char *self_id, int64_t now,
+                          int64_t *raw, int64_t *sum) {
+    static const int64_t bounds[] = PULSE_FLAPS_10M_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_FLAPS_10M_HIST_BUCKETS; b++) raw[b] = 0;
+    if (sum) *sum = 0;
+    if (!t) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        const member_t *mem = &t->members[i];
+        if (self_id && strcmp(mem->id, self_id) == 0) continue;
+        int64_t count = member_flaps_recent(mem, now);
+        int b = 0;
+        while (b < PULSE_FLAPS_10M_HIST_NBOUNDS && count > bounds[b]) b++;
+        raw[b]++;
+        n++;
+        if (sum) *sum += count;
+    }
+    return n;
+}
+
 void member_rtt_hist(const member_t *m, int *counts, int64_t *sum,
                      int *count) {
     for (int b = 0; b <= PULSE_MEMBER_RTT_HIST_NBOUNDS; b++)

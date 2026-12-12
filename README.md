@@ -347,6 +347,32 @@ building block, not a production service mesh.
   series client-side. Cluster-level, so no per-member
   `SNAPSHOT`/`EVENT` field. See "Cluster flap-count
   histogram" below.
+- Cluster flaps-10m histogram (1.38.0): the current
+  per-member recent flap counts (cycles completed in the
+  last 10 minutes) as one cluster distribution — raw
+  six-bucket counts (<=0, (0,1], (1,3], (3,5], (5,10],
+  >10, the same bounds as the lifetime flap-count
+  histogram so the two shapes read on one scale and a
+  member's recent bucket never sits right of its lifetime
+  bucket; a count exactly at a bound in that bound's
+  bucket; buckets summing to every non-self member, quiet
+  counted at 0 since `flaps_10m` is always a number, and
+  flaps aged out of the window back at 0; SUSPECT/DEAD
+  keeping their recent count until GC or the window slides
+  past, self excluded) as `metrics.flaps_10m`
+  (`{"members":N,"hist":[...]}`) in `JSON` (after
+  `flap_count`, before `rtt_mean_ms`), one
+  `FLAPS10MHIST [a,b,c,d,e,f] <members>` line after the
+  `FLAPHIST` line in `METRICS`, and the cumulative
+  `pulse_flaps_10m` histogram (`_sum`/`_count`) in
+  `PROMETHEUS`. Always present (all zeros, 0 members,
+  when the table holds only self), a snapshot of the
+  recent window rather than the lifetime counts, so a
+  cluster flapping right now walks right and settles back
+  left as the window slides without bucketing every member
+  series client-side. Cluster-level, so no per-member
+  `SNAPSHOT`/`EVENT` field. See "Cluster flaps-10m
+  histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3855,6 +3881,50 @@ Cluster-level, so it carries no per-member `WATCH`
 onto each member's event would duplicate it; the per-member
 frozen `flap_count` already rides there.
 
+## Cluster flaps-10m histogram
+
+Since 1.38.0 the per-member recent flap counts —
+`flaps_10m` per member in `JSON`, the recent field of the
+`FLAP` lines in `METRICS`, `pulse_member_flaps_10m` gauges
+in `PROMETHEUS` — also ride as one cluster-wide
+distribution, so "how much of the cluster is flapping
+right now" is one read instead of bucketing every member
+client-side. One sample per non-self member, quiet members
+included at 0: `flaps_10m` is always a number, never null,
+so 0 is a real reading, and a member whose flaps all aged
+out of the 10-minute window reads 0 here while its
+lifetime count stays right in the flap-count histogram —
+that difference is exactly chronic instability versus
+flapping right now. `SUSPECT`/`DEAD` members keep their
+recent count until GC or until the window slides past it,
+like the `FLAP` line; self is excluded, since a node never
+suspects itself and would only inflate the quiet bucket.
+Six buckets: <=0, (0,1], (1,3], (3,5], (5,10], >10 — the
+same bounds as the lifetime flap-count histogram (1.37.0),
+so the two shapes read on one scale; the recent count
+saturates at the 16-slot ring, so >10 is reachable but
+capped. A count exactly at a bound lands in that bound's
+bucket, the Prometheus `le` rule. `JSON` reports it in the
+metrics object as `flaps_10m`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts summing
+to `members`, after `flap_count`, before `rtt_mean_ms`);
+`METRICS` carries one `FLAPS10MHIST [a,b,c,d,e,f]
+<members>` line after the `FLAPHIST` line, same raw
+counts; `PROMETHEUS` carries the cumulative
+`pulse_flaps_10m` histogram (`le="0"` … `le="10"`,
+`le="+Inf"`, `_sum` the recent flaps summed across the
+counted members, `_count` the members counted), so each
+raw count is the difference of successive cumulative
+counts. Always present on all three — all zeros with 0
+members when the table holds only self. It is a snapshot
+of the recent window at read/scrape time, not the lifetime
+counts: members walk right as they flap and settle back
+left as their flaps age out. Cluster-level, so it carries
+no per-member `WATCH` `SNAPSHOT`/`EVENT` field — freezing
+the whole distribution onto each member's event would
+duplicate it; the per-member frozen `flaps_10m` already
+rides there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6548,3 +6618,4 @@ Done in 0.50.0.
 - ~~Cluster phi histogram: per-member live phi rode on every surface but the cluster shape (how much of the cluster is close to suspicion right now) needed client-side bucketing of every member, and the age/rate histograms (1.31.0-1.34.0) had no phi-side sibling; current live phi across non-self members with heartbeat history (SUSPECT/DEAD until GC, self/never-heard excluded) now buckets raw into <=0.5, (0.5,1], (1,2], (2,4], (4,8], >8 (same bounds as the per-member sampled-history histogram 1.29.0, bound in its own bucket, summing to members) as `metrics.phi` in `JSON`, `CLUSTERPHIHIST` in `METRICS`, and cumulative `pulse_phi` in `PROMETHEUS`, always present all-zero/0 with phi mode off or before any heartbeat history, a snapshot of current phi not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_history_metrics.sh`; 1.35.0.~~ Done in 1.35.0.
 - ~~Cluster RTT-mean histogram: per-member mean RTTs rode on every surface but the cluster shape (how much of the cluster is answering slowly right now) needed client-side bucketing of every member, and the age/rate/phi histograms (1.31.0-1.35.0) had no latency-side sibling; current means across non-self members that have answered a probe (SUSPECT/DEAD until GC, self/never-answered excluded) now bucket raw into <=1, (1,5], (5,10], (10,50], (50,100], >100 ms (first four bounds on the probe-RTT sample scale, 100 the default ack timeout, bound in its own bucket, summing to members) as `metrics.rtt_mean_ms` in `JSON`, `RTTMEANHIST` in `METRICS`, and cumulative `pulse_rtt_mean_ms` in `PROMETHEUS`, always present all-zero/0 before any probe is answered, a snapshot of current means not the lifetime sample histogram, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_rtt_metrics.sh`; 1.36.0.~~ Done in 1.36.0.
 - ~~Cluster flap-count histogram: per-member lifetime flap counts rode on every surface but the cluster shape (how much of the cluster keeps flapping) needed client-side bucketing of every member, and the age/rate/phi/RTT-mean histograms (1.31.0-1.36.0) had no stability-side sibling; current lifetime counts across every non-self member (never-flapped counted at 0 since flap_count is always a number, SUSPECT/DEAD until GC, self excluded) now bucket raw into <=0, (0,1], (1,3], (3,5], (5,10], >10 (bound in its own bucket, summing to members) as `metrics.flap_count` in `JSON`, `FLAPHIST` in `METRICS`, and cumulative `pulse_flap_count` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of lifetime counts not the recent flaps_10m window, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_flap_counter.sh`; 1.37.0.~~ Done in 1.37.0.
+- ~~Cluster flaps-10m histogram: per-member recent flap counts rode on every surface but the cluster shape (how much of the cluster is flapping right now) needed client-side bucketing of every member, and the lifetime flap-count histogram (1.37.0) had no recent-window sibling to diff against; current recent counts across every non-self member (quiet counted at 0 since flaps_10m is always a number, flaps aged out of the window back at 0, SUSPECT/DEAD until GC or the window slides past, self excluded) now bucket raw into <=0, (0,1], (1,3], (3,5], (5,10], >10 (same bounds as the lifetime histogram, bound in its own bucket, summing to members) as `metrics.flaps_10m` in `JSON`, `FLAPS10MHIST` in `METRICS`, and cumulative `pulse_flaps_10m` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the recent window not the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_flap_counter.sh`; 1.38.0.~~ Done in 1.38.0.

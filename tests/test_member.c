@@ -1066,6 +1066,55 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
     }
 
+    /* Cluster flaps-10m histogram (1.38.0): current recent
+     * flap counts bucketed on the same 0/1/3/5/10. Recent
+     * counts 0/0/1/3/5/10/11 give [2,1,1,1,1,1] (bound in
+     * its own bucket, quiet counted at 0); one of the zeros
+     * flapped 20 minutes ago, so it reads 0 here while its
+     * lifetime count stays 4 -- the window, not the lifetime.
+     * Self (even with recent flaps) excluded; SUSPECT and
+     * DEAD members keep their recent count. */
+    {
+        member_table_t tf10;
+        member_table_init(&tf10);
+        const int64_t now = 100000000;
+        static const int recent[] = {0, 0, 1, 3, 5, 10, 11};
+        member_t *self = member_add(&tf10, "127.0.0.1:17580", &a4, 1);
+        self->flap_count = 99;
+        self->flap_hist_ms[0] = now - 1000;
+        self->flap_hist_count = 1;
+        for (int i = 0; i < 7; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17590 + i);
+            member_t *mm = member_add(&tf10, id, &a4, 1);
+            mm->flap_count = recent[i];
+            for (int j = 0; j < recent[i]; j++)
+                mm->flap_hist_ms[j] = now - 1000 - j;
+            mm->flap_hist_count = recent[i];
+            if (i == 1) { /* aged out: lifetime 4, recent 0 */
+                mm->flap_count = 4;
+                for (int j = 0; j < 4; j++)
+                    mm->flap_hist_ms[j] = now - 20 * 60 * 1000 - j;
+                mm->flap_hist_count = 4;
+            }
+            if (i == 5) mm->state = MEMBER_SUSPECT;
+            if (i == 6) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_FLAPS_10M_HIST_BUCKETS];
+        int64_t sum = -1;
+        int n = member_flaps_10m_hist(&tf10, "127.0.0.1:17580",
+                                      now, raw, &sum);
+        CHECK(n == 7);
+        CHECK(raw[0] == 2 && raw[1] == 1 && raw[2] == 1 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 30);
+        CHECK(member_flaps_10m_hist(&tf10, "127.0.0.1:17580",
+                                    now, raw, NULL) == 7);
+        sum = -1;
+        CHECK(member_flaps_10m_hist(NULL, NULL, now, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

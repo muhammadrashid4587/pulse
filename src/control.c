@@ -1370,10 +1370,42 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)raw[4], (long long)raw[5], n);
         if (send_all(fd, fhline) != 0) return;
     }
+    /* Cluster flaps-10m histogram (1.38.0): the current
+     * per-member recent flap counts (cycles completed in the
+     * last 10 minutes) as one distribution --
+     * "FLAPS10MHIST [a,b,c,d,e,f] <members>", raw six-bucket
+     * counts (<=0, (0,1], (1,3], (3,5], (5,10], >10, bound
+     * in its own bucket, same bounds as FLAPHIST so the two
+     * shapes read on one scale) summing to <members>, every
+     * non-self member counted -- quiet members at 0, since
+     * flaps_10m is always a number, and a member whose flaps
+     * aged out of the window back at 0 here while FLAPHIST
+     * keeps it right; SUSPECT/DEAD keeping their recent
+     * count until GC or the window slides past, self
+     * excluded -- after the FLAPHIST line. Always present,
+     * all zeros / 0 members when the table holds only self;
+     * a snapshot of the recent window, not the lifetime
+     * counts, so a cluster flapping right now walks right
+     * and settles back left as the window slides, without
+     * bucketing every member series client-side. Same raw
+     * counts JSON reports as metrics.flaps_10m and
+     * PROMETHEUS as cumulative pulse_flaps_10m. */
+    {
+        int64_t raw[PULSE_FLAPS_10M_HIST_BUCKETS];
+        int n = member_flaps_10m_hist(&t, hooks->self_id,
+                                      pulse_now_ms(), raw, NULL);
+        char f10line[128];
+        snprintf(f10line, sizeof f10line,
+                 "\nFLAPS10MHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, f10line) != 0) return;
+    }
     /* Flap-rate warning (0.76.0): the recent flap count JSON
      * reports as "flaps_10m", as one "FLAPRATE <id> <flaps>"
      * line per member that counts as flap-rate, after the
-     * FLAPHIST line, under the same rule as JSON's "flap_rate" — ALIVE,
+     * FLAPS10MHIST line, under the same rule as JSON's "flap_rate" — ALIVE,
      * with at least --flap-rate-threshold completed flap cycles
      * in the last 10 minutes — so a text-protocol consumer can
      * see how fast a flagged peer is flapping. A peer below the
@@ -2205,6 +2237,27 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)fc_raw[0], (long long)fc_raw[1],
              (long long)fc_raw[2], (long long)fc_raw[3],
              (long long)fc_raw[4], (long long)fc_raw[5]);
+    /* Cluster flaps-10m histogram (1.38.0): the per-member
+     * "flaps_10m" values as one distribution in the metrics
+     * object -- raw six-bucket counts (<=0, (0,1], (1,3],
+     * (3,5], (5,10], >10, same bounds as flap_count above)
+     * summing to "members", every non-self member counted
+     * (quiet at 0, flaps aged out of the window back at 0;
+     * SUSPECT/DEAD keep their recent count until GC or the
+     * window slides past; self excluded). Always present,
+     * all zeros with 0 members when the table holds only
+     * self; a snapshot of the recent window at now, not the
+     * lifetime counts. Same raw counts METRICS reports as
+     * FLAPS10MHIST and PROMETHEUS as cumulative
+     * pulse_flaps_10m. */
+    int64_t f10_raw[PULSE_FLAPS_10M_HIST_BUCKETS];
+    int f10_members = member_flaps_10m_hist(&t, hooks->self_id,
+                                            now, f10_raw, NULL);
+    char f10hist[96];
+    snprintf(f10hist, sizeof f10hist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)f10_raw[0], (long long)f10_raw[1],
+             (long long)f10_raw[2], (long long)f10_raw[3],
+             (long long)f10_raw[4], (long long)f10_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2411,6 +2464,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"probe_rtt_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"flap_count\":{\"members\":%d,\"hist\":[%s]},"
+        "\"flaps_10m\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2450,7 +2504,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
-        fc_members, fchist, rm_members, rmhist,
+        fc_members, fchist, f10_members, f10hist,
+        rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
         ls_members, lshist, lg_members, lghist,
@@ -4219,6 +4274,46 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_flap_count_bucket{le=\"+Inf\"} %lld\n"
             "pulse_flap_count_sum %lld\n"
             "pulse_flap_count_count %d\n",
+            (long long)cum, (long long)sum, n) == 0;
+    }
+    /* Cluster flaps-10m histogram (1.38.0): the per-member
+     * recent flap counts above as one cumulative histogram
+     * over current counts -- pulse_flaps_10m, le
+     * 0/1/3/5/10/+Inf (same bounds as pulse_flap_count, so
+     * the two shapes read on one scale), _sum the recent
+     * flaps summed across the counted members, _count the
+     * members counted (every non-self member, quiet at 0,
+     * DEAD until GC or the window slides past), so a scraper
+     * can alert on the share of the cluster flapping right
+     * now without aggregating every member series. Always
+     * emitted, all zeros when the table holds only self;
+     * raw buckets are successive differences, matching
+     * JSON/METRICS. Snapshot at scrape time of the recent
+     * window, not the lifetime counts: members settle back
+     * left as their flaps age out. */
+    {
+        static const int64_t bounds[] = PULSE_FLAPS_10M_HIST_BOUNDS;
+        int64_t raw[PULSE_FLAPS_10M_HIST_BUCKETS];
+        int64_t sum = 0;
+        int n = member_flaps_10m_hist(&t, hooks->self_id,
+                                      pulse_now_ms(), raw, &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_flaps_10m Flap cycles completed in "
+            "the last 10 minutes per member across the "
+            "cluster.\n"
+            "# TYPE pulse_flaps_10m histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_FLAPS_10M_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_flaps_10m_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_FLAPS_10M_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_flaps_10m_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_flaps_10m_sum %lld\n"
+            "pulse_flaps_10m_count %d\n",
             (long long)cum, (long long)sum, n) == 0;
     }
     /* Per-member indirect-probe counters (1.10.0): the global

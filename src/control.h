@@ -520,6 +520,27 @@
  *       when the table holds only self. Snapshot of the
  *       lifetime counts, not the recent flaps_10m window;
  *       cluster-level, no per-member SNAPSHOT/EVENT field.
+ *       Cluster flaps-10m histogram (1.38.0): the current
+ *       per-member recent flap counts (cycles completed in
+ *       the last 10 minutes) as one distribution -- raw six
+ *       buckets (<=0, (0,1], (1,3], (3,5], (5,10], >10,
+ *       bound in its own bucket, same bounds as the
+ *       flap-count histogram so the two shapes read on one
+ *       scale) summing to every non-self member (quiet
+ *       counted at 0, since flaps_10m is always a number,
+ *       and flaps aged out of the window back at 0;
+ *       SUSPECT/DEAD keep their recent count until GC or
+ *       the window slides past; self excluded) -- as a
+ *       "FLAPS10MHIST [a,b,c,d,e,f] <members>" line after
+ *       the FLAPHIST line in METRICS,
+ *       "flaps_10m":{"members":N,"hist":[...]} in the JSON
+ *       metrics object (after flap_count, before
+ *       rtt_mean_ms), and the cumulative pulse_flaps_10m
+ *       histogram (_sum/_count) in PROMETHEUS. Always
+ *       present, all zeros / 0 members when the table holds
+ *       only self. Snapshot of the recent window, not the
+ *       lifetime counts; cluster-level, no per-member
+ *       SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

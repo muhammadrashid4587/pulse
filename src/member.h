@@ -64,6 +64,20 @@
 #define PULSE_FLAP_COUNT_HIST_NBOUNDS 5
 #define PULSE_FLAP_COUNT_HIST_BUCKETS 6
 
+/* Cluster flaps-10m histogram (1.38.0): bucket bounds for the
+ * distribution of current per-member recent flap counts
+ * (flaps completed in the last 10 minutes). Same bounds as
+ * the lifetime flap-count histogram above, so the two shapes
+ * read on one scale and a member's recent bucket never sits
+ * right of its lifetime bucket: <=0 (quiet right now), (0,1],
+ * (1,3], (3,5], (5,10], >10 (the recent count saturates at
+ * the 16-slot ring, so >10 is reachable but capped). 0 is a
+ * real value here too (flaps_10m is always a number), so
+ * quiet members are counted, not excluded. */
+#define PULSE_FLAPS_10M_HIST_BOUNDS { 0, 1, 3, 5, 10 }
+#define PULSE_FLAPS_10M_HIST_NBOUNDS 5
+#define PULSE_FLAPS_10M_HIST_BUCKETS 6
+
 /* Per-member refute-latency histogram (1.27.0): same five buckets
  * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
  * Bounds duplicated here because member.h cannot include metrics.h. */
@@ -910,6 +924,28 @@ int member_rtt_mean_hist(const member_table_t *t,
 int member_flap_count_hist(const member_table_t *t,
                            const char *self_id, int64_t *raw,
                            int64_t *sum);
+/* Cluster flaps-10m histogram (1.38.0): the distribution of
+ * the current per-member recent flap counts (member_flaps_recent
+ * at now -- cycles completed inside the 10-minute window)
+ * across the table -- one sample per non-self member, quiet
+ * members included at 0 (flaps_10m is always a number, so 0
+ * is a real reading; a member whose flaps all aged out of
+ * the window reads 0 here while its lifetime flap_count
+ * stays right in member_flap_count_hist; SUSPECT and DEAD
+ * members keep their recent count until GC or until the
+ * window slides past it, like the FLAP line and the
+ * pulse_member_flaps_10m gauge; self excluded, since a node
+ * never suspects itself) -- as raw counts in
+ * PULSE_FLAPS_10M_HIST_BOUNDS buckets (<=0, (0,1], (1,3],
+ * (3,5], (5,10], >10), a count exactly at a bound in that
+ * bound's bucket (the Prometheus le rule). Snapshot of the
+ * recent window at now, not the lifetime counts: buckets
+ * sum to the returned member count, and *sum (when non-NULL)
+ * is the recent flaps summed across those members for the
+ * PROMETHEUS _sum. 0 and all-zero raw for a NULL table. */
+int member_flaps_10m_hist(const member_table_t *t,
+                          const char *self_id, int64_t now,
+                          int64_t *raw, int64_t *sum);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —
