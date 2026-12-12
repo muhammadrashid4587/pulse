@@ -2270,14 +2270,21 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
+        int nsushist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
         while (line) {
             if (strcmp(line, "END") == 0) break;
-            if (nseen < 2) {
+            if (nsushist < 1) {
+                /* Cluster suspect-age histogram (1.33.0): one
+                 * SUSPECTHIST line after the (absent) SUSPECT
+                 * lines, all zeros / 0 members -- nobody in the
+                 * canned table is SUSPECT. */
+                CHECK(strcmp(line, "SUSPECTHIST [0,0,0,0,0,0] 0") == 0);
+                nsushist++;
+            } else if (nseen < 2) {
                 char id[64], ms[32];
                 CHECK(sscanf(line, "LASTSEEN %63s %31s", id, ms) == 2);
                 CHECK(strcmp(id, want_seen_id[nseen]) == 0);
@@ -3429,6 +3436,14 @@ int main(void) {
         CHECK(strstr(preply, "pulse_last_seen_age_ms_bucket{le=\"30000\"} 2\n") != NULL);
         CHECK(strstr(preply, "pulse_last_seen_age_ms_bucket{le=\"+Inf\"} 2\n") != NULL);
         CHECK(strstr(preply, "pulse_last_seen_age_ms_count 2\n") != NULL);
+        /* Cluster suspect-age histogram (1.33.0): always
+         * emitted, all zeros / count 0 -- nobody SUSPECT. */
+        CHECK(strstr(preply, "# HELP pulse_suspect_age_ms ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_suspect_age_ms histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_suspect_age_ms_bucket{le=\"300\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_suspect_age_ms_bucket{le=\"+Inf\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_suspect_age_ms_sum 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_suspect_age_ms_count 0\n") != NULL);
         /* Time since last gossip per member (0.90.0): one
          * pulse_member_last_gossip_ms gauge sample per member
          * heard gossiping from — the seed peer and the
@@ -3620,6 +3635,9 @@ int main(void) {
      * [0,0,1,0,1,0] after probe_rate_history; self null. */
     CHECK(strstr(reply, "\"probe_rate_hist_buckets\":[0,0,1,0,1,0],\"flap_count\"") != NULL);
     CHECK(strstr(reply, "\"probe_rate_history\":null,\"probe_rate_hist_buckets\":null,") != NULL);
+    /* JSON cluster suspect-age histogram (1.33.0): members 0,
+     * all-zero hist, before last_seen_age_ms. */
+    CHECK(strstr(reply, "\"suspect_age_ms\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"last_seen_age_ms\"") != NULL);
     /* JSON cluster last-seen-age histogram (1.32.0): members 2
      * (self/never-heard excluded), buckets summing to 2, before
      * last_gossip_age_ms. */

@@ -957,6 +957,31 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, susline) != 0) return;
         }
     }
+    /* Cluster suspect-age histogram (1.33.0): the SUSPECT ages
+     * above as one distribution -- "SUSPECTHIST [a,b,c,d,e,f]
+     * <members>" after the SUSPECT lines, raw counts in <=50,
+     * (50,100], (100,200], (200,300], (300,1000], >1000 ms
+     * buckets (bound in its own bucket; finer than LASTSEENHIST
+     * because a suspicion normally lives under the 300 ms
+     * default suspect timeout), summing to <members>, the
+     * non-self SUSPECT members. Always present, all zeros with
+     * 0 members when nobody is suspected, like the global
+     * latency histograms: fresh suspicions pile left, ones
+     * nearing or past the timeout walk right, without the
+     * consumer bucketing every SUSPECT line itself. A snapshot
+     * of current ages, not a lifetime counter. */
+    {
+        int64_t raw[PULSE_SUSPECT_HIST_BUCKETS];
+        int n = member_suspect_age_hist(&t, hooks->self_id,
+                                        pulse_now_ms(), raw, NULL);
+        char histline[128];
+        snprintf(histline, sizeof histline,
+                 "\nSUSPECTHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, histline) != 0) return;
+    }
     /* Time since last contact per member (0.59.0): how long since
      * this node last heard from each member, in ms, as one
      * "LASTSEEN <id> <ms>" line per member heard from, after the
@@ -2047,6 +2072,23 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     metrics_suspect_dead_hist_json(&m, sdhist, sizeof sdhist);
     metrics_refute_hist_json(&m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(&m, prhist, sizeof prhist);
+    /* Cluster suspect-age histogram (1.33.0): the per-member
+     * "suspect_ms" ages as one distribution in the metrics
+     * object -- raw six-bucket counts (<=50, (50,100], (100,200],
+     * (200,300], (300,1000], >1000 ms) summing to "members", the
+     * non-self SUSPECT members (ALIVE/DEAD excluded). Always
+     * present, all zeros with 0 members when nobody is
+     * suspected; a snapshot of current ages, not a lifetime
+     * counter. Same raw counts METRICS reports as SUSPECTHIST
+     * and PROMETHEUS as cumulative pulse_suspect_age_ms. */
+    int64_t sa_raw[PULSE_SUSPECT_HIST_BUCKETS];
+    int sa_members = member_suspect_age_hist(
+        &t, hooks->self_id, now, sa_raw, NULL);
+    char sahist[96];
+    snprintf(sahist, sizeof sahist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)sa_raw[0], (long long)sa_raw[1],
+             (long long)sa_raw[2], (long long)sa_raw[3],
+             (long long)sa_raw[4], (long long)sa_raw[5]);
     /* Cluster last-seen-age histogram (1.32.0): the per-member
      * "last_seen_ms" ages as one distribution in the metrics
      * object -- raw six-bucket counts (<=100, (100,500],
@@ -2174,6 +2216,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"probe_rtt_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
+        "\"suspect_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_seen_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_gossip_age_ms\":{\"members\":%d,\"hist\":[%s]}},"
         "\"peer_file\":%s,"
@@ -2209,7 +2252,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
-        ls_members, lshist, lg_members, lghist,
+        sa_members, sahist, ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
         (unsigned long long)ws.sessions,
         (unsigned long long)ws.delivered,
@@ -3379,6 +3422,40 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         ok &= prom_add(&buf, &cap, &used,
             "pulse_member_suspect_ms{member=\"%s\"} %lld\n",
             t.members[i].id, (long long)age) == 0;
+    }
+    /* Cluster suspect-age histogram (1.33.0): the per-member
+     * gauges above as one cumulative histogram over current
+     * suspicion ages -- pulse_suspect_age_ms, le 50/100/200/300/
+     * 1000/+Inf, _sum the ages summed, _count the SUSPECT
+     * members counted (non-self), so a scraper can alert on the
+     * share of suspicions nearing/past the suspect timeout
+     * without aggregating every member series. Always emitted,
+     * all zeros when nobody is suspected; raw buckets are
+     * successive differences, matching JSON/METRICS. Snapshot
+     * at scrape time, not lifetime observations. */
+    {
+        static const int64_t bounds[] = PULSE_SUSPECT_HIST_BOUNDS;
+        int64_t raw[PULSE_SUSPECT_HIST_BUCKETS];
+        int64_t sum_ms = 0;
+        int n = member_suspect_age_hist(&t, hooks->self_id, now,
+                                        raw, &sum_ms);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_suspect_age_ms Current suspicion ages "
+            "across SUSPECT members, in ms.\n"
+            "# TYPE pulse_suspect_age_ms histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_SUSPECT_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_suspect_age_ms_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_SUSPECT_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_suspect_age_ms_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_suspect_age_ms_sum %lld\n"
+            "pulse_suspect_age_ms_count %d\n",
+            (long long)cum, (long long)sum_ms, n) == 0;
     }
     /* Time since last contact per member (0.59.0): how long since
      * this node last heard from each member, in ms — the same

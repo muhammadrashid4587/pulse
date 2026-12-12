@@ -1066,6 +1066,27 @@ int64_t member_suspect_age_ms(const member_t *m, int64_t now) {
     return now - m->state_since_ms;
 }
 
+int member_suspect_age_hist(const member_table_t *t,
+                            const char *self_id, int64_t now,
+                            int64_t *raw, int64_t *sum_ms) {
+    static const int64_t bounds[] = PULSE_SUSPECT_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_SUSPECT_HIST_BUCKETS; b++) raw[b] = 0;
+    if (sum_ms) *sum_ms = 0;
+    if (!t) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        if (self_id && strcmp(t->members[i].id, self_id) == 0) continue;
+        int64_t age = member_suspect_age_ms(&t->members[i], now);
+        if (age < 0) continue;
+        int b = 0;
+        while (b < PULSE_SUSPECT_HIST_NBOUNDS && age > bounds[b]) b++;
+        raw[b]++;
+        n++;
+        if (sum_ms) *sum_ms += age;
+    }
+    return n;
+}
+
 int64_t member_last_seen_age_ms(const member_t *m, int64_t now) {
     if (!m || m->last_seen_ms <= 0) return -1;
     return now - m->last_seen_ms;

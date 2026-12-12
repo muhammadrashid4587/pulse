@@ -871,6 +871,46 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum_ms == 0);
     }
 
+    /* Cluster suspect-age histogram (1.33.0): finer bounds
+     * (50/100/200/300/1000) than last-seen, over current
+     * suspicion ages. Self (even if SUSPECT), ALIVE and DEAD
+     * members excluded; boundary ages in the bound's bucket. */
+    {
+        member_table_t tsa;
+        member_table_init(&tsa);
+        int64_t base = now + 300000;
+        static const int64_t ages[] = {0, 50, 51, 100, 101,
+                                       200, 300, 1000, 1001, 5000};
+        member_t *self = member_add(&tsa, "127.0.0.1:17400", &a4, 1);
+        self->state = MEMBER_SUSPECT;
+        self->state_since_ms = base - 99999;
+        member_add(&tsa, "127.0.0.1:17401", &a4, 1); /* ALIVE */
+        member_t *dead = member_add(&tsa, "127.0.0.1:17402", &a4, 1);
+        dead->state = MEMBER_DEAD;
+        dead->state_since_ms = base - 99999;
+        for (int i = 0; i < 10; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17410 + i);
+            member_t *mm = member_add(&tsa, id, &a4, 1);
+            mm->state = MEMBER_SUSPECT;
+            mm->state_since_ms = base - ages[i];
+        }
+        int64_t raw[PULSE_SUSPECT_HIST_BUCKETS];
+        int64_t sum_ms = -1;
+        int n = member_suspect_age_hist(&tsa, "127.0.0.1:17400",
+                                       base, raw, &sum_ms);
+        CHECK(n == 10);
+        CHECK(raw[0] == 2 && raw[1] == 2 && raw[2] == 2 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 2);
+        CHECK(sum_ms == 7803);
+        CHECK(member_suspect_age_hist(&tsa, "127.0.0.1:17400",
+                                      base, raw, NULL) == 10);
+        sum_ms = -1;
+        CHECK(member_suspect_age_hist(NULL, NULL, base, raw,
+                                      &sum_ms) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum_ms == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

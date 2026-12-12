@@ -439,6 +439,21 @@
  *       all zeros / 0 members before any contact. A snapshot of
  *       current ages, not a lifetime counter; cluster-level, so
  *       no per-member SNAPSHOT/EVENT field.
+ *       Cluster suspect-age histogram (1.33.0): the current
+ *       per-member suspicion ages as one distribution -- raw
+ *       six buckets (<=50, (50,100], (100,200], (200,300],
+ *       (300,1000], >1000 ms, bound in its own bucket; finer
+ *       than the last-seen bounds because a suspicion normally
+ *       lives under the 300 ms default suspect timeout) summing
+ *       to the non-self SUSPECT members (ALIVE/DEAD excluded) --
+ *       as a "SUSPECTHIST [a,b,c,d,e,f] <members>" line after
+ *       the SUSPECT lines in METRICS,
+ *       "suspect_age_ms":{"members":N,"hist":[...]} in the JSON
+ *       metrics object (before last_seen_age_ms), and the
+ *       cumulative pulse_suspect_age_ms histogram (_sum/_count)
+ *       in PROMETHEUS. Always present, all zeros / 0 members
+ *       when nobody is suspected. Snapshot, not lifetime;
+ *       cluster-level, no per-member SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

@@ -973,6 +973,27 @@ void member_note_gossip(member_table_t *t, const char *id,
  * gossip it is the time since this node learned of it, not since
  * the detecting node suspected it. */
 int64_t member_suspect_age_ms(const member_t *m, int64_t now);
+/* Cluster suspect-age histogram (1.33.0): the distribution of the
+ * current suspicion ages across the table -- one sample per
+ * non-self SUSPECT member (ALIVE/DEAD excluded, like the SUSPECT
+ * line; self excluded even if somehow SUSPECT, never a fabricated
+ * zero) -- as raw counts in six buckets: <=50, (50,100], (100,200],
+ * (200,300], (300,1000], >1000 ms. The bounds are finer than the
+ * last-seen/last-gossip histograms because a suspicion normally
+ * lives under the 300 ms default suspect timeout: they show how
+ * many suspicions are fresh, how many are nearing that timeout,
+ * and how many have outlived it (a longer configured timeout, or
+ * phi mode); an age exactly at a bound lands in that bound's
+ * bucket (the Prometheus le rule). Snapshot of current ages, not
+ * a lifetime counter: buckets sum to the returned member count,
+ * *sum_ms (when non-NULL) is the sum of those ages for the
+ * PROMETHEUS _sum. 0 and all-zero raw for a NULL table. */
+#define PULSE_SUSPECT_HIST_NBOUNDS 5
+#define PULSE_SUSPECT_HIST_BOUNDS {50, 100, 200, 300, 1000}
+#define PULSE_SUSPECT_HIST_BUCKETS (PULSE_SUSPECT_HIST_NBOUNDS + 1)
+int member_suspect_age_hist(const member_table_t *t,
+                            const char *self_id, int64_t now,
+                            int64_t *raw, int64_t *sum_ms);
 /* How long since this node last heard from a member, in ms
  * (0.59.0): now minus the member's last_seen_ms — the last direct
  * contact (a probe ACK or a gossip message carrying the member).

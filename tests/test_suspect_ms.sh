@@ -175,6 +175,26 @@ else
     ctl 18931 PROMETHEUS
 fi
 
+# Cluster suspect-age histogram (1.33.0): while the peer is
+# SUSPECT, JSON metrics.suspect_age_ms counts exactly it,
+# METRICS SUSPECTHIST buckets sum to 1, PROMETHEUS
+# pulse_suspect_age_ms_count/+Inf read 1.
+SA_JSON="$(ctl 18931 JSON | sed -n '1p' | python3 -c "
+import json,sys
+g=json.load(sys.stdin)['metrics']['suspect_age_ms']
+print(g['members'], sum(g['hist']), len(g['hist']))")"
+SA_METRICS="$(ctl 18931 METRICS | grep '^SUSPECTHIST ' || true)"
+SA_PROM_COUNT="$(ctl 18931 PROMETHEUS | grep '^pulse_suspect_age_ms_count ' || true)"
+SA_PROM_INF="$(ctl 18931 PROMETHEUS | grep '^pulse_suspect_age_ms_bucket{le=\"+Inf\"} ' || true)"
+if [ "$SA_JSON" = "1 1 6" ] \
+   && echo "$SA_METRICS" | grep -Eq '^SUSPECTHIST \[[0-9]+(,[0-9]+){5}\] 1$' \
+   && [ "$SA_PROM_COUNT" = "pulse_suspect_age_ms_count 1" ] \
+   && [ "$SA_PROM_INF" = 'pulse_suspect_age_ms_bucket{le="+Inf"} 1' ]; then
+    note ok "cluster suspect-age histogram counts the one SUSPECT peer on all surfaces ($SA_METRICS)"
+else
+    note fail "cluster suspect-age histogram counts the one SUSPECT peer (json '$SA_JSON', metrics '$SA_METRICS', prom '$SA_PROM_COUNT' '$SA_PROM_INF')"
+fi
+
 # 3. Once the 10 s suspect timeout expires the peer goes DEAD: the
 # suspicion age disappears from all three surfaces.
 if wait_for "$TMP/n1.log" "DEAD 127.0.0.1:17932" 20; then
@@ -191,6 +211,21 @@ if [ "$DEAD_SUSPECT" = "null" ] && [ -z "$DEAD_METRICS" ] && [ -z "$DEAD_PROM" ]
     note ok "a DEAD peer reports suspect_ms null and has no SUSPECT line or gauge sample"
 else
     note fail "a DEAD peer reports suspect_ms null and has no SUSPECT line or gauge sample (json '$DEAD_SUSPECT', metrics '$DEAD_METRICS', prom '$DEAD_PROM')"
+fi
+
+# ...and the cluster histogram empties with it (always present,
+# all zeros / 0 members, never absent).
+SA_JSON="$(ctl 18931 JSON | sed -n '1p' | python3 -c "
+import json,sys
+g=json.load(sys.stdin)['metrics']['suspect_age_ms']
+print(g['members'], sum(g['hist']))")"
+SA_METRICS="$(ctl 18931 METRICS | grep '^SUSPECTHIST ' || true)"
+SA_PROM_COUNT="$(ctl 18931 PROMETHEUS | grep '^pulse_suspect_age_ms_count ' || true)"
+if [ "$SA_JSON" = "0 0" ] && [ "$SA_METRICS" = "SUSPECTHIST [0,0,0,0,0,0] 0" ] \
+   && [ "$SA_PROM_COUNT" = "pulse_suspect_age_ms_count 0" ]; then
+    note ok "cluster suspect-age histogram empties once the peer is DEAD"
+else
+    note fail "cluster suspect-age histogram empties once DEAD (json '$SA_JSON', metrics '$SA_METRICS', prom '$SA_PROM_COUNT')"
 fi
 
 echo "test_suspect_ms: $PASS passed, $FAIL failed"
