@@ -184,6 +184,24 @@ else
     note fail "a peer that never flapped reads flap_count 0 with no FLAP line (got $PEER_COUNT)"
 fi
 
+# Cluster flap-count histogram (1.37.0): the one never-flapped
+# peer is the only member counted (self excluded, 0 a real
+# reading) on all three surfaces.
+FH_LINE="$(ctl 18971 METRICS | grep '^FLAPHIST ' || true)"
+FH_JSON="$(ctl 18971 JSON | sed -n '1p' | python3 -c "
+import json, sys
+h = json.load(sys.stdin)['metrics']['flap_count']
+print('%d,%d,%d' % (h['members'], sum(h['hist']), h['hist'][0]))
+" 2>/dev/null)"
+FH_PROM="$(ctl 18971 PROMETHEUS | grep -F -e 'pulse_flap_count_bucket{le="0"} 1' -e 'pulse_flap_count_sum 0' -e 'pulse_flap_count_count 1' | tr '\n' ' ')"
+if [ "$FH_LINE" = "FLAPHIST [1,0,0,0,0,0] 1" ] \
+   && [ "$FH_JSON" = "1,1,1" ] \
+   && [ "$FH_PROM" = 'pulse_flap_count_bucket{le="0"} 1 pulse_flap_count_sum 0 pulse_flap_count_count 1 ' ]; then
+    note ok "cluster flap-count histogram counts the never-flapped peer at 0 on METRICS/JSON/PROMETHEUS"
+else
+    note fail "cluster flap-count histogram counts the never-flapped peer at 0 (metrics '$FH_LINE', json '$FH_JSON', prom '$FH_PROM')"
+fi
+
 # 2. Kill node 2 with SIGKILL — a crash, not a clean shutdown, so
 # it sends no graceful-leave announcement and node 1 has to detect
 # the death through probing: ALIVE -> SUSPECT -> DEAD is one
@@ -218,6 +236,24 @@ if [ "$PROM_COUNT1" = "1" ] && [ "$PROM_RECENT1" = "1" ]; then
     note ok "PROMETHEUS carries flap count 1 and flaps_10m 1 for the peer"
 else
     note fail "PROMETHEUS carries flap count 1 and flaps_10m 1 for the peer (got $PROM_COUNT1 / $PROM_RECENT1)"
+fi
+
+# Cluster flap-count histogram (1.37.0) after one flap: the
+# peer walks from the <=0 bucket to (0,1] on all three
+# surfaces, sum 1.
+FH1_LINE="$(ctl 18971 METRICS | grep '^FLAPHIST ' || true)"
+FH1_JSON="$(ctl 18971 JSON | sed -n '1p' | python3 -c "
+import json, sys
+h = json.load(sys.stdin)['metrics']['flap_count']
+print('%d,%s' % (h['members'], ','.join(str(x) for x in h['hist'])))
+" 2>/dev/null)"
+FH1_PROM="$(ctl 18971 PROMETHEUS | grep -F -e 'pulse_flap_count_bucket{le="0"} 0' -e 'pulse_flap_count_bucket{le="1"} 1' -e 'pulse_flap_count_sum 1' -e 'pulse_flap_count_count 1' | tr '\n' ' ')"
+if [ "$FH1_LINE" = "FLAPHIST [0,1,0,0,0,0] 1" ] \
+   && [ "$FH1_JSON" = "1,0,1,0,0,0,0" ] \
+   && [ "$FH1_PROM" = 'pulse_flap_count_bucket{le="0"} 0 pulse_flap_count_bucket{le="1"} 1 pulse_flap_count_sum 1 pulse_flap_count_count 1 ' ]; then
+    note ok "cluster flap-count histogram walks the peer to (0,1] after one flap on METRICS/JSON/PROMETHEUS"
+else
+    note fail "cluster flap-count histogram walks the peer to (0,1] after one flap (metrics '$FH1_LINE', json '$FH1_JSON', prom '$FH1_PROM')"
 fi
 
 # 3. Restart node 2 from the same data dir — a higher incarnation,

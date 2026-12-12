@@ -51,6 +51,19 @@
 #define PULSE_RTT_MEAN_HIST_NBOUNDS 5
 #define PULSE_RTT_MEAN_HIST_BUCKETS 6
 
+/* Cluster flap-count histogram (1.37.0): bucket bounds for the
+ * distribution of current per-member lifetime flap counts.
+ * Six buckets: <=0 (never flapped), (0,1] (once), (1,3],
+ * (3,5], (5,10], >10 (chronic) -- a count exactly at a bound
+ * lands in that bound's bucket, the Prometheus le rule the
+ * other cluster histograms use. Unlike the sampled/age
+ * histograms, 0 is a real value here (flap_count is always a
+ * number, never null), so never-flapped members are counted,
+ * not excluded. */
+#define PULSE_FLAP_COUNT_HIST_BOUNDS { 0, 1, 3, 5, 10 }
+#define PULSE_FLAP_COUNT_HIST_NBOUNDS 5
+#define PULSE_FLAP_COUNT_HIST_BUCKETS 6
+
 /* Per-member refute-latency histogram (1.27.0): same five buckets
  * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
  * Bounds duplicated here because member.h cannot include metrics.h. */
@@ -876,6 +889,27 @@ int member_phi_hist(const member_table_t *t, const char *self_id,
 int member_rtt_mean_hist(const member_table_t *t,
                          const char *self_id, int64_t *raw,
                          int64_t *sum);
+/* Cluster flap-count histogram (1.37.0): the distribution of
+ * the current per-member lifetime flap counts across the
+ * table -- one sample per non-self member, never-flapped
+ * members included at 0 (flap_count is always a number, so 0
+ * is a real reading, unlike the undefined ages/rates the
+ * other cluster histograms exclude; SUSPECT and DEAD members
+ * keep their count until GC, like the FLAP line and the
+ * pulse_member_flap_count_total counter; self excluded, since
+ * a node never suspects itself and would only inflate the
+ * never-flapped bucket) -- as raw counts in
+ * PULSE_FLAP_COUNT_HIST_BOUNDS buckets (<=0, (0,1], (1,3],
+ * (3,5], (5,10], >10), a count exactly at a bound in that
+ * bound's bucket (the Prometheus le rule). Snapshot of the
+ * current lifetime counts, not the recent flaps_10m window:
+ * buckets sum to the returned member count, and *sum (when
+ * non-NULL) is the lifetime flaps summed across those members
+ * for the PROMETHEUS _sum. 0 and all-zero raw for a NULL
+ * table. */
+int member_flap_count_hist(const member_table_t *t,
+                           const char *self_id, int64_t *raw,
+                           int64_t *sum);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —

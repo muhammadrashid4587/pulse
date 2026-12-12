@@ -1032,6 +1032,40 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
     }
 
+    /* Cluster flap-count histogram (1.37.0): current lifetime
+     * flap counts bucketed on 0/1/3/5/10. Counts 0/0/1/3/5/10/11
+     * give [2,1,1,1,1,1] (bound in its own bucket, never-flapped
+     * counted at 0). Self (even with flaps) excluded; SUSPECT
+     * and DEAD members keep their count. */
+    {
+        member_table_t tfc;
+        member_table_init(&tfc);
+        static const int counts[] = {0, 0, 1, 3, 5, 10, 11};
+        member_t *self = member_add(&tfc, "127.0.0.1:17480", &a4, 1);
+        self->flap_count = 99;
+        for (int i = 0; i < 7; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17490 + i);
+            member_t *mm = member_add(&tfc, id, &a4, 1);
+            mm->flap_count = counts[i];
+            if (i == 5) mm->state = MEMBER_SUSPECT;
+            if (i == 6) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_FLAP_COUNT_HIST_BUCKETS];
+        int64_t sum = -1;
+        int n = member_flap_count_hist(&tfc, "127.0.0.1:17480",
+                                       raw, &sum);
+        CHECK(n == 7);
+        CHECK(raw[0] == 2 && raw[1] == 1 && raw[2] == 1 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 30);
+        CHECK(member_flap_count_hist(&tfc, "127.0.0.1:17480",
+                                     raw, NULL) == 7);
+        sum = -1;
+        CHECK(member_flap_count_hist(NULL, NULL, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

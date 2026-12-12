@@ -504,6 +504,22 @@
  *       before any probe is answered. Snapshot of current
  *       means, not the lifetime sample histogram; cluster-
  *       level, no per-member SNAPSHOT/EVENT field.
+ *       Cluster flap-count histogram (1.37.0): the current
+ *       per-member lifetime flap counts as one distribution
+ *       -- raw six buckets (<=0, (0,1], (1,3], (3,5],
+ *       (5,10], >10, bound in its own bucket) summing to
+ *       every non-self member (never-flapped counted at 0,
+ *       since flap_count is always a number; SUSPECT/DEAD
+ *       keep their count until GC; self excluded) -- as a
+ *       "FLAPHIST [a,b,c,d,e,f] <members>" line after the
+ *       FLAP lines in METRICS,
+ *       "flap_count":{"members":N,"hist":[...]} in the JSON
+ *       metrics object (before rtt_mean_ms), and the
+ *       cumulative pulse_flap_count histogram (_sum/_count)
+ *       in PROMETHEUS. Always present, all zeros / 0 members
+ *       when the table holds only self. Snapshot of the
+ *       lifetime counts, not the recent flaps_10m window;
+ *       cluster-level, no per-member SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

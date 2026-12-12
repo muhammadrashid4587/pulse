@@ -2271,7 +2271,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
-        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0, nflaphist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2362,6 +2362,14 @@ int main(void) {
             } else if (nflap < 2) {
                 CHECK(strcmp(line, want_flap[nflap]) == 0);
                 nflap++;
+            } else if (nflaphist < 1) {
+                /* Cluster flap-count histogram (1.37.0): one
+                 * FLAPHIST line after the FLAP lines -- canned
+                 * counts 2 / DEAD 1 / never-flapped 0 bucket
+                 * [1,1,1,0,0,0], self excluded. */
+                CHECK(strcmp(line,
+                             "FLAPHIST [1,1,1,0,0,0] 3") == 0);
+                nflaphist++;
             } else if (ntraffic < 1) {
                 CHECK(strcmp(line, want_traffic[ntraffic]) == 0);
                 ntraffic++;
@@ -2398,6 +2406,7 @@ int main(void) {
         CHECK(nprhist == 1);
         CHECK(nratehist == 3);
         CHECK(nflap == 2);
+        CHECK(nflaphist == 1);
         CHECK(ntraffic == 1);
         CHECK(ndetect == 1);
         CHECK(nsuspectdead == 2);
@@ -3374,6 +3383,18 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_flaps_10m{member=\"127.0.0.1:17902\"} 1\n") != NULL);
         CHECK(strstr(preply, "pulse_member_flaps_10m{member=\"127.0.0.1:17903\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_flaps_10m{member=\"127.0.0.1:17999\"}") == NULL);
+        /* Cluster flap-count histogram (1.37.0): cumulative
+         * over the canned counts 2 / 1 / 0 -- le 0 holds one,
+         * le 1 two, le 3 all three, sum 3. */
+        CHECK(strstr(preply, "# HELP pulse_flap_count ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_flap_count histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_flap_count_bucket{le=\"0\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_flap_count_bucket{le=\"1\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_flap_count_bucket{le=\"3\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_flap_count_bucket{le=\"10\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_flap_count_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_flap_count_sum 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_flap_count_count 3\n") != NULL);
         /* Per-member detection latency in PROMETHEUS (0.81.0):
          * the last, mean and worst locally measured
          * last-contact -> SUSPECT latency ride as gauges, one
@@ -3717,6 +3738,10 @@ int main(void) {
      * members 0 / all-zero hist, before probe_rate; METRICS
      * above likewise carried the zero CLUSTERPHIHIST line. */
     CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
+    /* JSON cluster flap-count histogram (1.37.0): members 3
+     * (canned counts 2 / DEAD 1 / never-flapped 0; self
+     * excluded), raw hist, before rtt_mean_ms. */
+    CHECK(strstr(reply, "\"flap_count\":{\"members\":3,\"hist\":[1,1,1,0,0,0]},\"rtt_mean_ms\"") != NULL);
     /* JSON cluster RTT-mean histogram (1.36.0): members 2
      * (canned means 2 / 0; self/never-answered excluded), raw
      * hist, before phi. */

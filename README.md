@@ -324,6 +324,29 @@ building block, not a production service mesh.
   bucketing every member series client-side. Cluster-level,
   so no per-member `SNAPSHOT`/`EVENT` field. See "Cluster
   RTT-mean histogram" below.
+- Cluster flap-count histogram (1.37.0): the current
+  per-member lifetime flap counts as one cluster
+  distribution — raw six-bucket counts (<=0, (0,1], (1,3],
+  (3,5], (5,10], >10, so never-flapped, once, a few,
+  several, many and chronic read apart; a count exactly at
+  a bound in that bound's bucket, the Prometheus `le` rule;
+  buckets summing to every non-self member, never-flapped
+  counted at 0 since `flap_count` is always a number —
+  unlike the age/rate histograms, which exclude undefined
+  values — SUSPECT/DEAD keeping their count until GC, self
+  excluded) as `metrics.flap_count`
+  (`{"members":N,"hist":[...]}`) in `JSON` (before
+  `rtt_mean_ms`), one `FLAPHIST [a,b,c,d,e,f] <members>`
+  line after the `FLAP` lines in `METRICS`, and the
+  cumulative `pulse_flap_count` histogram (`_sum`/`_count`)
+  in `PROMETHEUS`. Always present (all zeros, 0 members,
+  when the table holds only self), a snapshot of the
+  lifetime counts rather than the recent `flaps_10m`
+  window, so a healthy cluster piles into <=0 and chronic
+  flappers walk right without bucketing every member
+  series client-side. Cluster-level, so no per-member
+  `SNAPSHOT`/`EVENT` field. See "Cluster flap-count
+  histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3792,6 +3815,46 @@ Cluster-level, so it carries no per-member `WATCH`
 onto each member's event would duplicate it; the per-member
 frozen `rtt_mean_ms` already rides there.
 
+## Cluster flap-count histogram
+
+Since 1.37.0 the per-member lifetime flap counts —
+`flap_count` per member in `JSON`, the count field of the
+`FLAP` lines in `METRICS`, `pulse_member_flap_count_total`
+counters in `PROMETHEUS` — also ride as one cluster-wide
+distribution, so "how much of the cluster keeps flapping"
+is one read instead of bucketing every member client-side.
+One sample per non-self member, never-flapped members
+included at 0: `flap_count` is always a number, never null,
+so 0 is a real reading — unlike the age/rate/phi
+histograms (1.31.0-1.36.0), which exclude members whose
+value is undefined. `SUSPECT`/`DEAD` members keep their
+count until GC, like the `FLAP` line; self is excluded,
+since a node never suspects itself and would only inflate
+the never-flapped bucket. Six buckets: <=0, (0,1], (1,3],
+(3,5], (5,10], >10 — never, once, a few, several, many,
+chronic; a count exactly at a bound lands in that bound's
+bucket, the Prometheus `le` rule. `JSON` reports it in the
+metrics object as `flap_count`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts summing
+to `members`, before `rtt_mean_ms`); `METRICS` carries one
+`FLAPHIST [a,b,c,d,e,f] <members>` line after the `FLAP`
+lines, same raw counts; `PROMETHEUS` carries the cumulative
+`pulse_flap_count` histogram (`le="0"` … `le="10"`,
+`le="+Inf"`, `_sum` the lifetime flaps summed across the
+counted members, `_count` the members counted), so each
+raw count is the difference of successive cumulative
+counts. Always present on all three — all zeros with 0
+members when the table holds only self. It is a snapshot
+of the lifetime counts at read/scrape time, not the recent
+`flaps_10m` window: members only walk right as they flap,
+and a member that flapped long ago stays right, which is
+what separates chronic instability from a peer flapping
+right now (that is `flaps_10m` / the flap-rate alert).
+Cluster-level, so it carries no per-member `WATCH`
+`SNAPSHOT`/`EVENT` field — freezing the whole distribution
+onto each member's event would duplicate it; the per-member
+frozen `flap_count` already rides there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6484,3 +6547,4 @@ Done in 0.50.0.
 - ~~Cluster probe-rate histogram: per-member live probe rates rode on every surface but the cluster shape (how much of the cluster is answering badly right now) needed client-side bucketing of every member, and the age histograms (1.31.0-1.33.0) had no rate-side sibling; current live windowed rates across non-self members with a probe in their window (SUSPECT/DEAD until GC, self/never-probed excluded) now bucket raw into <=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 structurally 0 (same bounds as the per-member sampled-history histogram 1.30.0, bound in its own bucket, summing to members) as `metrics.probe_rate` in `JSON`, `PROBERATEHIST` in `METRICS`, and cumulative `pulse_probe_rate` in `PROMETHEUS`, always present all-zero/0 before any probe, a snapshot of current rates not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_probe_counts.sh`; 1.34.0.~~ Done in 1.34.0.
 - ~~Cluster phi histogram: per-member live phi rode on every surface but the cluster shape (how much of the cluster is close to suspicion right now) needed client-side bucketing of every member, and the age/rate histograms (1.31.0-1.34.0) had no phi-side sibling; current live phi across non-self members with heartbeat history (SUSPECT/DEAD until GC, self/never-heard excluded) now buckets raw into <=0.5, (0.5,1], (1,2], (2,4], (4,8], >8 (same bounds as the per-member sampled-history histogram 1.29.0, bound in its own bucket, summing to members) as `metrics.phi` in `JSON`, `CLUSTERPHIHIST` in `METRICS`, and cumulative `pulse_phi` in `PROMETHEUS`, always present all-zero/0 with phi mode off or before any heartbeat history, a snapshot of current phi not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_history_metrics.sh`; 1.35.0.~~ Done in 1.35.0.
 - ~~Cluster RTT-mean histogram: per-member mean RTTs rode on every surface but the cluster shape (how much of the cluster is answering slowly right now) needed client-side bucketing of every member, and the age/rate/phi histograms (1.31.0-1.35.0) had no latency-side sibling; current means across non-self members that have answered a probe (SUSPECT/DEAD until GC, self/never-answered excluded) now bucket raw into <=1, (1,5], (5,10], (10,50], (50,100], >100 ms (first four bounds on the probe-RTT sample scale, 100 the default ack timeout, bound in its own bucket, summing to members) as `metrics.rtt_mean_ms` in `JSON`, `RTTMEANHIST` in `METRICS`, and cumulative `pulse_rtt_mean_ms` in `PROMETHEUS`, always present all-zero/0 before any probe is answered, a snapshot of current means not the lifetime sample histogram, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_rtt_metrics.sh`; 1.36.0.~~ Done in 1.36.0.
+- ~~Cluster flap-count histogram: per-member lifetime flap counts rode on every surface but the cluster shape (how much of the cluster keeps flapping) needed client-side bucketing of every member, and the age/rate/phi/RTT-mean histograms (1.31.0-1.36.0) had no stability-side sibling; current lifetime counts across every non-self member (never-flapped counted at 0 since flap_count is always a number, SUSPECT/DEAD until GC, self excluded) now bucket raw into <=0, (0,1], (1,3], (3,5], (5,10], >10 (bound in its own bucket, summing to members) as `metrics.flap_count` in `JSON`, `FLAPHIST` in `METRICS`, and cumulative `pulse_flap_count` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of lifetime counts not the recent flaps_10m window, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_flap_counter.sh`; 1.37.0.~~ Done in 1.37.0.
