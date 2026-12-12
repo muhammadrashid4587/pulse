@@ -532,6 +532,12 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     int64_t suspect_dead_mean_ms = -1;
     int64_t suspect_dead_max_ms = -1;
     int64_t suspect_dead_samples = -1;
+    /* Per-member refute latency (1.27.0), frozen like detect. */
+    int64_t refute_ms = -1, refute_mean_ms = -1;
+    int64_t refute_max_ms = -1, refute_samples = -1;
+    int64_t refute_hist[PULSE_MEMBER_REFUTE_HIST_BUCKETS];
+    for (int b = 0; b < PULSE_MEMBER_REFUTE_HIST_BUCKETS; b++)
+        refute_hist[b] = -1;
     /* Phi-history summary at record time (0.95.0): the latest
      * and maximum sampled phi in the member's 16-sample phi
      * history and how many samples the window holds when the
@@ -886,6 +892,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 suspect_dead_max_ms = m->suspect_dead_max_ms;
                 suspect_dead_samples = m->suspect_dead_samples;
             }
+            if (m->refute_samples > 0) {
+                refute_ms = m->refute_last_ms;
+                refute_mean_ms = member_refute_mean_ms(m);
+                refute_max_ms = m->refute_max_ms;
+                refute_samples = m->refute_samples;
+                for (int b = 0; b < PULSE_MEMBER_REFUTE_HIST_BUCKETS; b++)
+                    refute_hist[b] = m->refute_hist[b];
+            }
             /* Every event (0.95.0): the phi-history summary is
              * frozen on the event whatever its type, so a
              * SUSPECTED, DEAD or JOINED for a peer with a
@@ -981,7 +995,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_probe_rate_hist_list(
+    uint64_t seq = pulse_event_record_refute(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1000,7 +1014,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         indirect_unanswered, indirect_relayless, relay_forwarded,
         relay_expired, relay_dropped, seed_rejoins,
         probe_rate_hist_list_ms, probe_rate_hist_list_rate,
-        probe_rate_hist_list_count);
+        probe_rate_hist_list_count, refute_ms, refute_mean_ms,
+        refute_max_ms, refute_samples,
+        refute_samples >= 0 ? refute_hist : NULL);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1161,6 +1177,19 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     (long long)suspect_dead_mean_ms,
                     (long long)suspect_dead_max_ms,
                     (long long)suspect_dead_samples);
+        if (refute_samples >= 0)
+            fprintf(f, " refute_ms=%lld refute_mean_ms=%lld "
+                       "refute_max_ms=%lld refute_samples=%lld "
+                       "refute_hist=[%lld,%lld,%lld,%lld,%lld]",
+                    (long long)refute_ms,
+                    (long long)refute_mean_ms,
+                    (long long)refute_max_ms,
+                    (long long)refute_samples,
+                    (long long)refute_hist[0],
+                    (long long)refute_hist[1],
+                    (long long)refute_hist[2],
+                    (long long)refute_hist[3],
+                    (long long)refute_hist[4]);
         if (phi_hist_samples >= 0)
             fprintf(f, " phi_hist=%.2f %.2f %lld",
                     phi_hist_latest, phi_hist_max,
@@ -1335,8 +1364,10 @@ static void note_contact(const gmsg_t *msg,
                                 msg->from_inc, now);
     int64_t flaps_after = before ? before->flap_count : 0;
     if (is_new) metrics_note_join(&g_metrics);
-    if (revived && prev == MEMBER_SUSPECT)
+    if (revived && prev == MEMBER_SUSPECT) {
         metrics_note_suspect_refuted(&g_metrics, now - since);
+        member_note_refute(&g_table, msg->from_id, now - since);
+    }
     pthread_mutex_unlock(&g_lock);
     if (is_new) {
         log_line("JOIN %s", msg->from_id);
@@ -1439,8 +1470,10 @@ static void handle_membership_msg(const gmsg_t *msg,
     int64_t sender_flaps_after =
         sender_before ? sender_before->flap_count : 0;
     if (is_new) metrics_note_join(&g_metrics);
-    if (revived && sender_prev == MEMBER_SUSPECT)
+    if (revived && sender_prev == MEMBER_SUSPECT) {
         metrics_note_suspect_refuted(&g_metrics, now - sender_since);
+        member_note_refute(&g_table, msg->from_id, now - sender_since);
+    }
     if (is_new || revived) learned = 1;
     for (int i = 0; i < msg->entry_count; i++) {
         const member_t *e = &msg->entries[i];

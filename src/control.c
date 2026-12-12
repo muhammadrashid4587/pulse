@@ -609,6 +609,20 @@ static void format_snapshot_line(char *line, size_t cap,
                         (long long)member_suspect_dead_mean_ms(m),
                         (long long)m->suspect_dead_max_ms,
                         (long long)m->suspect_dead_samples);
+    /* Per-member refute latency (1.27.0), same gate/order as EVENT. */
+    if (m->refute_samples > 0)
+        APPEND_COUNTERS(" refute_ms=%lld refute_mean_ms=%lld"
+                        " refute_max_ms=%lld refute_samples=%lld"
+                        " refute_hist=[%lld,%lld,%lld,%lld,%lld]",
+                        (long long)m->refute_last_ms,
+                        (long long)member_refute_mean_ms(m),
+                        (long long)m->refute_max_ms,
+                        (long long)m->refute_samples,
+                        (long long)m->refute_hist[0],
+                        (long long)m->refute_hist[1],
+                        (long long)m->refute_hist[2],
+                        (long long)m->refute_hist[3],
+                        (long long)m->refute_hist[4]);
     if (hooks->phi_enabled && hooks->phi_enabled(hooks->ctx) &&
         m->phi.have_last && m->phi.count >= PULSE_PHI_MIN_SAMPLES) {
         double latest, mx;
@@ -1270,8 +1284,28 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)mem->suspect_dead_samples);
         if (send_all(fd, sdline) != 0) return;
     }
+    /* Per-member refute latency (1.27.0): one
+     * "REFUTE <id> <last> <mean> <max> <samples> [<hist>]" line per
+     * member with a locally measured refutation, after SUSPECTDEAD.
+     * Gossiped refutations add no sample; self/unsampled have none. */
+    for (int i = 0; i < t.count; i++) {
+        const member_t *mem = &t.members[i];
+        if (mem->refute_samples == 0) continue;
+        char refline[192];
+        snprintf(refline, sizeof refline,
+                 "\nREFUTE %s %lld %lld %lld %lld [%lld,%lld,%lld,%lld,%lld]",
+                 mem->id, (long long)mem->refute_last_ms,
+                 (long long)member_refute_mean_ms(mem),
+                 (long long)mem->refute_max_ms,
+                 (long long)mem->refute_samples,
+                 (long long)mem->refute_hist[0],
+                 (long long)mem->refute_hist[1],
+                 (long long)mem->refute_hist[2],
+                 (long long)mem->refute_hist[3],
+                 (long long)mem->refute_hist[4]);
+        if (send_all(fd, refline) != 0) return;
+    }
     /* Per-member indirect-probe counters (1.10.0): the global
-     * requester-side ledger split by target, as one "INDIRECT
      * <id> <requested> <answered> <unanswered> <relayless>" line
      * per member with any indirect count, after the SUSPECTDEAD
      * lines — requested is PING_REQs sent for that peer (one per
@@ -1675,6 +1709,29 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
             snprintf(sdeadmaxbuf, sizeof sdeadmaxbuf, "%lld",
                      (long long)mem->suspect_dead_max_ms);
         }
+        /* Per-member refute latency (1.27.0): nulls until sampled,
+         * samples always a number, hist raw buckets or null. */
+        char refbuf[32], refmeanbuf[32], refmaxbuf[32], refhistbuf[128];
+        if (mem->refute_samples == 0) {
+            snprintf(refbuf, sizeof refbuf, "null");
+            snprintf(refmeanbuf, sizeof refmeanbuf, "null");
+            snprintf(refmaxbuf, sizeof refmaxbuf, "null");
+            snprintf(refhistbuf, sizeof refhistbuf, "null");
+        } else {
+            snprintf(refbuf, sizeof refbuf, "%lld",
+                     (long long)mem->refute_last_ms);
+            snprintf(refmeanbuf, sizeof refmeanbuf, "%lld",
+                     (long long)member_refute_mean_ms(mem));
+            snprintf(refmaxbuf, sizeof refmaxbuf, "%lld",
+                     (long long)mem->refute_max_ms);
+            snprintf(refhistbuf, sizeof refhistbuf,
+                     "[%lld,%lld,%lld,%lld,%lld]",
+                     (long long)mem->refute_hist[0],
+                     (long long)mem->refute_hist[1],
+                     (long long)mem->refute_hist[2],
+                     (long long)mem->refute_hist[3],
+                     (long long)mem->refute_hist[4]);
+        }
         /* Effective phi threshold (1.1.0): the threshold this peer
          * is actually judged against when --phi-adaptive is on —
          * the configured floor, or the peer's healthy envelope
@@ -1716,7 +1773,10 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"detect_max_ms\":%s,\"detect_samples\":%lld,"
                      "\"suspect_dead_ms\":%s,\"suspect_dead_mean_ms\":%s,"
                      "\"suspect_dead_max_ms\":%s,"
-                     "\"suspect_dead_samples\":%lld,\"phi_threshold_effective\":%s}",
+                     "\"suspect_dead_samples\":%lld,"
+                     "\"refute_ms\":%s,\"refute_mean_ms\":%s,"
+                     "\"refute_max_ms\":%s,\"refute_samples\":%lld,"
+                     "\"refute_hist\":%s,\"phi_threshold_effective\":%s}",
                      i == 0 ? "" : ",", mem->id, mem->incarnation,
                      member_state_name(mem->state), phibuf, histbuf, metajson,
                      rttbuf, rttmeanbuf, rttmaxbuf, rtthistbuf,
@@ -1764,6 +1824,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)mem->detect_samples,
                      sdeadbuf, sdeadmeanbuf, sdeadmaxbuf,
                      (long long)mem->suspect_dead_samples,
+                     refbuf, refmeanbuf, refmaxbuf,
+                     (long long)mem->refute_samples, refhistbuf,
                      effthreshbuf);
         if (w < 0 || (size_t)w >= sizeof buf - used) return;
         used += (size_t)w;
@@ -2911,6 +2973,86 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_member_suspect_dead_samples{member=\"%s\"} %lld\n",
             t.members[i].id,
             (long long)t.members[i].suspect_dead_samples) == 0;
+    }
+    /* Per-member refute latency (1.27.0): last/mean/max/samples
+     * gauges plus cumulative histogram, sampled members only. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_member_refute_ms Last locally measured refute "
+        "latency in ms, per member.\n"
+        "# TYPE pulse_member_refute_ms gauge\n") == 0;
+    for (int i = 0; i < t.count; i++) {
+        if (t.members[i].refute_samples == 0) continue;
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_member_refute_ms{member=\"%s\"} %lld\n",
+            t.members[i].id,
+            (long long)t.members[i].refute_last_ms) == 0;
+    }
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_member_refute_mean_ms Mean locally measured "
+        "refute latency in ms, per member.\n"
+        "# TYPE pulse_member_refute_mean_ms gauge\n") == 0;
+    for (int i = 0; i < t.count; i++) {
+        if (t.members[i].refute_samples == 0) continue;
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_member_refute_mean_ms{member=\"%s\"} %lld\n",
+            t.members[i].id,
+            (long long)member_refute_mean_ms(&t.members[i])) == 0;
+    }
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_member_refute_max_ms Worst locally measured "
+        "refute latency in ms, per member.\n"
+        "# TYPE pulse_member_refute_max_ms gauge\n") == 0;
+    for (int i = 0; i < t.count; i++) {
+        if (t.members[i].refute_samples == 0) continue;
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_member_refute_max_ms{member=\"%s\"} %lld\n",
+            t.members[i].id,
+            (long long)t.members[i].refute_max_ms) == 0;
+    }
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_member_refute_samples Locally measured refute "
+        "latencies per member.\n"
+        "# TYPE pulse_member_refute_samples gauge\n") == 0;
+    for (int i = 0; i < t.count; i++) {
+        if (t.members[i].refute_samples == 0) continue;
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_member_refute_samples{member=\"%s\"} %lld\n",
+            t.members[i].id,
+            (long long)t.members[i].refute_samples) == 0;
+    }
+    {
+        static const int64_t bounds[] = PULSE_MEMBER_REFUTE_HIST_BOUNDS;
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_refute_latency_ms Refute latency "
+            "in ms, per member, cumulative histogram.\n"
+            "# TYPE pulse_member_refute_latency_ms histogram\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (t.members[i].refute_samples == 0) continue;
+            int counts[PULSE_MEMBER_REFUTE_HIST_NBOUNDS + 1];
+            int64_t sum;
+            int n;
+            member_refute_hist(&t.members[i], counts, &sum, &n);
+            if (n == 0) continue;
+            for (int bb = 0; bb <= PULSE_MEMBER_REFUTE_HIST_NBOUNDS; bb++) {
+                if (bb < PULSE_MEMBER_REFUTE_HIST_NBOUNDS) {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_refute_latency_ms_bucket{member="
+                        "\"%s\",le=\"%lld\"} %d\n",
+                        t.members[i].id, (long long)bounds[bb],
+                        counts[bb]) == 0;
+                } else {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_refute_latency_ms_bucket{member="
+                        "\"%s\",le=\"+Inf\"} %d\n",
+                        t.members[i].id, counts[bb]) == 0;
+                }
+            }
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_refute_latency_ms_sum{member=\"%s\"} %lld\n"
+                "pulse_member_refute_latency_ms_count{member=\"%s\"} %d\n",
+                t.members[i].id, (long long)sum, t.members[i].id,
+                n) == 0;
+        }
     }
     /* Recent probe success rate per member (0.68.0): the answered
      * / sent ratio over the last PULSE_PROBE_WINDOW direct probes
@@ -4464,6 +4606,22 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          (long long)ev.suspect_dead_mean_ms,
                          (long long)ev.suspect_dead_max_ms,
                          (long long)ev.suspect_dead_samples);
+                used = strlen(line);
+            }
+            if (ev.refute_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " refute_ms=%lld refute_mean_ms=%lld "
+                         "refute_max_ms=%lld refute_samples=%lld "
+                         "refute_hist=[%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.refute_ms,
+                         (long long)ev.refute_mean_ms,
+                         (long long)ev.refute_max_ms,
+                         (long long)ev.refute_samples,
+                         (long long)ev.refute_hist[0],
+                         (long long)ev.refute_hist[1],
+                         (long long)ev.refute_hist[2],
+                         (long long)ev.refute_hist[3],
+                         (long long)ev.refute_hist[4]);
                 used = strlen(line);
             }
             if (ev.phi_hist_samples >= 0) {

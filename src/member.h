@@ -38,6 +38,13 @@
 #define PULSE_MEMBER_RTT_HIST_NBOUNDS 4
 #define PULSE_MEMBER_RTT_HIST_BUCKETS 5
 
+/* Per-member refute-latency histogram (1.27.0): same five buckets
+ * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
+ * Bounds duplicated here because member.h cannot include metrics.h. */
+#define PULSE_MEMBER_REFUTE_HIST_BOUNDS { 100, 250, 500, 1000 }
+#define PULSE_MEMBER_REFUTE_HIST_NBOUNDS 4
+#define PULSE_MEMBER_REFUTE_HIST_BUCKETS 5
+
 /* Flap counter (0.75.0): how many completed flap cycles to keep
  * timestamps for per peer — the same 16-slot ring the histories
  * use — and how far back the recent-flap count looks. A flap is
@@ -296,6 +303,18 @@ typedef struct {
     int64_t suspect_dead_sum_ms;
     int64_t suspect_dead_samples;
     int64_t suspect_dead_max_ms;
+    /* Per-member refute latency (1.27.0): last/mean/worst time this
+     * peer sat SUSPECT before locally reviving, samples, and raw
+     * histogram buckets — per-member split of global
+     * refute_latency_ms. Only locally revived peers add a sample;
+     * a refutation learned from gossip adds none, like the global.
+     * last/max -1 until first sample. Local only, never gossiped
+     * or persisted, not a table-version change. */
+    int64_t refute_last_ms;
+    int64_t refute_sum_ms;
+    int64_t refute_samples;
+    int64_t refute_max_ms;
+    int64_t refute_hist[PULSE_MEMBER_REFUTE_HIST_BUCKETS];
     /* Recent-probe window (0.68.0): the outcomes of the last
      * PULSE_PROBE_WINDOW direct probes to this peer — the recent
      * probe success rate, answered / sent over the window,
@@ -667,6 +686,16 @@ int64_t member_detect_mean_ms(const member_t *m);
  * was ever measured — a peer never declared DEAD by the sweep
  * has no mean to report. */
 int64_t member_suspect_dead_mean_ms(const member_t *m);
+/* Record one locally measured refute latency (1.27.0): ms peer sat
+ * SUSPECT before direct contact revived it. Unknown/negative ignored. */
+void member_note_refute(member_table_t *t, const char *id,
+                        int64_t duration_ms);
+/* Mean refute latency, or -1 when no local sample. */
+int64_t member_refute_mean_ms(const member_t *m);
+/* Cumulative refute histogram counts (NBOUNDS+1), sum and count,
+ * mirroring member_rtt_hist; all zero for NULL/unsampled. */
+void member_refute_hist(const member_t *m, int *counts, int64_t *sum,
+                        int *count);
 /* The recent probe success rate (0.68.0): answered / sent over
  * the last PULSE_PROBE_WINDOW direct probes to this peer, or -1
  * when no probe to the peer is in the window yet — an absent

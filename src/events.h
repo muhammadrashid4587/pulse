@@ -443,6 +443,16 @@ typedef struct {
     int64_t suspect_dead_mean_ms;
     int64_t suspect_dead_max_ms;
     int64_t suspect_dead_samples;
+    /* Per-member refute latency at record time (1.27.0): last/mean/
+     * worst/samples and raw hist, frozen on every event whose member
+     * has a locally measured refutation, after suspect-dead aggregates
+     * and before phi_hist. -1/all -1 when unsampled, self, or gone;
+     * old lines load without it. */
+    int64_t refute_ms;
+    int64_t refute_mean_ms;
+    int64_t refute_max_ms;
+    int64_t refute_samples;
+    int64_t refute_hist[PULSE_MEMBER_REFUTE_HIST_BUCKETS];
     /* Phi-history summary at record time (0.95.0): the latest
      * and maximum sampled phi in the member's 16-sample phi
      * history and how many samples the window holds when the
@@ -1531,6 +1541,65 @@ uint64_t pulse_event_record_probe_rate_hist_list(pulse_event_log_t *log,
                                   const int64_t *probe_rate_hist_list_ms,
                                   const double *probe_rate_hist_list_rate,
                                   int64_t probe_rate_hist_list_count);
+
+/* Same plus per-member refute latency (1.27.0), or -1s/NULL. */
+uint64_t pulse_event_record_refute(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins,
+                                  const int64_t *probe_rate_hist_list_ms,
+                                  const double *probe_rate_hist_list_rate,
+                                  int64_t probe_rate_hist_list_count,
+                                  int64_t refute_ms,
+                                  int64_t refute_mean_ms,
+                                  int64_t refute_max_ms,
+                                  int64_t refute_samples,
+                                  const int64_t *refute_hist);
 
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per

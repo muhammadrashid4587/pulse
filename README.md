@@ -127,6 +127,22 @@ building block, not a production service mesh.
   samples in the higher bucket, buckets summing to `samples`,
   always present (all zeros before the first locally revived
   peer; a refutation learned from gossip adds no sample).
+- Per-member refute latency (1.27.0): the global
+  `refute_latency_ms` split per peer — last/mean/worst time that
+  peer sat SUSPECT before locally reviving, sample count and raw
+  histogram (same 100/250/500/1000 bounds) — as
+  `refute_ms`/`refute_mean_ms`/`refute_max_ms`/`refute_samples`/
+  `refute_hist` in `JSON`, one `REFUTE <id> <last> <mean> <max>
+  <samples> [hist]` line in `METRICS` after `SUSPECTDEAD`,
+  `pulse_member_refute_*` gauges plus a cumulative
+  `pulse_member_refute_latency_ms` histogram in `PROMETHEUS`, and
+  frozen `refute_ms=... refute_hist=[...]` on `WATCH` `SNAPSHOT`/
+  `EVENT` lines and the persisted events file (after the
+  suspect-dead aggregates). Only locally revived peers add a
+  sample; a refutation learned from gossip adds none, like the
+  global. Unsampled/self carry nulls/0/no line or series; old
+  event lines load without the fields. See "Per-member refute
+  latency" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3242,6 +3258,34 @@ detection took stays visible after the peer is gone. The values
 are local measurement like the probe counts: never gossiped,
 never persisted, and they do not bump the table version.
 
+## Per-member refute latency
+
+Since 1.27.0 each member carries its own split of the global
+`refute_latency_ms` (1.26.0): how long that peer sat SUSPECT
+before direct contact revived it — last, mean and worst over
+its locally measured refutations, with the same five histogram
+buckets (<100, 100-249, 250-499, 500-999, >=1000 ms; boundary
+samples land in the higher bucket, buckets sum to samples).
+`JSON` reports `refute_ms` / `refute_mean_ms` / `refute_max_ms`
+(null until sampled), `refute_samples` (always a number) and
+`refute_hist` (raw buckets or null); `METRICS` adds one
+`REFUTE <id> <last> <mean> <max> <samples> [a,b,c,d,e]` line per
+sampled member after the `SUSPECTDEAD` lines; `PROMETHEUS` adds
+`pulse_member_refute_ms` / `_mean_ms` / `_max_ms` / `_samples`
+gauges and a cumulative `pulse_member_refute_latency_ms`
+histogram with `_sum`/`_count`, sampled members only. The same
+values ride frozen on `WATCH` `SNAPSHOT` and `EVENT` lines and
+in the persisted `<data-dir>/events` file as
+`refute_ms=<ms> refute_mean_ms=<ms> refute_max_ms=<ms>
+refute_samples=<n> refute_hist=[a,b,c,d,e]`, after the
+suspect-dead aggregates and before `phi_hist`; replay restores
+them and pre-1.27.0 lines load with none. A refutation learned
+from gossip bumps the global `suspect_refuted` count but adds
+no per-member (or global latency) sample, and a DEAD peer
+coming back is a restart, not a refutation. Local measurement
+only: never gossiped, never persisted in the member table, no
+table-version bump; a DEAD member keeps its values until GC.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -5922,3 +5966,4 @@ Done in 0.50.0.
 - ~~Event probe-rate-history list: 1.23.0 put the full sampled probe-rate fall/recovery on `WATCH SNAPSHOT`, but `EVENT` lines froze only the `probe_rate_hist` latest/min/samples summary, so a replayed SUSPECTED/DEAD could not show the rate sample by sample; each EVENT now also carries `probe_rate_hist_list=[[age_ms,rate],...]` after `phi_hist_list` and before source/meta (every sampled pair, oldest first, summary gate, never fabricated empty, persisted and replayed, old lines load without it); covered by unit round-trip/absent checks in `tests/test_control.c`, integration `tests/test_probe_rate_hist_list_event_log.sh` (SUSPECTED/DEAD consistency with summary, persisted + replayed DEAD identical), and widened anchored EVENT regexes; 1.24.0.~~ Done in 1.24.0.
 - ~~SUSPECT-to-DEAD histogram: `detect_latency_ms` and `probe_rtt_ms` carried five-bucket histograms on `METRICS`/`JSON`/`PROMETHEUS` but their sibling `suspect_to_dead_ms` was mean/max/samples only, hiding a slow sweep tail behind a healthy mean; it now carries `hist=[a,b,c,d,e]` / `"hist":[...]` / a cumulative `pulse_suspect_to_dead_ms` histogram with `_sum`/`_count`, same 100/250/500/1000 bounds as detection, buckets summing to samples, gossiped deaths adding no sample; covered by bucket-boundary unit tests in `tests/test_metrics.c`, canned/empty checks in `tests/test_control.c`, and widened `tests/test_control.sh`/`tests/test_prometheus.sh`; 1.25.0.~~ Done in 1.25.0.
 - ~~Refute-latency histogram: after 1.25.0 `refute_latency_ms` was the last summary-only latency group, hiding false suspicions that only just beat the suspect timeout behind a healthy mean; it now carries `hist=[a,b,c,d,e]` / `"hist":[...]` / a cumulative `pulse_refute_latency_ms` histogram with `_sum`/`_count`, same 100/250/500/1000 bounds as detection/suspect-to-dead, buckets summing to samples, gossiped refutations adding no sample; covered by bucket-boundary unit tests in `tests/test_metrics.c`, canned/empty checks in `tests/test_control.c`, and widened `tests/test_refute.sh`/`tests/test_prometheus.sh`; 1.26.0.~~ Done in 1.26.0.
+- ~~Per-member refute split: global `refute_latency_ms` histogram (1.26.0) could not say which peer's false suspicions only just beat the timeout; per-member last/mean/max/samples/hist now ride `JSON`, `METRICS` `REFUTE` line, `PROMETHEUS` gauges + cumulative histogram, and frozen `SNAPSHOT`/`EVENT`/persisted fields, locally revived only, gossiped refutations adding no sample, unsampled/self absent, old event lines loading without it; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_refute.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.27.0.~~ Done in 1.27.0.

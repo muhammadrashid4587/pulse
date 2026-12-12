@@ -611,6 +611,32 @@ int main(void) {
     CHECK(m3->suspect_dead_samples == 0);
     CHECK(member_detect_mean_ms(m3) == -1);
     CHECK(member_suspect_dead_mean_ms(m3) == -1);
+    /* Per-member refute latency (1.27.0): boundaries land higher. */
+    CHECK(m2->refute_last_ms == -1 && m2->refute_samples == 0);
+    CHECK(member_refute_mean_ms(m2) == -1);
+    CHECK(member_refute_mean_ms(NULL) == -1);
+    member_note_refute(&t, "127.0.0.1:17102", 99);
+    member_note_refute(&t, "127.0.0.1:17102", 100);
+    member_note_refute(&t, "127.0.0.1:17102", 1000);
+    member_note_refute(&t, "127.0.0.1:17102", -1);
+    member_note_refute(&t, "127.0.0.1:17999", 10);
+    CHECK(m2->refute_last_ms == 1000);
+    CHECK(m2->refute_sum_ms == 1199 && m2->refute_samples == 3);
+    CHECK(m2->refute_max_ms == 1000);
+    CHECK(member_refute_mean_ms(m2) == 399);
+    CHECK(m2->refute_hist[0] == 1 && m2->refute_hist[1] == 1);
+    CHECK(m2->refute_hist[2] == 0 && m2->refute_hist[3] == 0);
+    CHECK(m2->refute_hist[4] == 1);
+    {
+        int counts[5]; int64_t sum; int n;
+        member_refute_hist(m2, counts, &sum, &n);
+        CHECK(counts[0]==1 && counts[1]==2 && counts[2]==2);
+        CHECK(counts[3]==2 && counts[4]==3 && sum==1199 && n==3);
+        member_refute_hist(NULL, counts, &sum, &n);
+        CHECK(counts[4]==0 && sum==0 && n==0);
+    }
+    CHECK(m3->refute_samples == 0);
+    CHECK(t.version == v_before);
 
     /* suspicion age (0.58.0): -1 unless the member is SUSPECT, then
      * now minus when it went SUSPECT; the age resets when the member

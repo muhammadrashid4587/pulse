@@ -384,7 +384,12 @@
  *       death learned from gossip directly adds no sample to
  *       either, like the global latencies. Self never suspects
  *       itself and has no line; a DEAD member keeps its values
- *       until GC.
+ *       until GC. Per-member refute latency (1.27.0): after the
+ *       SUSPECTDEAD lines, one "REFUTE <id> <last> <mean> <max>
+ *       <samples> [hist]" line per locally refuted member; JSON
+ *       refute_ms/mean/max/samples/hist, PROMETHEUS
+ *       pulse_member_refute_* gauges + histogram, SNAPSHOT/EVENT
+ *       frozen refute_* fields. Gossiped refutations add no sample.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

@@ -271,6 +271,12 @@ static void snapshot_full_table(member_table_t *out) {
         m->suspect_dead_sum_ms = 602;
         m->suspect_dead_samples = 2;
         m->suspect_dead_max_ms = 302;
+        m->refute_last_ms = 120;
+        m->refute_sum_ms = 420;
+        m->refute_samples = 2;
+        m->refute_max_ms = 300;
+        m->refute_hist[1] = 1;
+        m->refute_hist[2] = 1;
         int base = 1000 + i * 10;
         for (int j = 0; j < 4; j++)
             member_note_probe_sent(out, id, base + j);
@@ -355,6 +361,12 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         m->suspect_dead_sum_ms = 602;
         m->suspect_dead_samples = 2;
         m->suspect_dead_max_ms = 302;
+        m->refute_last_ms = 120;
+        m->refute_sum_ms = 420;
+        m->refute_samples = 2;
+        m->refute_max_ms = 300;
+        m->refute_hist[1] = 1;
+        m->refute_hist[2] = 1;
         /* Probe RTT (0.40.0): answered probes, last 3 ms, mean 2
          * over 4 samples — so PROMETHEUS has a real rtt gauge to
          * check for this peer. Worst RTT (0.64.0): 7 ms, the
@@ -1198,7 +1210,8 @@ static void test_event_log(void) {
                                 {"zone", "us-east-1"}};
         int64_t rate_ms[6] = {700, 800, 900, 1000, 1100, 1200};
         double rate_vals[6] = {0.80, 0.85, 0.90, 0.92, 0.94, 0.96};
-        pulse_event_record_probe_rate_hist_list(&saved, PULSE_EVENT_FLAP,
+        int64_t ref_hist[5] = {0, 1, 1, 0, 0};
+        pulse_event_record_refute(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1209,7 +1222,8 @@ static void test_event_log(void) {
                                        225, 300, 2, 301, 302, 2,
                                        "seed", sm_meta, 2,
                                        8, 1, 2, 1, 5, 2, 1, 7,
-                                       rate_ms, rate_vals, 6);
+                                       rate_ms, rate_vals, 6,
+                                       120, 210, 300, 2, ref_hist);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1461,6 +1475,10 @@ static void test_event_log(void) {
     CHECK(ev.suspect_dead_mean_ms == 301);
     CHECK(ev.suspect_dead_max_ms == 302);
     CHECK(ev.suspect_dead_samples == 2);
+    CHECK(ev.refute_ms == 120 && ev.refute_mean_ms == 210);
+    CHECK(ev.refute_max_ms == 300 && ev.refute_samples == 2);
+    CHECK(ev.refute_hist[0]==0 && ev.refute_hist[1]==1);
+    CHECK(ev.refute_hist[2]==1 && ev.refute_hist[4]==0);
     /* The phi-history summary recorded with the completion
      * comes back with it (0.95.0): latest sampled phi 7.42,
      * maximum 8.10, 9 samples in the window. */
@@ -1915,6 +1933,8 @@ static void test_event_log(void) {
      * all -1 for both triples, so an old log still loads. */
     CHECK(ev.detect_mean_ms == -1);
     CHECK(ev.detect_max_ms == -1);
+    CHECK(ev.refute_ms == -1 && ev.refute_samples == -1);
+    CHECK(ev.refute_hist[0] == -1);
     CHECK(ev.detect_samples == -1);
     CHECK(ev.suspect_dead_mean_ms == -1);
     CHECK(ev.suspect_dead_max_ms == -1);
@@ -2200,6 +2220,8 @@ int main(void) {
          * unanswered, 0 relay-less) and the relay-less-only
          * 17903 (0 / 0 / 0 / 3); self and the never-escalated
          * 17902 have none. */
+        const char *want_refute[1] = {
+            "REFUTE 127.0.0.1:17901 120 210 300 2 [0,1,1,0,0]"};
         const char *want_indirect[2] = {
             "INDIRECT 127.0.0.1:17901 6 2 1 0",
             "INDIRECT 127.0.0.1:17903 0 0 0 3"};
@@ -2212,7 +2234,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int nseen = 0, ngossip = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
-        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nindirect = 0, nrelay = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2261,6 +2283,9 @@ int main(void) {
                 CHECK(strcmp(line,
                              want_suspectdead[nsuspectdead]) == 0);
                 nsuspectdead++;
+            } else if (nrefute < 1) {
+                CHECK(strcmp(line, want_refute[nrefute]) == 0);
+                nrefute++;
             } else if (nindirect < 2) {
                 CHECK(strcmp(line, want_indirect[nindirect]) == 0);
                 nindirect++;
@@ -2282,6 +2307,7 @@ int main(void) {
         CHECK(ntraffic == 1);
         CHECK(ndetect == 1);
         CHECK(nsuspectdead == 2);
+        CHECK(nrefute == 1);
         CHECK(nindirect == 2);
         CHECK(nrelay == 2);
         CHECK(line != NULL && strcmp(line, "END") == 0);
@@ -2616,7 +2642,10 @@ int main(void) {
                           "\"suspect_dead_ms\":301,"
                           "\"suspect_dead_mean_ms\":301,"
                           "\"suspect_dead_max_ms\":302,"
-                          "\"suspect_dead_samples\":2")
+                          "\"suspect_dead_samples\":2,"
+                          "\"refute_ms\":120,\"refute_mean_ms\":210,"
+                          "\"refute_max_ms\":300,\"refute_samples\":2,"
+                          "\"refute_hist\":[0,1,1,0,0]")
                  : NULL;
         const char *next_id =
             peer ? strstr(peer + 1, "\"id\":") : NULL;
@@ -3285,6 +3314,18 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_suspect_dead_samples{member=\"127.0.0.1:17901\"} 2\n") != NULL);
         CHECK(strstr(preply, "pulse_member_suspect_dead_samples{member=\"127.0.0.1:17902\"} 1\n") != NULL);
         CHECK(strstr(preply, "pulse_member_suspect_dead_samples{member=\"127.0.0.1:17903\"}") == NULL);
+        CHECK(strstr(preply, "# TYPE pulse_member_refute_ms gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_ms{member=\"127.0.0.1:17901\"} 120\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_mean_ms{member=\"127.0.0.1:17901\"} 210\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_max_ms{member=\"127.0.0.1:17901\"} 300\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_samples{member=\"127.0.0.1:17901\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_ms{member=\"127.0.0.1:17903\"}") == NULL);
+        CHECK(strstr(preply, "# TYPE pulse_member_refute_latency_ms histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"100\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"250\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_latency_ms_bucket{member=\"127.0.0.1:17901\",le=\"+Inf\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_latency_ms_sum{member=\"127.0.0.1:17901\"} 420\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_refute_latency_ms_count{member=\"127.0.0.1:17901\"} 2\n") != NULL);
         /* Time since last contact per member (0.59.0): one
          * pulse_member_last_seen_ms gauge sample per member heard
          * from — the seed peer and the peer-file peer, both heard
@@ -3609,6 +3650,9 @@ int main(void) {
                            " suspect_dead_mean_ms=301"
                            " suspect_dead_max_ms=302"
                            " suspect_dead_samples=2"
+                           " refute_ms=120 refute_mean_ms=210"
+                           " refute_max_ms=300 refute_samples=2"
+                           " refute_hist=[0,1,1,0,0]"
                            " phi_hist=0.80 0.80 3"
                            " traffic_sent_kinds=[40,30,2,1,25,22]"
                            " traffic_recv_kinds=[38,28,1,1,24,26]"

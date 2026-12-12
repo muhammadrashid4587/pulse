@@ -150,13 +150,13 @@ else
     note fail "node 1 logs ALIVE with the suspicion duration"
     grep ' ALIVE ' "$TMP/n1.log" 2>/dev/null
 fi
-if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( phi_hist=[0-9.]+ [0-9.]+ [0-9]+)?( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?$' 10; then
+if wait_for "$TMP/watch1.out" '^EVENT [0-9]+ REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( refute_ms=[0-9]+ refute_mean_ms=[0-9]+ refute_max_ms=[0-9]+ refute_samples=[0-9]+ refute_hist=\[[0-9,]+\])?( phi_hist=[0-9.]+ [0-9.]+ [0-9]+)?( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?$' 10; then
     note ok "WATCH streams a REVIVED event with suspect_ms"
 else
     note fail "WATCH streams a REVIVED event with suspect_ms"
     grep '^EVENT' "$TMP/watch1.out" 2>/dev/null
 fi
-if wait_for "$TMP/n1/events" 'REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( phi_hist=[0-9.]+ [0-9.]+ [0-9]+)?( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?$' 10; then
+if wait_for "$TMP/n1/events" 'REVIVED 127\.0\.0\.1:17512 [0-9]+ [0-9]+ last_seen_ms=[0-9]+ probes_sent=[0-9]+ probes_answered=[0-9]+ suspect_ms=[0-9]+( rtt_mean_ms=[0-9]+)?( flaps_10m=[0-9]+ flap_count=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9,]+\])?( probe_rate_hist=[0-9.]+ [0-9.]+ [0-9]+)?( last_gossip_ms=[0-9]+)?( rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+)?( refute_ms=[0-9]+ refute_mean_ms=[0-9]+ refute_max_ms=[0-9]+ refute_samples=[0-9]+ refute_hist=\[[0-9,]+\])?( phi_hist=[0-9.]+ [0-9.]+ [0-9]+)?( traffic_sent_kinds=\[[0-9,]+\] traffic_recv_kinds=\[[0-9,]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?$' 10; then
     note ok "persisted events file carries the same REVIVED line"
 else
     note fail "persisted events file carries the same REVIVED line"
@@ -170,6 +170,25 @@ if [ -n "$watch_suspect" ] && [ "$watch_suspect" = "$file_suspect" ] \
     note ok "suspect_ms agrees across WATCH, file and METRICS ($watch_suspect ms)"
 else
     note fail "suspect_ms agrees across WATCH, file and METRICS (watch='$watch_suspect' file='$file_suspect' metrics='$refute_mean')"
+fi
+
+# 6. Per-member refute split (1.27.0) agrees across surfaces.
+prom="$(ctl 18511 PROMETHEUS)"
+if echo "$metrics" | grep -qE "^REFUTE 127\.0\.0\.1:17512 $refute_mean $refute_mean $refute_mean 1 \[[0-9,]+\]$" \
+   && echo "$json" | grep -q "\"refute_ms\":$refute_mean,\"refute_mean_ms\":$refute_mean,\"refute_max_ms\":$refute_mean,\"refute_samples\":1,\"refute_hist\":\[" \
+   && echo "$prom" | grep -q "pulse_member_refute_ms{member=\"127.0.0.1:17512\"} $refute_mean" \
+   && echo "$prom" | grep -q "pulse_member_refute_latency_ms_count{member=\"127.0.0.1:17512\"} 1"; then
+    note ok "per-member refute agrees across METRICS/JSON/PROMETHEUS"
+else
+    note fail "per-member refute agrees across METRICS/JSON/PROMETHEUS"
+    echo "$metrics" | grep REFUTE; echo "$prom" | grep refute
+fi
+watch_refute="$(event_field "$TMP/watch1.out" '^EVENT [0-9]+ REVIVED 127\.0\.0\.1:17512 ' refute_ms)"
+file_refute="$(event_field "$TMP/n1/events" 'REVIVED 127\.0\.0\.1:17512 ' refute_ms)"
+if [ "$watch_refute" = "$refute_mean" ] && [ "$file_refute" = "$refute_mean" ]; then
+    note ok "EVENT/persisted refute_ms agrees ($watch_refute ms)"
+else
+    note fail "EVENT/persisted refute_ms agrees (watch='$watch_refute' file='$file_refute')"
 fi
 
 echo "refute: $PASS passed, $FAIL failed"
