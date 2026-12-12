@@ -125,7 +125,7 @@ else
     note fail "METRICS reports suspect_refuted=1 (got '$refuted')"
     echo "--- ctl output:"; echo "$metrics"
 fi
-if echo "$metrics" | grep -qE "refute_latency_ms mean=[0-9]+ max=[0-9]+ samples=1"; then
+if echo "$metrics" | grep -qE "refute_latency_ms mean=[0-9]+ max=[0-9]+ samples=1 hist=\[[0-9,]+\]"; then
     note ok "METRICS reports one measured refute-latency sample"
 else
     note fail "METRICS reports one measured refute-latency sample"
@@ -133,7 +133,7 @@ else
 fi
 json="$(ctl 18511 JSON)"
 if echo "$json" | grep -q '"suspect_refuted":1' \
-   && echo "$json" | grep -q '"refute_latency_ms":{"mean":[0-9]*,"max":[0-9]*,"samples":1}'; then
+   && echo "$json" | grep -qE '"refute_latency_ms":\{"mean":[0-9]+,"max":[0-9]+,"samples":1,"hist":\[[0-9,]+\]\}'; then
     note ok "JSON carries suspect_refuted and the refute-latency group"
 else
     note fail "JSON carries suspect_refuted and the refute-latency group"

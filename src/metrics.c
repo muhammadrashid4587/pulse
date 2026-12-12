@@ -52,6 +52,16 @@ void metrics_note_suspect_refuted(pulse_metrics_t *m, int64_t duration_ms) {
         m->refute_samples++;
         m->refute_sum_ms += duration_ms;
         if (duration_ms > m->refute_max_ms) m->refute_max_ms = duration_ms;
+        /* Bucket 0 is < 100 ms, bucket 1 is 100-249, bucket 2 is
+         * 250-499, bucket 3 is 500-999, bucket 4 is >= 1000 —
+         * the detection histogram's bounds and boundary rule
+         * (1.26.0). */
+        static const int64_t bounds[] = PULSE_REFUTE_HIST_BOUNDS;
+        int bucket = 0;
+        while (bucket < PULSE_REFUTE_HIST_BUCKETS - 1 &&
+               duration_ms >= bounds[bucket])
+            bucket++;
+        m->refute_hist[bucket]++;
     }
 }
 
@@ -197,6 +207,16 @@ void metrics_suspect_dead_hist_json(const pulse_metrics_t *m, char *buf,
              (long long)m->suspect_dead_hist[4]);
 }
 
+void metrics_refute_hist_json(const pulse_metrics_t *m, char *buf,
+                              size_t len) {
+    snprintf(buf, len, "%lld,%lld,%lld,%lld,%lld",
+             (long long)m->refute_hist[0],
+             (long long)m->refute_hist[1],
+             (long long)m->refute_hist[2],
+             (long long)m->refute_hist[3],
+             (long long)m->refute_hist[4]);
+}
+
 void metrics_rtt_hist_json(const pulse_metrics_t *m, char *buf,
                            size_t len) {
     snprintf(buf, len, "%lld,%lld,%lld,%lld,%lld",
@@ -313,7 +333,7 @@ void metrics_seed_rejoin_backoff_json(const pulse_metrics_t *m, char *buf,
 
 void metrics_format(const pulse_metrics_t *m, char *buf, size_t len) {
     char detect[96], suspect_dead[96], refute[96], rtt[96];
-    char hist[64], sdhist[64], rtthist[64];
+    char hist[64], sdhist[64], rfhist[64], rtthist[64];
     /* Per-seed breakdown: 16 seeds at most, each "host:port=N" —
      * a 64-char id plus a count — fits in ~1.2 KB worst case. */
     char by_seed[1408];
@@ -335,6 +355,7 @@ void metrics_format(const pulse_metrics_t *m, char *buf, size_t len) {
                  m->rtt_max_ms);
     metrics_detect_hist_json(m, hist, sizeof hist);
     metrics_suspect_dead_hist_json(m, sdhist, sizeof sdhist);
+    metrics_refute_hist_json(m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(m, rtthist, sizeof rtthist);
     metrics_seed_rejoins_text(m, by_seed, sizeof by_seed);
     metrics_seed_last_rejoin_text(m, last_rejoin, sizeof last_rejoin);
@@ -350,7 +371,8 @@ void metrics_format(const pulse_metrics_t *m, char *buf, size_t len) {
              "indirect_answered=%lld indirect_unanswered=%lld "
              "indirect_relayless=%lld "
              "detect_latency_ms %s hist=[%s] suspect_to_dead_ms %s "
-             "hist=[%s] refute_latency_ms %s probe_rtt_ms %s hist=[%s]",
+             "hist=[%s] refute_latency_ms %s hist=[%s] "
+             "probe_rtt_ms %s hist=[%s]",
              (long long)m->suspected, (long long)m->dead,
              (long long)m->refutes, (long long)m->joins,
              (long long)m->seed_rejoins, by_seed, last_rejoin, backoff,
@@ -363,5 +385,5 @@ void metrics_format(const pulse_metrics_t *m, char *buf, size_t len) {
              (long long)m->indirect_answered,
              (long long)m->indirect_unanswered,
              (long long)m->indirect_relayless, detect, hist,
-             suspect_dead, sdhist, refute, rtt, rtthist);
+             suspect_dead, sdhist, refute, rfhist, rtt, rtthist);
 }

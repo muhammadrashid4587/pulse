@@ -45,6 +45,20 @@
 #define PULSE_SUSPECT_DEAD_HIST_BUCKETS 5
 #define PULSE_SUSPECT_DEAD_HIST_BOUNDS { 100, 250, 500, 1000 }
 
+/* Refute-latency histogram (1.26.0): the same five buckets over
+ * the locally measured refute latencies (how long a false
+ * suspicion sat SUSPECT before the peer came back ALIVE), so
+ * that group's mean/max cannot hide a slow tail either — after
+ * 1.25.0 refute_latency_ms was the last summary-only latency
+ * group. Same bounds as detection/suspect-to-dead
+ * (100/250/500/1000) so all three halves of a suspicion's life
+ * read on one scale: a quick all-clear lands < 250, a peer that
+ * only just beat the suspect timeout lands at 250-499 or
+ * beyond. Only locally revived peers are bucketed, like the
+ * mean/max: a refutation learned from gossip adds no sample. */
+#define PULSE_REFUTE_HIST_BUCKETS 5
+#define PULSE_REFUTE_HIST_BOUNDS { 100, 250, 500, 1000 }
+
 /* Probe-RTT histogram (0.48.0): 5 buckets over the direct-probe
  * round-trip times, so the mean RTT cannot hide a slow tail — a
  * peer that usually answers in under a millisecond but sometimes
@@ -138,6 +152,7 @@ typedef struct {
     int64_t refute_samples;
     int64_t refute_sum_ms;
     int64_t refute_max_ms;
+    int64_t refute_hist[PULSE_REFUTE_HIST_BUCKETS];
     /* Adaptive probe interval (0.18.0): probe cycles that ran at the
      * fast interval because at least one peer was SUSPECT. Zero on a
      * cluster that never had a suspect; it is the only trace that the
@@ -346,7 +361,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           indirect_unanswered=N indirect_relayless=N
  *           detect_latency_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           suspect_to_dead_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
- *           refute_latency_ms mean=X max=Y samples=N
+ *           refute_latency_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  *           probe_rtt_ms mean=X max=Y samples=N hist=[a,b,c,d,e]
  * mean/max are "-" when there are no samples. The histograms are
  * always present (all zeros before any sample). The per-seed
@@ -408,6 +423,11 @@ void metrics_detect_hist_json(const pulse_metrics_t *m, char *buf,
  * for the JSON suspect_to_dead_ms.hist array. */
 void metrics_suspect_dead_hist_json(const pulse_metrics_t *m, char *buf,
                                     size_t len);
+
+/* Format the refute-latency histogram (1.26.0) the same way,
+ * for the JSON refute_latency_ms.hist array. */
+void metrics_refute_hist_json(const pulse_metrics_t *m, char *buf,
+                              size_t len);
 
 /* Format the probe-RTT histogram the same way, for the JSON
  * probe_rtt_ms.hist array. */

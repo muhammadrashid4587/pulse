@@ -656,6 +656,7 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
         out->refute_samples = 1;
         out->refute_sum_ms = 120;
         out->refute_max_ms = 120;
+        out->refute_hist[1] = 1; /* 120 in 100-249 (1.26.0) */
         /* Five probe-RTT samples, one per bucket (0.48.0): 0, 2, 7,
          * 25 and 80 ms — mean 22, max 80, hist [1,1,1,1,1]. */
         out->rtt_samples = 5;
@@ -2132,7 +2133,8 @@ int main(void) {
             "indirect_relayless=0 "
             "detect_latency_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] suspect_to_dead_ms mean=- max=- "
-            "samples=0 hist=[0,0,0,0,0] refute_latency_ms mean=- max=- samples=0 "
+            "samples=0 hist=[0,0,0,0,0] refute_latency_ms mean=- max=- "
+            "samples=0 hist=[0,0,0,0,0] "
             "probe_rtt_ms mean=- max=- samples=0 "
             "hist=[0,0,0,0,0] slow_peers=0 quiet_peers=0 "
             "gossip_stall_peers=0 "
@@ -2386,6 +2388,10 @@ int main(void) {
     /* SUSPECT -> DEAD histogram (1.25.0): same shape, empty here. */
     CHECK(strstr(reply,
                  "\"suspect_to_dead_ms\":{\"mean\":null,\"max\":0,"
+                 "\"samples\":0,\"hist\":[0,0,0,0,0]}") != NULL);
+    /* Refute-latency histogram (1.26.0): same shape, empty here. */
+    CHECK(strstr(reply,
+                 "\"refute_latency_ms\":{\"mean\":null,\"max\":0,"
                  "\"samples\":0,\"hist\":[0,0,0,0,0]}") != NULL);
     /* Time since last contact (0.59.0): each member carries
      * "last_seen_ms" — a number for a peer heard from, null for
@@ -3026,6 +3032,16 @@ int main(void) {
         CHECK(strstr(preply, "pulse_suspect_to_dead_ms_bucket{le=\"+Inf\"} 1\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_to_dead_ms_sum 301\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_to_dead_ms_count 1\n") != NULL);
+        /* Refute-latency histogram (1.26.0): the one canned
+         * 120 ms sample lands in 100-249, cumulative 0,1,1,1,1. */
+        CHECK(strstr(preply, "# TYPE pulse_refute_latency_ms histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_bucket{le=\"100\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_bucket{le=\"250\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_bucket{le=\"500\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_bucket{le=\"1000\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_bucket{le=\"+Inf\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_sum 120\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_count 1\n") != NULL);
         /* Probe-RTT histogram (0.48.0): the same shape as the
          * detection histogram — mean/max/samples gauges plus a
          * real histogram with cumulative buckets — over the five
@@ -3381,12 +3397,13 @@ int main(void) {
      * the never-heard-from dead peer have no phi gauge at all. */
     g_phi_mode = 1;
     {
-        /* 16 KB, not 8 KB: the phi-mode reply carries the phi and
-         * phi-history families on top of the rest, and 0.62.0's
-         * pulse_quiet_peers family pushed it past 8 KB — a
+        /* 32 KB, not 16 KB: the phi-mode reply carries the phi and
+         * phi-history families on top of the rest, and 1.26.0's
+         * pulse_refute_latency_ms histogram pushed it past 16 KB
+         * (0.62.0's pulse_quiet_peers had pushed it past 8 KB) — a
          * truncated reply drops the phi-history samples gauges
          * at the end. */
-        char preply[16384];
+        char preply[32768];
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "# TYPE pulse_member_phi gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_member_phi{member=\"127.0.0.1:17901\"} 30.00\n") != NULL);
@@ -3487,6 +3504,9 @@ int main(void) {
         CHECK(strstr(preply, "pulse_suspect_to_dead_ms_bucket{le=\"+Inf\"} 0\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_to_dead_ms_sum 0\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_to_dead_ms_count 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_bucket{le=\"+Inf\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_sum 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_refute_latency_ms_count 0\n") != NULL);
         CHECK(strstr(preply, "pulse_suspected_total 0\n") != NULL);
     }
 

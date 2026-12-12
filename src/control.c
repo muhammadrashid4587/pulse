@@ -1793,7 +1793,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                  pf.dropped, pf.kept, pf.bad);
     }
     char dmean[16], smean[16], rmean[16], pmean[16], dhist[64],
-        sdhist[64], prhist[64];
+        sdhist[64], rfhist[64], prhist[64];
     if (m.detect_samples > 0)
         snprintf(dmean, sizeof dmean, "%lld",
                  (long long)(m.detect_sum_ms / m.detect_samples));
@@ -1820,6 +1820,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         snprintf(pmean, sizeof pmean, "null");
     metrics_detect_hist_json(&m, dhist, sizeof dhist);
     metrics_suspect_dead_hist_json(&m, sdhist, sizeof sdhist);
+    metrics_refute_hist_json(&m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(&m, prhist, sizeof prhist);
     /* Per-seed seed-rejoin breakdown (0.54.0): the same counts
      * METRICS reports as seed_rejoins_by_seed, as a JSON object —
@@ -1906,7 +1907,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"samples\":%lld,\"hist\":[%s]},\"suspect_to_dead_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"refute_latency_ms\":{\"mean\":%s,"
-        "\"max\":%lld,\"samples\":%lld},\"probe_rtt_ms\":{\"mean\":%s,"
+        "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
+        "\"probe_rtt_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]}},\"peer_file\":%s,"
         "\"watch\":{\"subscribers\":%d,\"sessions\":%llu,"
         "\"delivered\":%llu,\"filtered\":%llu,\"dropped\":%llu,"
@@ -1937,7 +1939,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.suspect_dead_max_ms,
         (long long)m.suspect_dead_samples, sdhist,
         rmean, (long long)m.refute_max_ms,
-        (long long)m.refute_samples,
+        (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
         pfjson, ws.current,
@@ -1969,7 +1971,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
  * histogram: the same five buckets METRICS reports as hist, with
  * _sum and _count, so a scraper can compute quantiles instead of
  * trusting the mean; since 1.25.0 the SUSPECT -> DEAD duration
- * rides the same way too (same bounds). The probe RTT rides the same way since
+ * rides the same way too (same bounds), and since 1.26.0 the
+ * refute latency does as well. The probe RTT rides the same way since
  * 0.48.0: mean/max/samples gauges plus a real histogram over the
  * same five buckets METRICS reports as probe_rtt_ms hist
  * (<1, 1-4, 5-9, 10-49, >=50 ms). Each member rides as a pulse_member_info
@@ -2481,6 +2484,40 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         "# TYPE pulse_refute_latency_ms_samples gauge\n"
         "pulse_refute_latency_ms_samples %lld\n",
         (long long)m.refute_samples) == 0;
+    /* Refute-latency histogram (1.26.0): the same shape as the
+     * detection-latency histogram — cumulative buckets over the
+     * same five bounds METRICS/JSON report as refute_latency_ms
+     * hist, with _sum and _count — so a scraper can quantile how
+     * long false suspicions stay visible instead of trusting
+     * their mean. */
+    {
+        static const int64_t bounds[] = PULSE_REFUTE_HIST_BOUNDS;
+        int64_t cumulative = 0;
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_refute_latency_ms Time a refuted "
+            "suspicion sat SUSPECT, in ms.\n"
+            "# TYPE pulse_refute_latency_ms histogram\n") == 0;
+        for (int b = 0; b < PULSE_REFUTE_HIST_BUCKETS; b++) {
+            cumulative += m.refute_hist[b];
+            if (b < PULSE_REFUTE_HIST_BUCKETS - 1) {
+                ok &= prom_add(&buf, &cap, &used,
+                    "pulse_refute_latency_ms_bucket{le=\"%lld\"} "
+                    "%lld\n",
+                    (long long)bounds[b],
+                    (long long)cumulative) == 0;
+            } else {
+                ok &= prom_add(&buf, &cap, &used,
+                    "pulse_refute_latency_ms_bucket{le=\"+Inf\"} "
+                    "%lld\n",
+                    (long long)cumulative) == 0;
+            }
+        }
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_refute_latency_ms_sum %lld\n"
+            "pulse_refute_latency_ms_count %lld\n",
+            (long long)m.refute_sum_ms,
+            (long long)m.refute_samples) == 0;
+    }
     /* Watch stream state: current subscribers are a gauge, the
      * session and delivery / drop counts are lifetime totals. */
     ok &= prom_add(&buf, &cap, &used,

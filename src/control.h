@@ -552,7 +552,10 @@
  *       buckets METRICS reports as hist, cumulative, with _sum and
  *       _count), and since 1.25.0 the SUSPECT -> DEAD duration
  *       the same way (pulse_suspect_to_dead_ms histogram, same
- *       bounds, _sum and _count). Each member rides as a "pulse_member_info" gauge
+ *       bounds, _sum and _count), and since 1.26.0 the refute
+ *       latency the same way (pulse_refute_latency_ms histogram,
+ *       same bounds, _sum and _count). Each member rides as a
+ *       "pulse_member_info" gauge
  *       (1, labelled by member, state and source). The last and
  *       mean probe RTT per member ride as "pulse_member_rtt_ms"
  *       and "pulse_member_rtt_mean_ms" gauges (0.40.0), one line

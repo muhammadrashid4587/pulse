@@ -130,6 +130,8 @@ if [ -n "$P1" ] \
    && printf '%s' "$P1" | grep -q '^pulse_detect_latency_ms_count 0$' \
    && printf '%s' "$P1" | grep -q '^# TYPE pulse_suspect_to_dead_ms histogram$' \
    && printf '%s' "$P1" | grep -q '^pulse_suspect_to_dead_ms_count 0$' \
+   && printf '%s' "$P1" | grep -q '^# TYPE pulse_refute_latency_ms histogram$' \
+   && printf '%s' "$P1" | grep -q '^pulse_refute_latency_ms_count 0$' \
    && printf '%s' "$P1" | grep -q '^pulse_member_info{member="127.0.0.1:17881",state="ALIVE",source="self"} 1$' \
    && printf '%s' "$P1" | grep -q '^pulse_member_info{member="127.0.0.1:17882",state="ALIVE",source="peer-file"} 1$' \
    && printf '%s' "$P1" | grep -q '^# TYPE pulse_member_rtt_ms gauge$' \

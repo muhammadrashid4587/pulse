@@ -43,6 +43,10 @@ int main(void) {
     CHECK(strcmp(hbuf, "0,0,0,0,0") == 0);
     metrics_suspect_dead_hist_json(&m, hbuf, sizeof hbuf);
     CHECK(strcmp(hbuf, "0,0,0,0,0") == 0);
+    metrics_refute_hist_json(&m, hbuf, sizeof hbuf);
+    CHECK(strcmp(hbuf, "0,0,0,0,0") == 0);
+    CHECK(strstr(buf, "refute_latency_ms mean=- max=- samples=0 "
+                      "hist=[0,0,0,0,0]") != NULL);
 
     /* Locally detected suspicions feed the latency stats: mean is the
      * integer mean, max is the largest sample. */
@@ -289,7 +293,8 @@ int main(void) {
     CHECK(m.refute_samples == 0);
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "suspect_refuted=0") != NULL);
-    CHECK(strstr(buf, "refute_latency_ms mean=- max=- samples=0") != NULL);
+    CHECK(strstr(buf, "refute_latency_ms mean=- max=- samples=0 "
+                      "hist=[0,0,0,0,0]") != NULL);
     metrics_note_suspect_refuted(&m, 120);
     metrics_note_suspect_refuted(&m, 300);
     CHECK(m.suspect_refuted == 2);
@@ -301,7 +306,30 @@ int main(void) {
     CHECK(m.refute_samples == 2);
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "suspect_refuted=3") != NULL);
-    CHECK(strstr(buf, "refute_latency_ms mean=210 max=300 samples=2") != NULL);
+    CHECK(strstr(buf, "refute_latency_ms mean=210 max=300 samples=2 "
+                      "hist=[0,1,1,0,0]") != NULL);
+    /* Refute-latency histogram (1.26.0): same buckets and
+     * boundary rule as detection — 50 -> <100, 100 -> 100-249,
+     * 250 -> 250-499, 500 -> 500-999, 1000 -> >=1000 — on top
+     * of the 120/300 above, buckets summing to refute_samples;
+     * the gossiped refutation above (-1) bucketed nothing. */
+    metrics_note_suspect_refuted(&m, 50);
+    metrics_note_suspect_refuted(&m, 100);
+    metrics_note_suspect_refuted(&m, 250);
+    metrics_note_suspect_refuted(&m, 500);
+    metrics_note_suspect_refuted(&m, 1000);
+    CHECK(m.refute_hist[0] == 1);
+    CHECK(m.refute_hist[1] == 2); /* 120, 100 */
+    CHECK(m.refute_hist[2] == 2); /* 300, 250 */
+    CHECK(m.refute_hist[3] == 1);
+    CHECK(m.refute_hist[4] == 1);
+    CHECK(m.refute_hist[0] + m.refute_hist[1] + m.refute_hist[2] +
+          m.refute_hist[3] + m.refute_hist[4] == m.refute_samples);
+    metrics_refute_hist_json(&m, hbuf, sizeof hbuf);
+    CHECK(strcmp(hbuf, "1,2,2,1,1") == 0);
+    metrics_format(&m, buf, sizeof buf);
+    CHECK(strstr(buf, "refute_latency_ms mean=331 max=1000 samples=7 "
+                      "hist=[1,2,2,1,1]") != NULL);
 
     /* Relayed indirect probes expired (1.3.0): a PING_REQ this node
      * took on as a relay whose target never answered, swept after
