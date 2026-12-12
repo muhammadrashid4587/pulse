@@ -173,6 +173,35 @@ int metrics_seed_rejoin_backoff_hist(
     return n;
 }
 
+int metrics_seed_rejoin_failures_hist(
+    const pulse_metrics_t *m, const member_table_t *t,
+    const char *self_id,
+    int64_t raw[PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS],
+    int64_t *sum) {
+    static const int64_t bounds[] =
+        PULSE_SEED_REJOIN_FAILURES_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS; b++)
+        raw[b] = 0;
+    if (sum) *sum = 0;
+    if (!t) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        const member_t *mem = &t->members[i];
+        if (self_id && strcmp(mem->id, self_id) == 0) continue;
+        const pulse_seed_rejoin_entry_t *e =
+            m ? metrics_seed_rejoin_entry(m, mem->id) : NULL;
+        int64_t failures = e ? e->failures : 0;
+        int b = 0;
+        while (b < PULSE_SEED_REJOIN_FAILURES_HIST_NBOUNDS &&
+               failures > bounds[b])
+            b++;
+        raw[b]++;
+        if (sum) *sum += failures;
+        n++;
+    }
+    return n;
+}
+
 void metrics_reset_seed_backoff(pulse_metrics_t *m, const char *seed_id) {
     if (seed_id == NULL) return;
     for (int i = 0; i < m->seed_rejoin_seed_count; i++) {

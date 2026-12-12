@@ -413,6 +413,77 @@ int main(void) {
                                                raw, &sum) == 0);
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
     }
+    /* Cluster seed-rejoin-failures histogram (1.45.0):
+     * current per-seed failures streaks read against the
+     * member table, bucketed on the schedule's own 0/1/2/
+     * 3/10 attempt stages. Members with streaks (no
+     * entry)/1/2/3/10/11/2 give [1,1,2,1,1,1] (bound in
+     * its own bucket, past 10 in the last, never-re-joined
+     * counted at 0); self (even with a huge entry)
+     * excluded, SUSPECT and DEAD members keep theirs, and
+     * an entry for a seed no longer in the table (GC'd)
+     * contributes no sample. Resetting a seed that came
+     * back collapses it to <=0 without touching the
+     * others. Table built by hand: the helper reads ids
+     * and states only. */
+    {
+        pulse_metrics_t hm;
+        metrics_init(&hm);
+        static const int64_t streaks[] = {1, 2, 3, 10, 11, 2};
+        member_table_t ht;
+        memset(&ht, 0, sizeof ht);
+        snprintf(ht.members[0].id, PULSE_ID_LEN, "127.0.0.1:17880");
+        ht.count = 1;
+        for (int i = 0; i < 7; i++) {
+            snprintf(ht.members[ht.count].id, PULSE_ID_LEN,
+                     "127.0.0.1:%d", 17890 + i);
+            if (i == 5) ht.members[ht.count].state = MEMBER_SUSPECT;
+            if (i == 6) ht.members[ht.count].state = MEMBER_DEAD;
+            ht.count++;
+        }
+        /* Entries: self huge, members 17891..17896 the
+         * streaks above (17890 has none), plus a GC'd
+         * seed. */
+        snprintf(hm.seed_rejoins_by_seed[0].id, PULSE_ID_LEN,
+                 "127.0.0.1:17880");
+        hm.seed_rejoins_by_seed[0].failures = 999;
+        for (int i = 0; i < 6; i++) {
+            snprintf(hm.seed_rejoins_by_seed[1 + i].id, PULSE_ID_LEN,
+                     "127.0.0.1:%d", 17891 + i);
+            hm.seed_rejoins_by_seed[1 + i].failures = streaks[i];
+        }
+        snprintf(hm.seed_rejoins_by_seed[7].id, PULSE_ID_LEN,
+                 "127.0.0.1:17999");
+        hm.seed_rejoins_by_seed[7].failures = 7;
+        hm.seed_rejoin_seed_count = 8;
+        int64_t raw[PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS];
+        int64_t sum = -1;
+        int n = metrics_seed_rejoin_failures_hist(
+            &hm, &ht, "127.0.0.1:17880", raw, &sum);
+        CHECK(n == 7);
+        CHECK(raw[0] == 1 && raw[1] == 1 && raw[2] == 2 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 29);
+        /* The 1-streak seed came back: its reset streak
+         * reads as no streak, in <=0 with the quiet
+         * member, and the sum drops by exactly 1. */
+        metrics_reset_seed_backoff(&hm, "127.0.0.1:17891");
+        CHECK(metrics_seed_rejoin_failures_hist(
+                  &hm, &ht, "127.0.0.1:17880", raw, &sum) == 7);
+        CHECK(raw[0] == 2 && raw[1] == 0 && raw[2] == 2 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 28);
+        CHECK(metrics_seed_rejoin_failures_hist(
+                  &hm, &ht, "127.0.0.1:17880", raw, NULL) == 7);
+        /* NULL metrics: every member counts at 0. */
+        CHECK(metrics_seed_rejoin_failures_hist(
+                  NULL, &ht, "127.0.0.1:17880", raw, &sum) == 7);
+        CHECK(raw[0] == 7 && raw[1] == 0 && sum == 0);
+        sum = -1;
+        CHECK(metrics_seed_rejoin_failures_hist(&hm, NULL, NULL,
+                                                raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
+    }
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=127.0.0.1:17101=0,"
                       "127.0.0.1:17103=10000") != NULL);

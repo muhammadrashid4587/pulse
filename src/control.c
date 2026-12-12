@@ -1865,6 +1865,43 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)raw[4], (long long)raw[5], n);
         if (send_all(fd, srbhline) != 0) return;
     }
+    /* Cluster seed-rejoin-failures histogram (1.45.0): the
+     * current per-member consecutive unanswered re-JOIN
+     * counts as one distribution --
+     * "SEEDREJOINFAILURESHIST [a,b,c,d,e,f] <members>", raw
+     * six-bucket counts (<=0, (0,1], (1,2], (2,3], (3,10],
+     * >10, the backoff schedule's own stages in attempts,
+     * bound in its own bucket) summing to <members>, every
+     * non-self member counted -- never re-joined (or not a
+     * seed, or ALIVE again and reset) at 0, since the
+     * streak is always a number, so seeds climbing right
+     * together are an outage deepening and one seed alone
+     * past 10 is a seed that is gone; SUSPECT/DEAD keeping
+     * their streaks until GC, self excluded -- after the
+     * SEEDREJOINBACKOFFHIST line. A seed mid-streak that
+     * was GC'd or has not joined yet contributes no
+     * sample, so the shape can sum below the per-seed
+     * entries. Always present, all zeros / 0 members when
+     * the table holds only self; a snapshot of the current
+     * (exact, never jittered) streaks, so it walks right
+     * as an outage deepens and collapses to <=0 as seeds
+     * recover, without bucketing every per-seed entry
+     * client-side. Same raw counts JSON reports as
+     * metrics.seed_rejoin_failures_hist and PROMETHEUS as
+     * cumulative pulse_seed_rejoin_failures_hist. */
+    {
+        int64_t raw[PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS];
+        int n = metrics_seed_rejoin_failures_hist(&m, &t,
+                                                  hooks->self_id,
+                                                  raw, NULL);
+        char srfhline[160];
+        snprintf(srfhline, sizeof srfhline,
+                 "\nSEEDREJOINFAILURESHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, srfhline) != 0) return;
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -2667,6 +2704,36 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)srb_raw[0], (long long)srb_raw[1],
              (long long)srb_raw[2], (long long)srb_raw[3],
              (long long)srb_raw[4], (long long)srb_raw[5]);
+    /* Cluster seed-rejoin-failures histogram (1.45.0): the
+     * current per-member consecutive unanswered re-JOIN
+     * counts as one distribution in the metrics object --
+     * raw six-bucket counts (<=0, (0,1], (1,2], (2,3],
+     * (3,10], >10, the backoff schedule's own stages in
+     * attempts) summing to "members", every non-self
+     * member counted (never re-joined, not a seed, or
+     * ALIVE again and reset at 0, so seeds climbing right
+     * together are an outage deepening and one seed alone
+     * past 10 is a seed that is gone; SUSPECT/DEAD keep
+     * their streaks until GC; self excluded; a seed
+     * mid-streak that was GC'd or has not joined yet
+     * contributes no sample, so the summed streaks can sit
+     * below the per-seed entries'). The key carries a
+     * _hist suffix matching the seed_rejoin_backoff_ms_hist
+     * sibling, leaving the plain name for a per-seed
+     * failures breakdown. Always present, all zeros with
+     * 0 members when the table holds only self; a snapshot
+     * of the current (exact, never jittered) streaks.
+     * Same raw counts METRICS reports as
+     * SEEDREJOINFAILURESHIST and PROMETHEUS as cumulative
+     * pulse_seed_rejoin_failures_hist. */
+    int64_t srf_raw[PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS];
+    int seed_failures_members = metrics_seed_rejoin_failures_hist(
+        &m, &t, hooks->self_id, srf_raw, NULL);
+    char srfhist[96];
+    snprintf(srfhist, sizeof srfhist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)srf_raw[0], (long long)srf_raw[1],
+             (long long)srf_raw[2], (long long)srf_raw[3],
+             (long long)srf_raw[4], (long long)srf_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2887,6 +2954,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"relay_dropped_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"seed_rejoins_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"seed_rejoin_backoff_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"seed_rejoin_failures_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2935,6 +3003,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         relay_members, relhist[2],
         seed_rejoin_members, srhist,
         seed_backoff_members, srbhist,
+        seed_failures_members, srfhist,
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -5135,6 +5204,56 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_seed_rejoin_backoff_ms_hist_bucket{le=\"+Inf\"} %lld\n"
             "pulse_seed_rejoin_backoff_ms_hist_sum %lld\n"
             "pulse_seed_rejoin_backoff_ms_hist_count %d\n",
+            (long long)cum, (long long)sum, n) == 0;
+    }
+    /* Cluster seed-rejoin-failures histogram (1.45.0): the
+     * current per-member consecutive unanswered re-JOIN
+     * counts as one cumulative histogram over current
+     * streaks -- pulse_seed_rejoin_failures_hist (the
+     * _hist suffix matching the backoff sibling, leaving
+     * the plain name for a labelled per-seed gauge), le
+     * 0/1/2/3/10/+Inf on the backoff schedule's own stages
+     * in attempts, _sum the streaks summed across the
+     * counted members, _count the members counted (every
+     * non-self member, never re-joined or not a seed or
+     * ALIVE again and reset at 0, DEAD until GC; a seed
+     * mid-streak that was GC'd or has not joined yet
+     * contributes no sample, so _sum can sit below the
+     * per-seed entries'), so a scraper can alert on seeds
+     * piling past 10 -- a seed gone for a long stretch --
+     * without aggregating every per-seed entry. Always
+     * emitted, all zeros when the table holds only self;
+     * raw buckets are successive differences, matching
+     * JSON/METRICS. Snapshot at scrape time of the current
+     * (exact, never jittered) streaks: the shape walks
+     * right as an outage deepens and collapses to <=0 as
+     * seeds recover. */
+    {
+        static const int64_t bounds[] =
+            PULSE_SEED_REJOIN_FAILURES_HIST_BOUNDS;
+        int64_t raw[PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS];
+        int64_t sum = 0;
+        int n = metrics_seed_rejoin_failures_hist(&m, &t,
+                                                  hooks->self_id,
+                                                  raw, &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_seed_rejoin_failures_hist Current "
+            "consecutive unanswered re-JOINs per member as "
+            "seed across the cluster.\n"
+            "# TYPE pulse_seed_rejoin_failures_hist histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0;
+             b < PULSE_SEED_REJOIN_FAILURES_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_seed_rejoin_failures_hist_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_SEED_REJOIN_FAILURES_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_seed_rejoin_failures_hist_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_seed_rejoin_failures_hist_sum %lld\n"
+            "pulse_seed_rejoin_failures_hist_count %d\n",
             (long long)cum, (long long)sum, n) == 0;
     }
     /* Per-member relay counters (1.12.0): the relay-side ledger

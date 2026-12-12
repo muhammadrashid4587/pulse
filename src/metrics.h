@@ -122,6 +122,26 @@
 #define PULSE_SEED_REJOIN_BACKOFF_HIST_NBOUNDS 5
 #define PULSE_SEED_REJOIN_BACKOFF_HIST_BUCKETS 6
 
+/* Cluster seed-rejoin-failures histogram (1.45.0): bucket
+ * bounds for the distribution of current per-member
+ * consecutive unanswered re-JOINs (the per-seed failures
+ * count, read against the member table) -- the backoff
+ * schedule's own stages in attempts rather than ms, so it
+ * diffs against the backoff-delay histogram (1.44.0)
+ * without the jitter: <=0 (no streak: never re-joined,
+ * not a seed, or ALIVE again and reset), (0,1] (first
+ * miss, 10 s wait), (1,2] (20 s), (2,3] (third miss, the
+ * 30 s cap reached), (3,10] (at the cap for minutes),
+ * >10 (a seed gone for a long stretch). 0 is a real value
+ * here, so quiet members are counted, not excluded; seeds
+ * climbing right together are an outage deepening, one
+ * seed alone past 10 is a seed that is gone while the
+ * rest recovered. Unlike the delay, the streak is exact
+ * policy state, never jittered. */
+#define PULSE_SEED_REJOIN_FAILURES_HIST_BOUNDS { 0, 1, 2, 3, 10 }
+#define PULSE_SEED_REJOIN_FAILURES_HIST_NBOUNDS 5
+#define PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS 6
+
 typedef struct {
     char id[PULSE_ID_LEN]; /* seed id, "host:port", IPv6 bracketed */
     int64_t count;         /* re-JOINs sent to this seed */
@@ -392,6 +412,42 @@ int metrics_seed_rejoin_backoff_hist(
     const pulse_metrics_t *m, const member_table_t *t,
     const char *self_id,
     int64_t raw[PULSE_SEED_REJOIN_BACKOFF_HIST_BUCKETS],
+    int64_t *sum);
+/* Cluster seed-rejoin-failures histogram (1.45.0): the
+ * distribution of the current per-member consecutive
+ * unanswered re-JOIN counts across the table -- one
+ * sample per non-self member, its value the per-seed
+ * entry's failures when the member is a seed this node
+ * has re-joined, 0 when it has no entry (never re-joined,
+ * or not a seed at all) or its streak was reset because
+ * the seed is ALIVE again -- the count is always a
+ * number, so 0 is a real reading (no streak) and quiet
+ * members are counted, not excluded; seeds climbing
+ * right together are an outage deepening through the
+ * schedule, one seed alone past 10 is a seed that is
+ * gone while the rest recovered; SUSPECT and DEAD
+ * members keep their streaks until GC; self excluded,
+ * since a node never re-joins itself -- as raw counts in
+ * PULSE_SEED_REJOIN_FAILURES_HIST_BOUNDS buckets (<=0,
+ * (0,1], (1,2], (2,3], (3,10], >10), a streak exactly at
+ * a bound in that bound's bucket (the Prometheus le
+ * rule). The streak is exact, never jittered, so this
+ * shape pins the schedule stage the jittered backoff
+ * delays (1.44.0) only approximate. Snapshot of the
+ * current streaks, not a lifetime counter: the shape
+ * walks right as an outage deepens and collapses back
+ * to <=0 as seeds recover -- and a seed mid-streak that
+ * has been GC'd (or has not joined yet) contributes no
+ * sample, so the summed streaks can sit below the
+ * per-seed entries'. The buckets sum to the returned
+ * member count, and sum (when non-NULL) holds the
+ * streaks summed across those members for the
+ * PROMETHEUS _sum. 0 and all-zero raw for a NULL table;
+ * a NULL metrics counts every member at 0. */
+int metrics_seed_rejoin_failures_hist(
+    const pulse_metrics_t *m, const member_table_t *t,
+    const char *self_id,
+    int64_t raw[PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS],
     int64_t *sum);
 /* The seed is ALIVE again: its backoff resets — failures,
  * next_delay_ms and next_due_ms all go to 0, so the next outage

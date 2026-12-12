@@ -2271,7 +2271,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
-        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nseedhist = 0, nseedbackoffhist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nseedhist = 0, nseedbackoffhist = 0, nseedfailureshist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2466,6 +2466,16 @@ int main(void) {
                 CHECK(strcmp(line,
                              "SEEDREJOINBACKOFFHIST [3,0,0,0,0,0] 3") == 0);
                 nseedbackoffhist++;
+            } else if (nseedfailureshist < 1) {
+                /* Cluster seed-rejoin-failures histogram
+                 * (1.45.0): SEEDREJOINFAILURESHIST after
+                 * the SEEDREJOINBACKOFFHIST line -- canned
+                 * metrics mode 0 has no per-seed entries,
+                 * so all three non-self members sit at
+                 * <=0 (no streak). */
+                CHECK(strcmp(line,
+                             "SEEDREJOINFAILURESHIST [3,0,0,0,0,0] 3") == 0);
+                nseedfailureshist++;
             } else {
                 CHECK(0);
             }
@@ -2497,6 +2507,7 @@ int main(void) {
         CHECK(nrelayhist == 3);
         CHECK(nseedhist == 1);
         CHECK(nseedbackoffhist == 1);
+        CHECK(nseedfailureshist == 1);
         CHECK(line != NULL && strcmp(line, "END") == 0);
     }
 
@@ -3612,6 +3623,19 @@ int main(void) {
         CHECK(strstr(preply, "pulse_seed_rejoin_backoff_ms_hist_bucket{le=\"+Inf\"} 3\n") != NULL);
         CHECK(strstr(preply, "pulse_seed_rejoin_backoff_ms_hist_sum 0\n") != NULL);
         CHECK(strstr(preply, "pulse_seed_rejoin_backoff_ms_hist_count 3\n") != NULL);
+        /* Cluster seed-rejoin-failures histogram (1.45.0):
+         * the canned per-seed entries name seeds that are
+         * not in the canned table, so no member carries a
+         * streak -- cumulative le=0..+Inf all 3, _sum 0
+         * (below the per-seed entries' streaks, the
+         * GC'd/not-joined-seed case), _count 3. */
+        CHECK(strstr(preply, "# HELP pulse_seed_rejoin_failures_hist ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_seed_rejoin_failures_hist histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_bucket{le=\"0\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_bucket{le=\"10\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_sum 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_count 3\n") != NULL);
         /* Per-member detection latency in PROMETHEUS (0.81.0):
          * the last, mean and worst locally measured
          * last-contact -> SUSPECT latency ride as gauges, one
@@ -4000,7 +4024,13 @@ int main(void) {
      * backoff pending anywhere), _hist key because plain
      * seed_rejoin_backoff_ms is the per-seed object, before
      * rtt_mean_ms. */
-    CHECK(strstr(reply, "\"seed_rejoin_backoff_ms_hist\":{\"members\":3,\"hist\":[3,0,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
+    CHECK(strstr(reply, "\"seed_rejoin_backoff_ms_hist\":{\"members\":3,\"hist\":[3,0,0,0,0,0]},\"seed_rejoin_failures_hist\"") != NULL);
+    /* JSON cluster seed-rejoin-failures histogram
+     * (1.45.0): members 3 (canned table, self excluded),
+     * no per-seed entries in this mode so raw hist
+     * [3,0,0,0,0,0] (no streak anywhere), _hist key
+     * matching the backoff sibling, before rtt_mean_ms. */
+    CHECK(strstr(reply, "\"seed_rejoin_failures_hist\":{\"members\":3,\"hist\":[3,0,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
     /* JSON cluster RTT-mean histogram (1.36.0): members 2
      * (canned means 2 / 0; self/never-answered excluded), raw
      * hist, before phi. */
