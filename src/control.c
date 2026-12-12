@@ -579,9 +579,18 @@ static void format_snapshot_line(char *line, size_t cap,
         double latest, mn;
         int n;
         member_probe_rate_history_stats(m, &latest, &mn, &n);
-        if (n > 0)
-            APPEND_COUNTERS(" probe_rate_hist=%.2f %.2f %d",
-                            latest, mn, n);
+        if (n > 0) {
+            /* Raw probe-rate buckets after the summary (1.30.0),
+             * like phi_hist_buckets after phi_hist. */
+            int64_t raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+            member_probe_rate_history_buckets(m, raw);
+            APPEND_COUNTERS(" probe_rate_hist=%.2f %.2f %d"
+                            " probe_rate_hist_buckets=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                            latest, mn, n,
+                            (long long)raw[0], (long long)raw[1],
+                            (long long)raw[2], (long long)raw[3],
+                            (long long)raw[4], (long long)raw[5]);
+        }
     }
     if (member_last_gossip_age_ms(m, now) >= 0)
         APPEND_COUNTERS(" last_gossip_ms=%lld",
@@ -1134,9 +1143,17 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
         int n;
         member_probe_rate_history_stats(mem, &latest, &mn, &n);
         if (n == 0) continue;
-        char histline[128];
-        snprintf(histline, sizeof histline, "\nRATEHIST %s %.2f %.2f %d",
-                 mem->id, latest, mn, n);
+        /* Raw probe-rate buckets trail the summary (1.30.0),
+         * like PHIHIST trails its buckets. */
+        int64_t raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+        member_probe_rate_history_buckets(mem, raw);
+        char histline[192];
+        snprintf(histline, sizeof histline,
+                 "\nRATEHIST %s %.2f %.2f %d [%lld,%lld,%lld,%lld,%lld,%lld]",
+                 mem->id, latest, mn, n,
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5]);
         if (send_all(fd, histline) != 0) return;
     }
     /* Flap counter (0.75.0): how many completed ALIVE ->
@@ -1645,6 +1662,26 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                                                 ratehistbuf,
                                                 sizeof ratehistbuf) < 0)
             snprintf(ratehistbuf, sizeof ratehistbuf, "[]");
+        /* Raw probe-rate histogram buckets (1.30.0): six counts
+         * over the sampled window (<=0.5, (0.5,0.75], (0.75,0.9],
+         * (0.9,0.95], (0.95,1], >1), summing to the
+         * probe_rate_history length -- the raw form of the
+         * PROMETHEUS cumulative histogram. Null for self, and
+         * null (not all zeros) before the first sample lands,
+         * like phi_hist_buckets. */
+        char ratebucketsbuf[128];
+        {
+            int64_t raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+            if (strcmp(mem->id, hooks->self_id) == 0 ||
+                member_probe_rate_history_buckets(mem, raw) == 0)
+                snprintf(ratebucketsbuf, sizeof ratebucketsbuf, "null");
+            else
+                snprintf(ratebucketsbuf, sizeof ratebucketsbuf,
+                         "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         (long long)raw[0], (long long)raw[1],
+                         (long long)raw[2], (long long)raw[3],
+                         (long long)raw[4], (long long)raw[5]);
+        }
         /* Flap counter (0.75.0): "flap_count" is how many
          * completed ALIVE -> SUSPECT -> ALIVE / DEAD cycles
          * this peer has had — a peer that keeps flapping is
@@ -1840,6 +1877,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"relay_dropped\":%lld,"
                      "\"low_probe_rate\":%s,"
                      "\"probe_rate\":%s,\"probe_rate_history\":%s,"
+                     "\"probe_rate_hist_buckets\":%s,"
                      "\"flap_count\":%lld,\"flaps_10m\":%d,"
                      "\"flap_rate\":%s,\"traffic\":%s,"
                      "\"detect_ms\":%s,\"detect_mean_ms\":%s,"
@@ -1886,7 +1924,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                                                hooks->low_probe_rate_frac))
                          ? "true"
                          : "false",
-                     ratebuf, ratehistbuf,
+                     ratebuf, ratehistbuf, ratebucketsbuf,
                      (long long)mem->flap_count,
                      member_flaps_recent(mem, now),
                      (strcmp(mem->id, hooks->self_id) != 0 &&
@@ -4708,6 +4746,17 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          ev.probe_rate_hist_latest,
                          ev.probe_rate_hist_min,
                          (long long)ev.probe_rate_hist_samples);
+                used = strlen(line);
+            }
+            if (ev.probe_rate_hist_buckets[0] >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " probe_rate_hist_buckets=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         (long long)ev.probe_rate_hist_buckets[0],
+                         (long long)ev.probe_rate_hist_buckets[1],
+                         (long long)ev.probe_rate_hist_buckets[2],
+                         (long long)ev.probe_rate_hist_buckets[3],
+                         (long long)ev.probe_rate_hist_buckets[4],
+                         (long long)ev.probe_rate_hist_buckets[5]);
                 used = strlen(line);
             }
             if (ev.last_gossip_ms >= 0) {

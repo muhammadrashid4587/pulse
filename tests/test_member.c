@@ -995,6 +995,16 @@ int main(void) {
     CHECK(hcounts[3] == 2); /* le 0.95: same two */
     CHECK(hcounts[4] == 3); /* le 1.0: all three */
     CHECK(hcounts[5] == 3); /* +Inf: every sample */
+    /* Raw probe-rate buckets (1.30.0): [0.60, 0.80, 1.00] ->
+     * [0,1,1,0,1,0], the successive differences of the
+     * cumulative counts above, summing to the 3 samples; the
+     * >1 bucket is structurally 0. NULL/unsampled: 0, all zero. */
+    int64_t raw[PULSE_PROBE_RATE_HIST_BUCKETS];
+    CHECK(member_probe_rate_history_buckets(m8, raw) == 3);
+    CHECK(raw[0] == 0 && raw[1] == 1 && raw[2] == 1);
+    CHECK(raw[3] == 0 && raw[4] == 1 && raw[5] == 0);
+    CHECK(member_probe_rate_history_buckets(NULL, raw) == 0);
+    CHECK(raw[0] == 0 && raw[5] == 0);
     /* A sample exactly at a bound lands in that bucket: 3 of 4
      * answered is exactly 0.75, so it counts under le 0.75 and
      * not under le 0.5. */
@@ -1018,6 +1028,10 @@ int main(void) {
     CHECK(hcounts[0] == 0);
     CHECK(hcounts[1] == 1);
     CHECK(hcounts[5] == 1);
+    /* Boundary raw bucket (1.30.0): exactly 0.75 lands in
+     * (0.5,0.75], not (0.75,0.9]. */
+    CHECK(member_probe_rate_history_buckets(m9, raw) == 1);
+    CHECK(raw[0] == 0 && raw[1] == 1 && raw[2] == 0 && raw[5] == 0);
     /* The wrapped ring (0.71.0's m7, 16 samples all 0.80): the
      * stats read the last 16, not the 22 taken, and the
      * histogram buckets all 16 under le 0.9. */
@@ -1034,6 +1048,12 @@ int main(void) {
     CHECK(hcounts[1] == 0);
     CHECK(hcounts[2] == 16);
     CHECK(hcounts[5] == 16);
+    /* Wrapped ring raw buckets (1.30.0): all 16 kept samples
+     * are 0.80, so (0.75,0.9] holds 16 -- the window, not the
+     * 22 samples taken. */
+    CHECK(member_probe_rate_history_buckets(m7, raw) == 16);
+    CHECK(raw[0] == 0 && raw[1] == 0 && raw[2] == 16);
+    CHECK(raw[3] == 0 && raw[4] == 0 && raw[5] == 0);
 
     /* Flap counter (0.75.0): one completed ALIVE -> SUSPECT ->
      * ALIVE cycle (a refuted suspicion) or ALIVE -> SUSPECT ->

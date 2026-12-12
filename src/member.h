@@ -794,6 +794,19 @@ void member_rtt_hist(const member_t *m, int *counts, int64_t *sum,
 void member_probe_rate_history_hist(const member_t *m, const double *bounds,
                                     int n_bounds, int *counts, double *sum,
                                     int *count);
+/* Raw per-member probe-rate histogram (1.30.0): the same sampled
+ * window and bounds as the PROMETHEUS cumulative histogram, as raw
+ * counts in six buckets -- <=0.5, (0.5,0.75], (0.75,0.9],
+ * (0.9,0.95], (0.95,1], >1 -- so a sample exactly at a bound lands
+ * in that bound's bucket (the <= rule above), buckets sum to the
+ * returned sample count (<= PULSE_PROBE_RATE_HISTORY; the window,
+ * not a lifetime counter), and raw[b] is the difference of
+ * successive PROMETHEUS cumulative counts. The >1 bucket is
+ * structurally 0 (a rate never exceeds 1); it rides so the raw
+ * form diffs exactly against the cumulative +Inf bucket. 0 and
+ * all-zero raw for a NULL member or an unsampled one. */
+#define PULSE_PROBE_RATE_HIST_BUCKETS (PULSE_PROBE_RATE_HIST_NBOUNDS + 1)
+int member_probe_rate_history_buckets(const member_t *m, int64_t *raw);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —

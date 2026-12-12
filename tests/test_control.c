@@ -1222,7 +1222,11 @@ static void test_event_log(void) {
         int64_t sd_hist[5] = {0, 0, 2, 0, 0};
         /* Buckets for list_phi: 3 <=0.5, 0, 1, 1, 3 in (4,8], 1 >8. */
         int64_t phi_buckets[6] = {3, 0, 1, 1, 3, 1};
-        pulse_event_record_phi_buckets(&saved, PULSE_EVENT_FLAP,
+        /* Buckets for rate_vals: 0.80/0.85/0.90 in (0.75,0.9]
+         * (0.90 on the bound), 0.92/0.94 in (0.9,0.95], 0.96 in
+         * (0.95,1]. */
+        int64_t rate_buckets[6] = {0, 0, 3, 2, 1, 0};
+        pulse_event_record_probe_rate_buckets(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1235,7 +1239,8 @@ static void test_event_log(void) {
                                        8, 1, 2, 1, 5, 2, 1, 7,
                                        rate_ms, rate_vals, 6,
                                        120, 210, 300, 2, ref_hist,
-                                       det_hist, sd_hist, phi_buckets);
+                                       det_hist, sd_hist, phi_buckets,
+                                       rate_buckets);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1457,6 +1462,13 @@ static void test_event_log(void) {
     CHECK(ev.probe_rate_hist_latest == 0.96);
     CHECK(ev.probe_rate_hist_min == 0.80);
     CHECK(ev.probe_rate_hist_samples == 6);
+    /* Raw probe-rate buckets (1.30.0) round-trip, summing to 6. */
+    CHECK(ev.probe_rate_hist_buckets[0] == 0 &&
+          ev.probe_rate_hist_buckets[1] == 0);
+    CHECK(ev.probe_rate_hist_buckets[2] == 3 &&
+          ev.probe_rate_hist_buckets[3] == 2);
+    CHECK(ev.probe_rate_hist_buckets[4] == 1 &&
+          ev.probe_rate_hist_buckets[5] == 0);
     /* The FLAP event recorded after it comes back with the
      * last-gossip age at the completion (0.91.0): a FLAP for a
      * heard-gossiping-from member freezes the age like every
@@ -1922,6 +1934,9 @@ static void test_event_log(void) {
     CHECK(ev.phi_hist_samples == -1);
     /* Pre-1.29.0 line: phi buckets absent, all -1. */
     CHECK(ev.phi_hist_buckets[0] == -1 && ev.phi_hist_buckets[5] == -1);
+    /* Pre-1.30.0 line: probe-rate buckets absent, all -1. */
+    CHECK(ev.probe_rate_hist_buckets[0] == -1 &&
+          ev.probe_rate_hist_buckets[5] == -1);
     /* A line without the per-kind traffic counts — the
      * pre-0.96.0 format — loads with all twelve counts -1, so
      * an old log still loads. */
@@ -2204,9 +2219,9 @@ int main(void) {
          * [0.20, 0.20], and the DEAD 17902's frozen [0.00] — and
          * self, which never probes itself, has none. */
         const char *want_ratehist[3] = {
-            "RATEHIST 127.0.0.1:17901 0.80 0.80 2",
-            "RATEHIST 127.0.0.1:17903 0.20 0.20 2",
-            "RATEHIST 127.0.0.1:17902 0.00 0.00 1"};
+            "RATEHIST 127.0.0.1:17901 0.80 0.80 2 [0,0,1,0,1,0]",
+            "RATEHIST 127.0.0.1:17903 0.20 0.20 2 [2,0,0,0,0,0]",
+            "RATEHIST 127.0.0.1:17902 0.00 0.00 1 [1,0,0,0,0,0]"};
         /* Flap counter in METRICS (0.75.0): the FLAP lines ride
          * after the RATEHIST lines, in table order — the 17901
          * peer (2 flaps, both recent) and the DEAD 17902 (1
@@ -2755,10 +2770,10 @@ int main(void) {
          * 0.20 / 0.20 / 2; the DEAD 17902 ([0.00]) keeps its
          * frozen history, 0.00 / 0.00 / 1; self, which never
          * probes itself, has no line. */
-        const char *rhist = strstr(reply, "RATEHIST 127.0.0.1:17901 0.80 0.80 2\n");
+        const char *rhist = strstr(reply, "RATEHIST 127.0.0.1:17901 0.80 0.80 2 [0,0,1,0,1,0]\n");
         CHECK(rhist != NULL);
-        CHECK(strstr(reply, "RATEHIST 127.0.0.1:17903 0.20 0.20 2\n") != NULL);
-        CHECK(strstr(reply, "RATEHIST 127.0.0.1:17902 0.00 0.00 1\n") != NULL);
+        CHECK(strstr(reply, "RATEHIST 127.0.0.1:17903 0.20 0.20 2 [2,0,0,0,0,0]\n") != NULL);
+        CHECK(strstr(reply, "RATEHIST 127.0.0.1:17902 0.00 0.00 1 [1,0,0,0,0,0]\n") != NULL);
         CHECK(strstr(reply, "RATEHIST 127.0.0.1:17999") == NULL);
         CHECK(rhist != NULL && low != NULL && rhist > low);
         /* Flap counter in METRICS (0.75.0): one "FLAP <id>
@@ -3561,6 +3576,10 @@ int main(void) {
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\"phi_hist_buckets\":[") == NULL);
     CHECK(strstr(reply, "\"phi_hist_buckets\":null") != NULL);
+    /* JSON probe-rate buckets (1.30.0): canned [1.00,0.80] ->
+     * [0,0,1,0,1,0] after probe_rate_history; self null. */
+    CHECK(strstr(reply, "\"probe_rate_hist_buckets\":[0,0,1,0,1,0],\"flap_count\"") != NULL);
+    CHECK(strstr(reply, "\"probe_rate_history\":null,\"probe_rate_hist_buckets\":null,") != NULL);
     /* No peer file: the peer-file gauges are absent entirely, not
      * zero — an absent metric is how Prometheus says "not
      * applicable" — while the rest of the exposition is unchanged. */
@@ -3654,6 +3673,7 @@ int main(void) {
                            " traffic_sent=120 traffic_recv=118"
                            " rtt_hist=[2,1,1,0,0]"
                            " probe_rate_hist=0.80 0.80 2"
+                           " probe_rate_hist_buckets=[0,0,1,0,1,0]"
                            " last_gossip_ms=") != NULL);
         /* Last-gossip age (1.20.0): the canned seed and peer-file
          * peers were heard gossiping from just now, so each
@@ -3663,11 +3683,14 @@ int main(void) {
          * parsed, not exact-matched, since it moves with time. */
         {
             const char *g1 = strstr(wbuf, " probe_rate_hist=0.80 0.80 2"
+                                          " probe_rate_hist_buckets=[0,0,1,0,1,0]"
                                           " last_gossip_ms=");
             CHECK(g1 != NULL);
             if (g1) {
                 const char *num = g1 + strlen(" probe_rate_hist=0.80"
-                                              " 0.80 2 last_gossip_ms=");
+                                              " 0.80 2"
+                                              " probe_rate_hist_buckets=[0,0,1,0,1,0]"
+                                              " last_gossip_ms=");
                 char *end = NULL;
                 long age = strtol(num, &end, 10);
                 CHECK(end != num && age >= 0 && age < 10000);
@@ -3675,11 +3698,14 @@ int main(void) {
                                           " detect_ms=203", 36) == 0);
             }
             const char *g2 = strstr(wbuf, " probe_rate_hist=0.20 0.20 2"
+                                          " probe_rate_hist_buckets=[2,0,0,0,0,0]"
                                           " last_gossip_ms=");
             CHECK(g2 != NULL);
             if (g2) {
                 const char *num = g2 + strlen(" probe_rate_hist=0.20"
-                                              " 0.20 2 last_gossip_ms=");
+                                              " 0.20 2"
+                                              " probe_rate_hist_buckets=[2,0,0,0,0,0]"
+                                              " last_gossip_ms=");
                 char *end = NULL;
                 long age = strtol(num, &end, 10);
                 CHECK(end != num && age >= 0 && age < 10000);
@@ -3781,6 +3807,7 @@ int main(void) {
                            " probe_rate=0.20"
                            " rtt_mean_ms=0 rtt_hist=[1,0,0,0,0]"
                            " probe_rate_hist=0.20 0.20 2"
+                           " probe_rate_hist_buckets=[2,0,0,0,0,0]"
                            " last_gossip_ms=") != NULL);
         CHECK(strstr(wbuf, " indirect_requested=0 indirect_answered=0"
                            " indirect_unanswered=0 indirect_relayless=3"
@@ -4430,6 +4457,7 @@ int main(void) {
                            " probe_rate=0.00"
                            " flaps_10m=1 flap_count=1"
                            " probe_rate_hist=0.00 0.00 1"
+                           " probe_rate_hist_buckets=[1,0,0,0,0,0]"
                            " suspect_dead_ms=1000"
                            " suspect_dead_mean_ms=1000"
                            " suspect_dead_max_ms=1000"

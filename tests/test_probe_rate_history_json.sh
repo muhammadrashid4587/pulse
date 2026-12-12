@@ -21,6 +21,8 @@
 #     "probe_rate" — and once the peer is DEAD the history is
 #     frozen at the value it reached at suspicion.
 #  4. Self always reports "probe_rate_history":null.
+#  5. probe_rate_hist_buckets (1.30.0) bucketizes the history
+#     for the peer and is null for self.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -178,6 +180,27 @@ if [ "$SELF_HIST" = "null" ]; then
     note ok "self reports probe_rate_history null"
 else
     note fail "self reports probe_rate_history null (got '$SELF_HIST')"
+fi
+
+BUCKETS_OK="$(ctl 18931 JSON | sed -n '1p' | python3 -c "
+import json, sys
+obj = json.load(sys.stdin)
+peer = [m for m in obj['members'] if m['id'] == '127.0.0.1:17932'][0]
+selfm = [m for m in obj['members'] if m['id'] == '127.0.0.1:17931'][0]
+b = peer.get('probe_rate_hist_buckets')
+bounds = [0.5, 0.75, 0.9, 0.95, 1.0]
+want = [0]*6
+for _, r in peer.get('probe_rate_history') or []:
+    i = 0
+    while i < 5 and r > bounds[i]: i += 1
+    want[i] += 1
+print('ok' if b == want and sum(b) == len(peer.get('probe_rate_history') or []) and selfm.get('probe_rate_hist_buckets') is None else 'bad')
+")"
+if [ "$BUCKETS_OK" = "ok" ]; then
+    note ok "JSON probe_rate_hist_buckets bucketizes probe_rate_history, self null"
+else
+    note fail "JSON probe_rate_hist_buckets bucketizes probe_rate_history, self null (got '$BUCKETS_OK')"
+    ctl 18931 JSON
 fi
 
 echo "test_probe_rate_history_json: $PASS passed, $FAIL failed"

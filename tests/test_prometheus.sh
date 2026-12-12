@@ -369,7 +369,7 @@ if [ -n "$PP" ] \
    && printf '%s' "$PP" | grep -q '^pulse_member_probe_rate_history_samples{member="127.0.0.1:17892"} [1-9][0-9]*$' \
    && ! printf '%s' "$PP" | grep -q 'pulse_member_probe_rate_history_latest{member="127.0.0.1:17891"' \
    && [ "$RATEHIST_OK" = 1 ] \
-   && printf '%s' "$METRICS" | grep -q '^RATEHIST 127.0.0.1:17892 [01]\.[0-9][0-9] [01]\.[0-9][0-9] [1-9][0-9]*$' \
+   && printf '%s' "$METRICS" | grep -q '^RATEHIST 127.0.0.1:17892 [01]\.[0-9][0-9] [01]\.[0-9][0-9] [1-9][0-9]* \[[0-9,][0-9,]*\]$' \
    && ! printf '%s' "$METRICS" | grep -q '^RATEHIST 127.0.0.1:17891'; then
     note ok "PROMETHEUS exposes probe-rate history gauges (latest $RATEHIST_LATEST, min $RATEHIST_MIN, $RATEHIST_N samples; no self gauge) and METRICS a RATEHIST line"
 else
@@ -475,7 +475,7 @@ else
     prom 18891 | grep -E 'pulse_member_probe_rate_history' || true
 fi
 METRICS_DEAD="$(ctl 18891 METRICS)"
-if printf '%s' "$METRICS_DEAD" | grep -q '^RATEHIST 127.0.0.1:17892 [01]\.[0-9][0-9] [01]\.[0-9][0-9] [1-9][0-9]*$' \
+if printf '%s' "$METRICS_DEAD" | grep -q '^RATEHIST 127.0.0.1:17892 [01]\.[0-9][0-9] [01]\.[0-9][0-9] [1-9][0-9]* \[[0-9,][0-9,]*\]$' \
    && ! printf '%s' "$METRICS_DEAD" | grep -q '^RATEHIST 127.0.0.1:17891'; then
     note ok "dead member keeps its frozen RATEHIST line in METRICS until GC"
 else

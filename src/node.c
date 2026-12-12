@@ -739,6 +739,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     double probe_rate_hist_latest = -1;
     double probe_rate_hist_min = -1;
     int64_t probe_rate_hist_samples = -1;
+    /* Raw probe-rate histogram buckets (1.30.0), same gate. */
+    int64_t probe_rate_hist_buckets[PULSE_PROBE_RATE_HIST_BUCKETS];
+    for (int b = 0; b < PULSE_PROBE_RATE_HIST_BUCKETS; b++)
+        probe_rate_hist_buckets[b] = -1;
     /* Last-gossip age at record time (0.89.0, every event
      * since 0.91.0): the ms since this node last received a
      * GOSSIP, SYNC or JOIN datagram from the member when the
@@ -857,6 +861,8 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                         member_probe_rate_history_copy(
                             m, g_start_ms, probe_rate_hist_list_ms,
                             probe_rate_hist_list_rate);
+                    member_probe_rate_history_buckets(
+                        m, probe_rate_hist_buckets);
                 }
             }
             if (type == PULSE_EVENT_LOWRATE ||
@@ -1012,7 +1018,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_phi_buckets(
+    uint64_t seq = pulse_event_record_probe_rate_buckets(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1036,7 +1042,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         refute_samples >= 0 ? refute_hist : NULL,
         detect_samples >= 0 ? detect_hist : NULL,
         suspect_dead_samples >= 0 ? suspect_dead_hist : NULL,
-        phi_hist_samples >= 0 ? phi_hist_buckets : NULL);
+        phi_hist_samples >= 0 ? phi_hist_buckets : NULL,
+        probe_rate_hist_samples >= 0 ? probe_rate_hist_buckets
+                                     : NULL);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1172,6 +1180,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     probe_rate_hist_latest,
                     probe_rate_hist_min,
                     (long long)probe_rate_hist_samples);
+        if (probe_rate_hist_buckets[0] >= 0)
+            fprintf(f, " probe_rate_hist_buckets=[%lld,%lld,%lld,%lld,%lld,%lld]",
+                    (long long)probe_rate_hist_buckets[0],
+                    (long long)probe_rate_hist_buckets[1],
+                    (long long)probe_rate_hist_buckets[2],
+                    (long long)probe_rate_hist_buckets[3],
+                    (long long)probe_rate_hist_buckets[4],
+                    (long long)probe_rate_hist_buckets[5]);
         if (last_gossip_age >= 0)
             fprintf(f, " last_gossip_ms=%lld",
                     (long long)last_gossip_age);

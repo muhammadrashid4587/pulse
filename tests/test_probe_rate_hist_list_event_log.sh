@@ -2,6 +2,8 @@
 # Integration test for full probe-rate history in event log
 # (1.24.0): EVENT lines freeze probe_rate_hist_list pairs matching
 # probe_rate_hist summary; persisted/replayed DEAD identical.
+# Raw probe-rate buckets (1.30.0) freeze after the summary,
+# bucketizing the frozen list, identical persisted/replayed.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/pulse-node"; CTL="$ROOT/pulse-ctl"
@@ -57,6 +59,27 @@ m=re.search(r' probe_rate_hist_list=(\[[^ ]+\])',want)
 sys.exit(0 if m and m.group(1)==sys.argv[2] else 1)
 PYEOF
 }
+# buckets_ok <file> <type>: frozen buckets bucketize frozen list
+buckets_ok() {
+python3 - "$1" "$2" <<'PYEOF'
+import json,re,sys
+want=None
+for line in open(sys.argv[1]):
+    if re.match(r'^(?:EVENT \d+|\d+) '+sys.argv[2]+r' 127\.0\.0\.1:17481 ',line): want=line
+if want is None: sys.exit(1)
+b=re.search(r' probe_rate_hist_buckets=(\[[0-9,]+\])',want)
+m=re.search(r' probe_rate_hist_list=(\[[^ ]+\])',want)
+h=re.search(r' probe_rate_hist=[0-9.]+ [0-9.]+ (\d+)',want)
+if not (b and m and h): sys.exit(1)
+buckets=json.loads(b.group(1)); pairs=json.loads(m.group(1))
+bounds=[0.5,0.75,0.9,0.95,1.0]; exp=[0]*6
+for _,r in pairs:
+    i=0
+    while i<5 and r>bounds[i]: i+=1
+    exp[i]+=1
+sys.exit(0 if buckets==exp and sum(buckets)==int(h.group(1))==len(pairs) else 1)
+PYEOF
+}
 mkdir -p "$TMP/n1" "$TMP/n2"
 printf '127.0.0.1:17480\n127.0.0.1:17481\n' > "$TMP/peers"
 (cd "$TMP/n1" && exec "$BIN" --port 17480 --peer-file "$TMP/peers" --control-port 18480 --dead-retention 120 > "$TMP/n1.log" 2>&1 & echo $! > "$TMP/n1.pid")
@@ -87,9 +110,13 @@ if [ "$DPAIRS" != "-" ] && consistent "$DPAIRS" "$(echo "$D"|awk '{print $1}')" 
     note ok "DEAD frozen list matches summary: $D"
 else note fail "DEAD frozen list matches summary (got $D)"; grep '^EVENT.*DEAD' "$TMP/watch1.out"; fi
 if dead_list "$TMP/n1/events" "$DPAIRS"; then note ok "persisted events carries same DEAD list"; else note fail "persisted events carries same DEAD list"; grep DEAD "$TMP/n1/events" || true; fi
+if buckets_ok "$TMP/watch1.out" SUSPECTED && buckets_ok "$TMP/watch1.out" DEAD && buckets_ok "$TMP/n1/events" DEAD; then
+    note ok "SUSPECTED/DEAD/persisted carry frozen probe_rate_hist_buckets bucketizing the list"
+else note fail "frozen probe_rate_hist_buckets bucketize the list"; grep -E 'SUSPECTED|DEAD' "$TMP/watch1.out" "$TMP/n1/events" || true; fi
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18480" WATCH FROM 0 > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
 if wait_for "$TMP/watch2.out" "^EVENT [0-9]+ DEAD 127\\.0\\.0\\.1:17481 " 10 && dead_list "$TMP/watch2.out" "$DPAIRS"; then
     note ok "replayed WATCH shows same frozen DEAD list"
 else note fail "replayed WATCH shows same frozen DEAD list"; grep '^EVENT.*DEAD' "$TMP/watch2.out" || true; fi
+if buckets_ok "$TMP/watch2.out" DEAD; then note ok "replayed WATCH restores frozen probe_rate_hist_buckets"; else note fail "replayed WATCH restores frozen probe_rate_hist_buckets"; grep '^EVENT.*DEAD' "$TMP/watch2.out" || true; fi
 echo "test_probe_rate_hist_list_event_log: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

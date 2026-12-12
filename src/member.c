@@ -841,6 +841,22 @@ void member_probe_rate_history_hist(const member_t *m, const double *bounds,
     counts[n_bounds] = m->probe_rate_hist_count;
 }
 
+int member_probe_rate_history_buckets(const member_t *m, int64_t *raw) {
+    static const double bounds[] = PULSE_PROBE_RATE_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_PROBE_RATE_HIST_BUCKETS; b++) raw[b] = 0;
+    if (!m) return 0;
+    int start = m->probe_rate_hist_head - m->probe_rate_hist_count;
+    if (start < 0) start += PULSE_PROBE_RATE_HISTORY;
+    for (int k = 0; k < m->probe_rate_hist_count; k++) {
+        double v = m->probe_rate_hist[(start + k) %
+                                      PULSE_PROBE_RATE_HISTORY];
+        int b = 0;
+        while (b < PULSE_PROBE_RATE_HIST_NBOUNDS && v > bounds[b]) b++;
+        raw[b]++;
+    }
+    return m->probe_rate_hist_count;
+}
+
 void member_rtt_hist(const member_t *m, int *counts, int64_t *sum,
                      int *count) {
     for (int b = 0; b <= PULSE_MEMBER_RTT_HIST_NBOUNDS; b++)

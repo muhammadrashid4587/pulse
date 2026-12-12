@@ -180,6 +180,28 @@ building block, not a production service mesh.
   Same gate as `phi_hist` everywhere: phi mode, heartbeat
   history, at least one sample; self/unsampled carry
   null/no field. See "Per-member phi histogram" below.
+- Per-member probe-rate histogram (1.30.0): the sampled
+  probe-rate window already bucketed cumulatively in
+  `PROMETHEUS` (`pulse_member_probe_rate_history`, bounds
+  0.5/0.75/0.9/0.95/1) now also rides as raw six-bucket counts
+  (<=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 — a
+  sample exactly at a bound in that bound's bucket, the
+  Prometheus `le` rule; buckets summing to the window's sample
+  count, at most 16, not a lifetime counter; the >1 bucket is
+  structurally 0 since a rate never exceeds 1, kept so the raw
+  form diffs exactly against the cumulative counts) as
+  `probe_rate_hist_buckets` in `JSON` after
+  `probe_rate_history` (null for self or before the first
+  sample), trailing `[a,b,c,d,e,f]` on the `METRICS`
+  `RATEHIST` line, and frozen `probe_rate_hist_buckets=[...]`
+  after `probe_rate_hist` on `WATCH` `SNAPSHOT`/`EVENT` lines
+  and the persisted events file (pre-1.30.0 lines load without
+  it). Same gate as `probe_rate_hist` everywhere: at least one
+  sampled rate; self/unsampled carry null/no field. Suspect
+  durations already had this treatment (suspect-dead 1.28.0,
+  refute 1.27.0); the sampled rate window was the remaining
+  summary-only shape. See "Per-member probe-rate histogram"
+  below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3382,6 +3404,42 @@ thread samples phi once per probe cycle in phi mode only —
 and a DEAD member keeps its frozen buckets until GC, like
 its phi history.
 
+## Per-member probe-rate histogram
+
+Since 1.30.0 the per-member sampled probe-rate window — the
+last 16 windowed rates `JSON` reports as `probe_rate_history`
+— also carries its shape as raw bucket counts on every
+surface, not only as the cumulative
+`pulse_member_probe_rate_history` histogram `PROMETHEUS` has
+had since 0.74.0. The six buckets use the same bounds (<=0.5,
+(0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1); a sample
+exactly at a bound lands in that bound's bucket, matching the
+Prometheus `le` semantics, and the buckets sum to the
+window's sample count. The >1 bucket is always 0 — a success
+rate cannot exceed 1 — and rides anyway so each raw count is
+the difference of successive Prometheus cumulative counts,
+the +Inf bucket included. This is a window histogram, not a
+lifetime counter: as old samples scroll out of the 16-slot
+ring the buckets move with them, so it answers "how has the
+rate been distributed lately" — mostly pinned at 1.00, or
+repeatedly dipping into the low buckets. `JSON` reports
+`probe_rate_hist_buckets` after `probe_rate_history`, null
+for self or before the first sample lands (never all zeros);
+`METRICS` appends `[a,b,c,d,e,f]` to the `RATEHIST` line;
+the raw buckets ride frozen as
+`probe_rate_hist_buckets=[a,b,c,d,e,f]` after
+`probe_rate_hist` on `WATCH` `SNAPSHOT` and `EVENT` lines and
+in the persisted `<data-dir>/events` file, so a replayed
+SUSPECTED shows how many recent samples were already in the
+low buckets when the suspicion fired; replay restores them
+and pre-1.30.0 lines load with none. Sampling is unchanged —
+the prober thread samples the rate once per probe cycle for
+ALIVE and SUSPECT peers — and a DEAD member keeps its frozen
+buckets until GC, like its rate history. Completed suspect
+durations already carried histograms (per-member
+suspect-dead since 1.28.0, refute since 1.27.0); this closes
+the same gap for the sampled rate window.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -3636,7 +3694,9 @@ consumer and a scraper should not have to parse `JSON` to see
 it. The same 16 sampled windowed rates now also ride on the
 other two surfaces (0.74.0), summarised the way `phi_history`
 is: `METRICS` carries one `RATEHIST <id> <latest> <min>
-<samples>` line per member with at least one sample, after the
+<samples> [buckets]` line per member with at least one sample
+(raw buckets trailing since 1.30.0, see "Per-member
+probe-rate histogram"), after the
 `LOWRATE` lines — the latest sampled rate, the minimum over the
 window, and how many of the 16 slots are filled, two decimals
 like `JSON` — and `PROMETHEUS` carries the same three as
@@ -3662,7 +3722,7 @@ peer is gone, on all three surfaces.
 ./pulse-node --port 17101 --control-port 18401 --data-dir /tmp/p1
 ./pulse-ctl 127.0.0.1:18401 METRICS
 # METRICS ... low_probe_rate_peers=0 ...
-# RATEHIST 127.0.0.1:17102 0.80 0.80 2
+# RATEHIST 127.0.0.1:17102 0.80 0.80 2 [0,0,2,0,0,0]
 # END
 ./pulse-ctl 127.0.0.1:18401 PROMETHEUS
 # pulse_member_probe_rate_history_latest{member="127.0.0.1:17102"} 0.80
@@ -6065,3 +6125,4 @@ Done in 0.50.0.
 - ~~Per-member refute split: global `refute_latency_ms` histogram (1.26.0) could not say which peer's false suspicions only just beat the timeout; per-member last/mean/max/samples/hist now ride `JSON`, `METRICS` `REFUTE` line, `PROMETHEUS` gauges + cumulative histogram, and frozen `SNAPSHOT`/`EVENT`/persisted fields, locally revived only, gossiped refutations adding no sample, unsampled/self absent, old event lines loading without it; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_refute.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.27.0.~~ Done in 1.27.0.
 - ~~Per-member detect/suspect-dead histograms: per-member refute (1.27.0) carried a histogram but per-member detect/suspect-dead were last/mean/max/samples only, hiding which peer's detections/sweeps had a slow tail; both now carry raw five-bucket histograms (100/250/500/1000, boundary higher, summing to samples) in `JSON` (`detect_hist`/`suspect_dead_hist`, null unsampled), trailing on `METRICS` `DETECT`/`SUSPECTDEAD`, cumulative `pulse_member_detect_latency_ms`/`pulse_member_suspect_dead_latency_ms` in `PROMETHEUS`, and frozen after the matching aggregates on `SNAPSHOT`/`EVENT`/persisted lines, sampling rules unchanged, old lines loading without them; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_detect_latency.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.28.0.~~ Done in 1.28.0.
 - ~~Per-member phi histogram: the sampled phi window was bucketed only cumulatively in `PROMETHEUS` (`pulse_member_phi_history`, 0.5/1/2/4/8), while `JSON`/`METRICS`/`SNAPSHOT`/`EVENT` carried only latest/max/samples and the raw list, so the shape of recent phi (mostly near 0 vs repeatedly in the tail) needed client-side bucketing; raw six-bucket counts (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8, boundary in the bound's bucket per Prometheus `le`, summing to the <=16 window samples, not lifetime) now ride as `phi_hist_buckets` in `JSON` (null gated/unsampled), trailing on `METRICS` `PHIHIST`, and frozen after `phi_hist` on `SNAPSHOT`/`EVENT`/persisted lines, old lines loading without them, sampling/gate unchanged; covered by unit tests in `tests/test_phi.c`/`tests/test_control.c`, integration in `tests/test_phi_history_metrics.sh`/`tests/test_phi_hist_event_log.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.29.0.~~ Done in 1.29.0.
+- ~~Per-member probe-rate histogram: suspect durations already carried per-member histograms (refute 1.27.0, suspect-dead 1.28.0) and the sampled phi window got raw buckets in 1.29.0, but the sampled probe-rate window was bucketed only cumulatively in `PROMETHEUS` (`pulse_member_probe_rate_history`, 0.5/0.75/0.9/0.95/1), while `JSON`/`METRICS`/`SNAPSHOT`/`EVENT` carried only latest/min/samples and the raw list, so the shape of recent rates (pinned at 1.00 vs repeatedly dipping) needed client-side bucketing; raw six-bucket counts (<=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 structurally 0, boundary in the bound's bucket per Prometheus `le`, summing to the <=16 window samples, not lifetime) now ride as `probe_rate_hist_buckets` in `JSON` (null self/unsampled), trailing on `METRICS` `RATEHIST`, and frozen after `probe_rate_hist` on `SNAPSHOT`/`EVENT`/persisted lines, old lines loading without them, sampling/gate unchanged; covered by unit tests in `tests/test_member.c`/`tests/test_control.c`, integration in `tests/test_probe_rate_history_json.sh`/`tests/test_probe_rate_hist_list_event_log.sh`/`tests/test_prometheus.sh`, and widened anchored EVENT/SNAPSHOT regexes; 1.30.0.~~ Done in 1.30.0.

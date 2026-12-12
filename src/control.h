@@ -404,6 +404,13 @@
  *       [a,b,c,d,e,f], SNAPSHOT/EVENT frozen phi_hist_buckets=
  *       after phi_hist; PROMETHEUS cumulative histogram already
  *       existed (pulse_member_phi_history).
+ *       Per-member probe-rate histogram (1.30.0): JSON
+ *       probe_rate_hist_buckets (raw six buckets <=0.5,
+ *       (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1, null
+ *       self/unsampled), RATEHIST trails [a,b,c,d,e,f],
+ *       SNAPSHOT/EVENT frozen probe_rate_hist_buckets= after
+ *       probe_rate_hist; PROMETHEUS cumulative histogram already
+ *       existed (pulse_member_probe_rate_history).
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number
