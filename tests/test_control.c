@@ -2270,14 +2270,23 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
+        int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
         while (line) {
             if (strcmp(line, "END") == 0) break;
-            if (nsushist < 1) {
+            if (ncphihist < 1) {
+                /* Cluster phi histogram (1.35.0): one
+                 * CLUSTERPHIHIST line after the (absent, phi
+                 * mode off) PHI lines, all zeros / 0 members --
+                 * always present, like the other cluster
+                 * histograms. */
+                CHECK(strcmp(line,
+                             "CLUSTERPHIHIST [0,0,0,0,0,0] 0") == 0);
+                ncphihist++;
+            } else if (nsushist < 1) {
                 /* Cluster suspect-age histogram (1.33.0): one
                  * SUSPECTHIST line after the (absent) SUSPECT
                  * lines, all zeros / 0 members -- nobody in the
@@ -2370,6 +2379,7 @@ int main(void) {
             }
             line = strtok_r(NULL, "\n", &save);
         }
+        CHECK(ncphihist == 1);
         CHECK(nseen == 2);
         CHECK(nseenhist == 1);
         CHECK(ngossip == 2);
@@ -3490,6 +3500,14 @@ int main(void) {
          * canned phi history on the seed peer produces no gauge
          * without --phi-accrual. */
         CHECK(strstr(preply, "pulse_member_phi{member=") == NULL);
+        /* Cluster phi histogram (1.35.0): always emitted, all
+         * zeros / count 0 with phi mode off. */
+        CHECK(strstr(preply, "# HELP pulse_phi ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_phi histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_bucket{le=\"8\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_bucket{le=\"+Inf\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_sum 0.00\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_count 0\n") != NULL);
         /* Phi history gauges (0.51.0) need phi mode too: the
          * canned samples produce no gauge without --phi-accrual
          * either — the HELP/TYPE lines are still there, so the
@@ -3580,6 +3598,14 @@ int main(void) {
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "# TYPE pulse_member_phi gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_member_phi{member=\"127.0.0.1:17901\"} 30.00\n") != NULL);
+        /* Cluster phi histogram (1.35.0): cumulative over the
+         * one live phi (30.00, past the 8 bound). */
+        CHECK(strstr(preply, "# TYPE pulse_phi histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_bucket{le=\"0.5\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_bucket{le=\"8\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_bucket{le=\"+Inf\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_sum 30.00\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_count 1\n") != NULL);
         CHECK(strstr(preply, "pulse_member_phi{member=\"127.0.0.1:17999\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_phi{member=\"127.0.0.1:17903\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_phi{member=\"127.0.0.1:17902\"}") == NULL);
@@ -3638,6 +3664,20 @@ int main(void) {
         CHECK(phi != NULL && phihist != NULL && end != NULL &&
               phihist > phi && end > phihist);
     }
+    /* Cluster phi histogram (1.35.0): live phi 30.00 in the >8
+     * bucket, after the PHI line and before PHIHIST; JSON
+     * metrics.phi mirrors it before probe_rate. */
+    CHECK(strstr(reply, "\nCLUSTERPHIHIST [0,0,0,0,0,1] 1\n") != NULL);
+    {
+        const char *phi = strstr(reply, "\nPHI 127.0.0.1:17901 30.00\n");
+        const char *cphi = strstr(reply, "\nCLUSTERPHIHIST ");
+        const char *phihist = strstr(reply, "\nPHIHIST ");
+        CHECK(phi != NULL && cphi != NULL && phihist != NULL &&
+              cphi > phi && phihist > cphi);
+    }
+    CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
+    CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"probe_rate\"") != NULL);
+    CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     /* JSON phi buckets (1.29.0): canned [0.08,0.30,0.80] ->
      * [2,1,0,0,0,0] after phi_history; self/no-history null. */
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
@@ -3647,6 +3687,7 @@ int main(void) {
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHI ") == NULL);
     CHECK(strstr(reply, "\nPHIHIST ") == NULL);
+    CHECK(strstr(reply, "\nCLUSTERPHIHIST [0,0,0,0,0,0] 0\n") != NULL);
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\"phi_hist_buckets\":[") == NULL);
     CHECK(strstr(reply, "\"phi_hist_buckets\":null") != NULL);
@@ -3654,6 +3695,10 @@ int main(void) {
      * [0,0,1,0,1,0] after probe_rate_history; self null. */
     CHECK(strstr(reply, "\"probe_rate_hist_buckets\":[0,0,1,0,1,0],\"flap_count\"") != NULL);
     CHECK(strstr(reply, "\"probe_rate_history\":null,\"probe_rate_hist_buckets\":null,") != NULL);
+    /* JSON cluster phi histogram (1.35.0): phi mode off, so
+     * members 0 / all-zero hist, before probe_rate; METRICS
+     * above likewise carried the zero CLUSTERPHIHIST line. */
+    CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
     /* JSON cluster probe-rate histogram (1.34.0): members 3
      * (live 0.80 / 0.20, DEAD 0.00; self excluded), raw hist,
      * before suspect_age_ms. */

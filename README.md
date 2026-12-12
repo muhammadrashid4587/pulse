@@ -282,6 +282,26 @@ building block, not a production service mesh.
   bucketing every member series client-side. Cluster-level, so
   no per-member `SNAPSHOT`/`EVENT` field. See "Cluster
   probe-rate histogram" below.
+- Cluster phi histogram (1.35.0): the current per-member live
+  `phi` values as one cluster distribution — raw six-bucket
+  counts (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8, the same
+  bounds as the per-member sampled-history histogram (1.29.0)
+  so current and sampled phi read on one scale, a phi exactly
+  at a bound in that bound's bucket, the Prometheus `le` rule;
+  buckets summing to the non-self members with heartbeat
+  history, SUSPECT/DEAD phi keeping growing until GC,
+  self/never-heard excluded) as `metrics.phi`
+  (`{"members":N,"hist":[...]}`) in `JSON` (before
+  `probe_rate`), one `CLUSTERPHIHIST [a,b,c,d,e,f] <members>`
+  line after the `PHI` lines in `METRICS`, and the cumulative
+  `pulse_phi` histogram (`_sum`/`_count`) in `PROMETHEUS`.
+  Always present (all zeros, 0 members, with phi mode off or
+  before any heartbeat history), a snapshot of current phi
+  rather than the sampled history or a lifetime counter, so a
+  healthy cluster piles into <=0.5 and a failing peer walks
+  right without bucketing every member series client-side.
+  Cluster-level, so no per-member `SNAPSHOT`/`EVENT` field.
+  See "Cluster phi histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3674,6 +3694,43 @@ freezing the whole distribution onto each member's event would
 duplicate it; the per-member frozen `probe_rate` already rides
 there.
 
+## Cluster phi histogram
+
+Since 1.35.0 the per-member live phi values — `phi` in
+`JSON`, `PHI` lines in `METRICS`, `pulse_member_phi` gauges
+in `PROMETHEUS` — also ride as one cluster-wide
+distribution, so "how much of the cluster is close to
+suspicion right now" is one read instead of bucketing every
+member client-side. One sample per non-self member with
+heartbeat history (the per-member `phi` gate; `SUSPECT`/
+`DEAD` members keep their phi growing from the last
+heartbeat until GC, like the gauge; self and never-heard
+members excluded, never a fabricated zero), in six
+buckets: <=0.5, (0.5,1], (1,2], (2,4], (4,8], >8 — the same
+bounds as the per-member sampled-history histogram
+(1.29.0), so the current shape and a member's sampled shape
+read on one scale; a phi exactly at a bound lands in that
+bound's bucket, the Prometheus `le` rule. `JSON` reports it
+in the metrics object as `phi`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts summing
+to `members`, before `probe_rate`); `METRICS` carries one
+`CLUSTERPHIHIST [a,b,c,d,e,f] <members>` line after the
+`PHI` lines, same raw counts; `PROMETHEUS` carries the
+cumulative `pulse_phi` histogram (`le="0.5"` … `le="8"`,
+`le="+Inf"`, `_sum` the phi values summed to two decimals,
+`_count` the members counted), so each raw count is the
+difference of successive cumulative counts. Always present
+on all three — all zeros with 0 members when phi mode is
+off or before any heartbeat history, like the global
+latency histograms. It is a snapshot of current phi at
+read/scrape time, not the sampled history and not a
+lifetime counter: members walk right as they go quiet and
+back left as heartbeats resume. Cluster-level, so it
+carries no per-member `WATCH` `SNAPSHOT`/`EVENT` field —
+freezing the whole distribution onto each member's event
+would duplicate it; the per-member frozen `phi` already
+rides there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6364,3 +6421,4 @@ Done in 0.50.0.
 - ~~Cluster last-seen-age histogram: per-member last-contact ages rode on every surface but the cluster shape (how much of the cluster has gone quiet) needed client-side bucketing of every member, and the last-gossip-age histogram (1.31.0) had no contact-side sibling to diff against; current ages across non-self members heard from (DEAD until GC, never-heard excluded) now bucket raw into <=100, (100,500], (500,1000], (1000,5000], (5000,30000], >30000 ms (same bounds as last-gossip, bound in its own bucket, summing to members) as `metrics.last_seen_age_ms` in `JSON`, `LASTSEENHIST` in `METRICS`, and cumulative `pulse_last_seen_age_ms` in `PROMETHEUS`, always present all-zero/0 before any contact, a snapshot not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_last_seen_ms.sh`; 1.32.0.~~ Done in 1.32.0.
 - ~~Cluster suspect-age histogram: per-member suspicion ages rode on every surface but the cluster shape (how many suspicions are nearing the suspect timeout) needed client-side bucketing of every member, and the last-seen/last-gossip histograms (1.31.0/1.32.0) had no suspicion-side sibling; current ages across non-self SUSPECT members (ALIVE/DEAD excluded) now bucket raw into <=50, (50,100], (100,200], (200,300], (300,1000], >1000 ms (finer than last-seen because a suspicion normally lives under the 300 ms default suspect timeout, bound in its own bucket, summing to members) as `metrics.suspect_age_ms` in `JSON`, `SUSPECTHIST` in `METRICS`, and cumulative `pulse_suspect_age_ms` in `PROMETHEUS`, always present all-zero/0 when nobody is suspected, a snapshot not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_suspect_ms.sh`; 1.33.0.~~ Done in 1.33.0.
 - ~~Cluster probe-rate histogram: per-member live probe rates rode on every surface but the cluster shape (how much of the cluster is answering badly right now) needed client-side bucketing of every member, and the age histograms (1.31.0-1.33.0) had no rate-side sibling; current live windowed rates across non-self members with a probe in their window (SUSPECT/DEAD until GC, self/never-probed excluded) now bucket raw into <=0.5, (0.5,0.75], (0.75,0.9], (0.9,0.95], (0.95,1], >1 structurally 0 (same bounds as the per-member sampled-history histogram 1.30.0, bound in its own bucket, summing to members) as `metrics.probe_rate` in `JSON`, `PROBERATEHIST` in `METRICS`, and cumulative `pulse_probe_rate` in `PROMETHEUS`, always present all-zero/0 before any probe, a snapshot of current rates not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_probe_counts.sh`; 1.34.0.~~ Done in 1.34.0.
+- ~~Cluster phi histogram: per-member live phi rode on every surface but the cluster shape (how much of the cluster is close to suspicion right now) needed client-side bucketing of every member, and the age/rate histograms (1.31.0-1.34.0) had no phi-side sibling; current live phi across non-self members with heartbeat history (SUSPECT/DEAD until GC, self/never-heard excluded) now buckets raw into <=0.5, (0.5,1], (1,2], (2,4], (4,8], >8 (same bounds as the per-member sampled-history histogram 1.29.0, bound in its own bucket, summing to members) as `metrics.phi` in `JSON`, `CLUSTERPHIHIST` in `METRICS`, and cumulative `pulse_phi` in `PROMETHEUS`, always present all-zero/0 with phi mode off or before any heartbeat history, a snapshot of current phi not the sampled history or a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_history_metrics.sh`; 1.35.0.~~ Done in 1.35.0.

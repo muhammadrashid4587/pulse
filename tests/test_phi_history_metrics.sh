@@ -233,5 +233,27 @@ else
     ctl 18933 METRICS
 fi
 
+# Cluster phi histogram (1.35.0): node 1 (phi on) buckets both
+# peers' live phi (the DEAD peer still counts until GC) as one
+# CLUSTERPHIHIST line summing to 2, mirrored by JSON metrics.phi
+# and the cumulative pulse_phi histogram; node 3 (phi off) always
+# carries the all-zero line / count 0.
+CPHI="$(ctl 18931 METRICS | grep '^CLUSTERPHIHIST ' || true)"
+CPHI_JSON="$(ctl 18931 JSON | sed -n '1p' | python3 -c "
+import json, sys
+p = json.load(sys.stdin)['metrics']['phi']
+print('ok' if p['members'] == 2 and len(p['hist']) == 6 and sum(p['hist']) == 2 else 'bad')
+" 2>/dev/null || echo bad)"
+CPHI_PROM="$(ctl 18931 PROMETHEUS | grep '^pulse_phi_count ' || true)"
+CPHI_OFF="$(ctl 18933 METRICS | grep '^CLUSTERPHIHIST ' || true)"
+if echo "$CPHI" | grep -Eq '^CLUSTERPHIHIST \[[0-9]+(,[0-9]+){5}\] 2$' \
+   && [ "$CPHI_JSON" = "ok" ] \
+   && [ "$CPHI_PROM" = "pulse_phi_count 2" ] \
+   && [ "$CPHI_OFF" = "CLUSTERPHIHIST [0,0,0,0,0,0] 0" ]; then
+    note ok "cluster phi histogram across METRICS/JSON/PROMETHEUS (got '$CPHI', off '$CPHI_OFF')"
+else
+    note fail "cluster phi histogram (metrics '$CPHI', json '$CPHI_JSON', prom '$CPHI_PROM', off '$CPHI_OFF')"
+fi
+
 echo "test_phi_history_metrics: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

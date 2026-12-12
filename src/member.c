@@ -878,6 +878,28 @@ int member_probe_rate_hist(const member_table_t *t,
     return n;
 }
 
+int member_phi_hist(const member_table_t *t, const char *self_id,
+                    int64_t now, int64_t *raw, double *sum) {
+    static const double bounds[] = PULSE_PHI_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_PHI_HIST_BUCKETS; b++) raw[b] = 0;
+    if (sum) *sum = 0.0;
+    if (!t) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        const member_t *mem = &t->members[i];
+        if (self_id && strcmp(mem->id, self_id) == 0) continue;
+        if (!mem->phi.have_last ||
+            mem->phi.count < PULSE_PHI_MIN_SAMPLES) continue;
+        double phi = phi_value(&mem->phi, now);
+        int b = 0;
+        while (b < PULSE_PHI_HIST_NBOUNDS && phi > bounds[b]) b++;
+        raw[b]++;
+        n++;
+        if (sum) *sum += phi;
+    }
+    return n;
+}
+
 void member_rtt_hist(const member_t *m, int *counts, int64_t *sum,
                      int *count) {
     for (int b = 0; b <= PULSE_MEMBER_RTT_HIST_NBOUNDS; b++)

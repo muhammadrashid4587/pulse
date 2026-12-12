@@ -950,6 +950,51 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
     }
 
+    /* Cluster phi histogram (1.35.0): current live phi bucketed
+     * on the sampled-history bounds (0.5/1/2/4/8). Intervals of
+     * 100 ms (mean 100, floored stddev 100) at gaps 0/200/300/
+     * 400/500/700 ms give phi ~0.08/0.80/1.64/2.87/4.50/9, one
+     * per bucket. Self (even with history), a never-heard member
+     * and a one-interval member excluded; SUSPECT/DEAD keep
+     * their growing phi. */
+    {
+        member_table_t tphi;
+        member_table_init(&tphi);
+        int64_t base = 100000;
+        static const int gaps[] = {0, 200, 300, 400, 500, 700};
+        member_t *self = member_add(&tphi, "127.0.0.1:17440", &a4, 1);
+        phi_heartbeat(&self->phi, base - 200);
+        phi_heartbeat(&self->phi, base - 100);
+        phi_heartbeat(&self->phi, base);
+        member_add(&tphi, "127.0.0.1:17441", &a4, 1); /* never heard */
+        member_t *one = member_add(&tphi, "127.0.0.1:17442", &a4, 1);
+        phi_heartbeat(&one->phi, base - 100);
+        phi_heartbeat(&one->phi, base); /* one interval only */
+        for (int i = 0; i < 6; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17450 + i);
+            member_t *mm = member_add(&tphi, id, &a4, 1);
+            phi_heartbeat(&mm->phi, base - gaps[i] - 200);
+            phi_heartbeat(&mm->phi, base - gaps[i] - 100);
+            phi_heartbeat(&mm->phi, base - gaps[i]);
+            if (i == 4) mm->state = MEMBER_SUSPECT;
+            if (i == 5) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_PHI_HIST_BUCKETS];
+        double sum = -1.0;
+        int n = member_phi_hist(&tphi, "127.0.0.1:17440", base,
+                                raw, &sum);
+        CHECK(n == 6);
+        CHECK(raw[0] == 1 && raw[1] == 1 && raw[2] == 1 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum > 18.5 && sum < 19.5);
+        CHECK(member_phi_hist(&tphi, "127.0.0.1:17440", base,
+                              raw, NULL) == 6);
+        sum = -1.0;
+        CHECK(member_phi_hist(NULL, NULL, base, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

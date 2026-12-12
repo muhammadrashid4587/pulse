@@ -471,6 +471,22 @@
  *       any probe. Snapshot of current rates, not the sampled
  *       history and not a lifetime counter; cluster-level, no
  *       per-member SNAPSHOT/EVENT field.
+ *       Cluster phi histogram (1.35.0): the current per-member
+ *       live phi values as one distribution -- raw six buckets
+ *       (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8, same bounds
+ *       as the per-member sampled-history histogram, bound in
+ *       its own bucket) summing to the non-self members with
+ *       heartbeat history (SUSPECT/DEAD phi keeps growing until
+ *       GC; self/never-heard excluded) -- as a
+ *       "CLUSTERPHIHIST [a,b,c,d,e,f] <members>" line after the
+ *       PHI lines in METRICS, "phi":{"members":N,"hist":[...]}
+ *       in the JSON metrics object (before probe_rate), and the
+ *       cumulative pulse_phi histogram (_sum/_count) in
+ *       PROMETHEUS. Always present, all zeros / 0 members with
+ *       phi mode off or before any heartbeat history. Snapshot
+ *       of current phi, not the sampled history and not a
+ *       lifetime counter; cluster-level, no per-member
+ *       SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

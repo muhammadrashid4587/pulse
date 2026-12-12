@@ -891,6 +891,36 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, philine) != 0) return;
         }
     }
+    /* Cluster phi histogram (1.35.0): the current per-member
+     * live phi values above as one distribution --
+     * "CLUSTERPHIHIST [a,b,c,d,e,f] <members>", raw six-bucket
+     * counts (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8, same
+     * bounds as the PHIHIST sampled-history buckets below, bound
+     * in its own bucket) summing to <members>, the non-self
+     * members with heartbeat history (SUSPECT/DEAD phi keeps
+     * growing until GC, like the pulse_member_phi gauge; self/
+     * never-heard excluded), after the PHI lines. Always
+     * present, all zeros / 0 members with phi mode off or before
+     * any heartbeat history; a snapshot of current phi, not the
+     * sampled history and not a lifetime counter, so a healthy
+     * cluster piles into <=0.5 and a failing peer walks right
+     * without bucketing every member series client-side. Same
+     * raw counts JSON reports as metrics.phi and PROMETHEUS as
+     * cumulative pulse_phi. */
+    {
+        int64_t raw[PULSE_PHI_HIST_BUCKETS];
+        int n = hooks->phi_enabled(hooks->ctx)
+            ? member_phi_hist(&t, hooks->self_id, pulse_now_ms(),
+                              raw, NULL)
+            : (memset(raw, 0, sizeof raw), 0);
+        char cphiline[128];
+        snprintf(cphiline, sizeof cphiline,
+                 "\nCLUSTERPHIHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, cphiline) != 0) return;
+    }
     /* Per-member phi history in METRICS (0.86.0): the last 16
      * sampled phi values JSON reports as "phi_history",
      * summarised as one "PHIHIST <id> <latest> <max>
@@ -2100,6 +2130,27 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     metrics_suspect_dead_hist_json(&m, sdhist, sizeof sdhist);
     metrics_refute_hist_json(&m, rfhist, sizeof rfhist);
     metrics_rtt_hist_json(&m, prhist, sizeof prhist);
+    /* Cluster phi histogram (1.35.0): the per-member live "phi"
+     * values as one distribution in the metrics object -- raw
+     * six-bucket counts (<=0.5, (0.5,1], (1,2], (2,4], (4,8], >8,
+     * same bounds as the per-member sampled-history histogram)
+     * summing to "members", the non-self members with heartbeat
+     * history (SUSPECT/DEAD phi keeps growing until GC; self/
+     * never-heard excluded). Always present, all zeros with 0
+     * members when phi mode is off or before any heartbeat
+     * history; a snapshot of current phi, not the sampled
+     * history and not a lifetime counter. Same raw counts
+     * METRICS reports as CLUSTERPHIHIST and PROMETHEUS as
+     * cumulative pulse_phi. */
+    int64_t cphi_raw[PULSE_PHI_HIST_BUCKETS];
+    int cphi_members = phi_on
+        ? member_phi_hist(&t, hooks->self_id, now, cphi_raw, NULL)
+        : (memset(cphi_raw, 0, sizeof cphi_raw), 0);
+    char cphihist[96];
+    snprintf(cphihist, sizeof cphihist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)cphi_raw[0], (long long)cphi_raw[1],
+             (long long)cphi_raw[2], (long long)cphi_raw[3],
+             (long long)cphi_raw[4], (long long)cphi_raw[5]);
     /* Cluster probe-rate histogram (1.34.0): the per-member
      * live windowed "probe_rate" values as one distribution in
      * the metrics object -- raw six-bucket counts (<=0.5,
@@ -2265,6 +2316,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"probe_rtt_ms\":{\"mean\":%s,"
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
+        "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
         "\"suspect_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_seen_age_ms\":{\"members\":%d,\"hist\":[%s]},"
@@ -2302,6 +2354,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.refute_samples, rfhist,
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
+        cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
         ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
@@ -3690,6 +3743,43 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
         ok &= prom_add(&buf, &cap, &used,
             "pulse_member_phi{member=\"%s\"} %.2f\n",
             t.members[i].id, phi_value(&t.members[i].phi, now)) == 0;
+    }
+    /* Cluster phi histogram (1.35.0): the per-member gauges
+     * above as one cumulative histogram over current live phi
+     * values -- pulse_phi, le 0.5/1/2/4/8/+Inf (same bounds as
+     * pulse_member_phi_history, so current and sampled phi read
+     * on one scale), _sum the phi values summed to two decimals
+     * like the gauges, _count the members counted (non-self,
+     * heartbeat history, DEAD until GC), so a scraper can alert
+     * on the share of the cluster past a phi bound without
+     * aggregating every member series. Always emitted, all
+     * zeros with phi mode off or before any heartbeat history;
+     * raw buckets are successive differences, matching
+     * JSON/METRICS. Snapshot at scrape time, not lifetime
+     * observations and not the sampled history. */
+    {
+        static const double bounds[] = PULSE_PHI_HIST_BOUNDS;
+        int64_t raw[PULSE_PHI_HIST_BUCKETS];
+        double sum = 0.0;
+        int n = phi_on
+            ? member_phi_hist(&t, hooks->self_id, now, raw, &sum)
+            : (memset(raw, 0, sizeof raw), 0);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_phi Current phi values across members.\n"
+            "# TYPE pulse_phi histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_PHI_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_phi_bucket{le=\"%g\"} %lld\n",
+                bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_PHI_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_phi_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_phi_sum %.2f\n"
+            "pulse_phi_count %d\n",
+            (long long)cum, sum, n) == 0;
     }
     /* Phi history per member (0.51.0): the last 16 sampled phi
      * values JSON reports as "phi_history", as gauges a scraper

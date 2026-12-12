@@ -828,6 +828,24 @@ int member_probe_rate_history_buckets(const member_t *m, int64_t *raw);
 int member_probe_rate_hist(const member_table_t *t,
                            const char *self_id, int64_t *raw,
                            double *sum);
+/* Cluster phi histogram (1.35.0): the distribution of the current
+ * (live) phi values across the table -- one sample per non-self
+ * member with heartbeat history (have_last and at least
+ * PULSE_PHI_MIN_SAMPLES intervals, the JSON/PROMETHEUS per-member
+ * phi gate minus the phi-mode flag, which the caller applies;
+ * SUSPECT and DEAD members keep their phi growing from the last
+ * heartbeat until GC, like the pulse_member_phi gauge; self and
+ * never-heard-from members excluded, never a fabricated zero) --
+ * as raw counts in the same six buckets as the per-member
+ * sampled-history histogram: <=0.5, (0.5,1], (1,2], (2,4], (4,8],
+ * >8, so current phi and sampled phi read on one scale and a phi
+ * exactly at a bound lands in that bound's bucket (the Prometheus
+ * le rule). Snapshot of current phi at now, not a lifetime counter
+ * and not the sampled history: buckets sum to the returned member
+ * count, and *sum (when non-NULL) is the sum of those phi values
+ * for the PROMETHEUS _sum. 0 and all-zero raw for a NULL table. */
+int member_phi_hist(const member_table_t *t, const char *self_id,
+                    int64_t now, int64_t *raw, double *sum);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —
