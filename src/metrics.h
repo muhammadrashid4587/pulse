@@ -85,6 +85,23 @@
  * never persisted, reset on restart. */
 #define PULSE_MAX_SEED_REJOINS 16
 
+/* Cluster seed-rejoin-count histogram (1.43.0): bucket bounds
+ * for the distribution of current per-member lifetime
+ * seed-rejoin counts (the per-seed breakdown above, read
+ * against the member table) -- same decade bounds as the
+ * relay counts, so rejoin volume and relay load read on one
+ * scale: <=0 (never re-joined, or not a seed at all), (0,10],
+ * (10,100], (100,1000], (1000,10000], >10000. 0 is a real
+ * value here (a member with no per-seed entry has count 0),
+ * so quiet members are counted, not excluded; a seed climbing
+ * right alone is the one that keeps going down, while the
+ * rest of the cluster sits at <=0. Bounds duplicated here
+ * rather than shared with member.h's relay bounds because the
+ * counts live in metrics, not on the member. */
+#define PULSE_SEED_REJOIN_COUNT_HIST_BOUNDS { 0, 10, 100, 1000, 10000 }
+#define PULSE_SEED_REJOIN_COUNT_HIST_NBOUNDS 5
+#define PULSE_SEED_REJOIN_COUNT_HIST_BUCKETS 6
+
 typedef struct {
     char id[PULSE_ID_LEN]; /* seed id, "host:port", IPv6 bracketed */
     int64_t count;         /* re-JOINs sent to this seed */
@@ -291,6 +308,36 @@ void metrics_note_seed_rejoin(pulse_metrics_t *m, const char *seed_id,
  * holds the metrics lock while it uses the pointer. */
 const pulse_seed_rejoin_entry_t *metrics_seed_rejoin_entry(
     const pulse_metrics_t *m, const char *seed_id);
+/* Cluster seed-rejoin-count histogram (1.43.0): the
+ * distribution of the current per-member lifetime seed-rejoin
+ * counts across the table -- one sample per non-self member,
+ * its value the per-seed entry's count when the member is a
+ * seed this node has re-joined, 0 when it has no entry (never
+ * re-joined, or not a seed at all; the count is always a
+ * number, so 0 is a real reading and quiet members are
+ * counted, not excluded; a seed climbing right alone is the
+ * one that keeps going down; SUSPECT and DEAD members keep
+ * their counts until GC, like the seed_rejoins_by_seed
+ * breakdown; self excluded, since a node never re-joins
+ * itself) -- as raw counts in
+ * PULSE_SEED_REJOIN_COUNT_HIST_BOUNDS buckets (<=0, (0,10],
+ * (10,100], (100,1000], (1000,10000], >10000), a count
+ * exactly at a bound in that bound's bucket (the Prometheus
+ * le rule). Snapshot of the lifetime counts: the shape only
+ * walks right until a member is GC'd or a new one joins at
+ * the left -- so a re-joined seed that has been GC'd (or has
+ * not joined yet) contributes no sample, and the summed
+ * counts can sit below the seed_rejoins total, which counts
+ * every re-JOIN ever sent. The buckets sum to the returned
+ * member count, and sum (when non-NULL) holds the counts
+ * summed across those members for the PROMETHEUS _sum. 0 and
+ * all-zero raw for a NULL table; a NULL metrics counts every
+ * member at 0. */
+int metrics_seed_rejoin_count_hist(
+    const pulse_metrics_t *m, const member_table_t *t,
+    const char *self_id,
+    int64_t raw[PULSE_SEED_REJOIN_COUNT_HIST_BUCKETS],
+    int64_t *sum);
 /* The seed is ALIVE again: its backoff resets — failures,
  * next_delay_ms and next_due_ms all go to 0, so the next outage
  * starts again at the base interval instead of resuming at the

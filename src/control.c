@@ -1793,6 +1793,41 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, rhline) != 0) return;
         }
     }
+    /* Cluster seed-rejoin-count histogram (1.43.0): the
+     * current per-member lifetime seed-rejoin counts as one
+     * distribution -- "SEEDREJOINHIST [a,b,c,d,e,f]
+     * <members>", raw six-bucket counts (<=0, (0,10],
+     * (10,100], (100,1000], (1000,10000], >10000, same
+     * bounds as the relay-counts histograms, bound in its
+     * own bucket) summing to <members>, every non-self
+     * member counted -- never re-joined (or not a seed) at
+     * 0, since the count is always a number, so a seed
+     * climbing right alone is the one that keeps going down
+     * while the rest sits at <=0; SUSPECT/DEAD keeping their
+     * counts until GC, self excluded -- after the
+     * RELAY*HIST lines. A re-joined seed GC'd or not yet
+     * joined contributes no sample, so the shape can sum
+     * below the seed_rejoins total. Always present, all
+     * zeros / 0 members when the table holds only self; a
+     * snapshot of the lifetime counts, so the shape only
+     * walks right until a member is GC'd or a new one joins
+     * at the left, without bucketing every member series
+     * client-side. Same raw counts JSON reports as
+     * metrics.seed_rejoins_hist and PROMETHEUS as cumulative
+     * pulse_seed_rejoins. */
+    {
+        int64_t raw[PULSE_SEED_REJOIN_COUNT_HIST_BUCKETS];
+        int n = metrics_seed_rejoin_count_hist(&m, &t,
+                                               hooks->self_id,
+                                               raw, NULL);
+        char srhline[160];
+        snprintf(srhline, sizeof srhline,
+                 "\nSEEDREJOINHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, srhline) != 0) return;
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -2540,6 +2575,32 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                  (long long)rel_raw[k][0], (long long)rel_raw[k][1],
                  (long long)rel_raw[k][2], (long long)rel_raw[k][3],
                  (long long)rel_raw[k][4], (long long)rel_raw[k][5]);
+    /* Cluster seed-rejoin-count histogram (1.43.0): the
+     * per-member lifetime seed-rejoin counts as one
+     * distribution in the metrics object -- raw six-bucket
+     * counts (<=0, (0,10], (10,100], (100,1000],
+     * (1000,10000], >10000, same bounds as the relay counts)
+     * summing to "members", every non-self member counted
+     * (never re-joined or not a seed at 0, so a seed
+     * climbing right alone is the one that keeps going down;
+     * SUSPECT/DEAD keep their counts until GC; self
+     * excluded; a re-joined seed GC'd or not yet joined
+     * contributes no sample, so the summed counts can sit
+     * below the seed_rejoins total). The key carries a _hist
+     * suffix because the plain seed_rejoins key is the
+     * global scalar. Always present, all zeros with 0
+     * members when the table holds only self; a snapshot of
+     * the lifetime counts. Same raw counts METRICS reports
+     * as SEEDREJOINHIST and PROMETHEUS as cumulative
+     * pulse_seed_rejoins. */
+    int64_t sr_raw[PULSE_SEED_REJOIN_COUNT_HIST_BUCKETS];
+    int seed_rejoin_members = metrics_seed_rejoin_count_hist(
+        &m, &t, hooks->self_id, sr_raw, NULL);
+    char srhist[96];
+    snprintf(srhist, sizeof srhist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)sr_raw[0], (long long)sr_raw[1],
+             (long long)sr_raw[2], (long long)sr_raw[3],
+             (long long)sr_raw[4], (long long)sr_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2758,6 +2819,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"relay_forwarded_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"relay_expired_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"relay_dropped_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"seed_rejoins_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2804,6 +2866,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         indirect_members, indhist[2], indirect_members, indhist[3],
         relay_members, relhist[0], relay_members, relhist[1],
         relay_members, relhist[2],
+        seed_rejoin_members, srhist,
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -4909,6 +4972,52 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 kinds[k].name, (long long)sums[k],
                 kinds[k].name, n) == 0;
         }
+    }
+    /* Cluster seed-rejoin-count histogram (1.43.0): the
+     * per-member lifetime seed-rejoin counts as one cumulative
+     * histogram over current counts -- pulse_seed_rejoins (no
+     * _total: that suffix is the labelled pulse_seed_rejoin_total
+     * counter above), le 0/10/100/1000/10000/+Inf on one decade
+     * scale (same bounds as pulse_relay_forwarded and
+     * siblings), _sum the counts summed across the counted
+     * members, _count the members counted (every non-self
+     * member, never re-joined or not a seed at 0, DEAD until
+     * GC; a re-joined seed GC'd or not yet joined contributes
+     * no sample, so _sum can sit below the
+     * pulse_seed_rejoin_total sum), so a scraper can alert on
+     * a seed climbing right alone -- the one that keeps going
+     * down -- without aggregating every member series. Always
+     * emitted, all zeros when the table holds only self; raw
+     * buckets are successive differences, matching
+     * JSON/METRICS. Snapshot at scrape time of the lifetime
+     * counts: the shape only walks right until a member is
+     * GC'd or a new one joins at the left. */
+    {
+        static const int64_t bounds[] =
+            PULSE_SEED_REJOIN_COUNT_HIST_BOUNDS;
+        int64_t raw[PULSE_SEED_REJOIN_COUNT_HIST_BUCKETS];
+        int64_t sum = 0;
+        int n = metrics_seed_rejoin_count_hist(&m, &t,
+                                               hooks->self_id,
+                                               raw, &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_seed_rejoins Lifetime re-JOINs sent "
+            "per member as seed across the cluster.\n"
+            "# TYPE pulse_seed_rejoins histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_SEED_REJOIN_COUNT_HIST_NBOUNDS;
+             b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_seed_rejoins_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_SEED_REJOIN_COUNT_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_seed_rejoins_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_seed_rejoins_sum %lld\n"
+            "pulse_seed_rejoins_count %d\n",
+            (long long)cum, (long long)sum, n) == 0;
     }
     /* Per-member relay counters (1.12.0): the relay-side ledger
      * split by target, as three labelled counters — one sample

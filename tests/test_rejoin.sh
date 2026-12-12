@@ -129,6 +129,32 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 5b. Cluster seed-rejoin-count histogram (1.43.0): node 2's table
+# holds itself plus the healed seed, whose lifetime rejoin count
+# is at least 1 and nowhere near 10, so the one non-self member
+# sits in the (0,10] bucket on all three surfaces.
+if echo "$metrics" | grep -q "SEEDREJOINHIST \[0,1,0,0,0,0\] 1"; then
+    note ok "METRICS buckets the seed-rejoin count cluster-wide"
+else
+    note fail "METRICS buckets the seed-rejoin count cluster-wide"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -q '"seed_rejoins_hist":{"members":1,"hist":\[0,1,0,0,0,0\]}'; then
+    note ok "JSON buckets the seed-rejoin count cluster-wide"
+else
+    note fail "JSON buckets the seed-rejoin count cluster-wide"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q 'pulse_seed_rejoins_bucket{le="0"} 0' \
+   && echo "$prom" | grep -q 'pulse_seed_rejoins_bucket{le="10"} 1' \
+   && echo "$prom" | grep -qE 'pulse_seed_rejoins_sum [1-9][0-9]*' \
+   && echo "$prom" | grep -q 'pulse_seed_rejoins_count 1'; then
+    note ok "PROMETHEUS histograms the seed-rejoin count cluster-wide"
+else
+    note fail "PROMETHEUS histograms the seed-rejoin count cluster-wide"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 6. Per-seed last rejoin (0.55.0): when each seed was last retried,
 # as unix milliseconds — a 13-digit timestamp, recent (this run),
 # in all three views, under the same seed key as the breakdown.
