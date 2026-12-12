@@ -22,6 +22,11 @@
 #     the two count the same expiries).
 #  4. JSON's member fields and the PROMETHEUS labelled counter
 #     agree with the METRICS line the same way.
+#  5. Cluster indirect-probe-counts histograms (1.41.0): the
+#     one non-self member buckets at <=0 requested / answered /
+#     unanswered and above 0 relayless on JSON (indirect_*_hist),
+#     METRICS (INDIRECT*HIST) and PROMETHEUS
+#     (pulse_indirect_* histograms).
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -114,6 +119,33 @@ if [ -n "$J_RELAYLESS" ] && [ "$J_RELAYLESS" -ge "$RELAYLESS" ] && \
     note ok "per-member relayless agrees across surfaces: METRICS $RELAYLESS, JSON $J_RELAYLESS, PROMETHEUS $P_RELAYLESS"
 else
     note fail "per-member relayless across surfaces (METRICS ${RELAYLESS:-?}, JSON ${J_RELAYLESS:-?}, PROMETHEUS ${P_RELAYLESS:-?})"
+fi
+
+# Cluster indirect-probe-counts histograms (1.41.0): one
+# non-self member, never requested/answered/unanswered, relayless
+# climbing -- requested/answered/unanswered shapes sit at <=0,
+# relayless above 0, members 1 everywhere.
+IH_JSON="$(ctl 18924 JSON | sed -n '1p' | python3 -c "
+import json, sys
+m = json.load(sys.stdin)['metrics']
+out = []
+for k in ('indirect_requested_hist', 'indirect_answered_hist',
+          'indirect_unanswered_hist', 'indirect_relayless_hist'):
+    g = m[k]
+    out.append('%d %d %d' % (g['members'], sum(g['hist']), g['hist'][0]))
+print(' '.join(out))
+")"
+IH_METRICS="$(ctl 18924 METRICS | grep -E '^INDIRECT(REQUESTED|ANSWERED|UNANSWERED|RELAYLESS)HIST ' | tr '\n' ' ')"
+IH_PROM="$(ctl 18924 PROMETHEUS)"
+if [ "$IH_JSON" = "1 1 1 1 1 1 1 1 1 1 1 0" ] \
+   && echo "$IH_METRICS" | grep -Eq '^INDIRECTREQUESTEDHIST \[1(,[0-9]+){5}\] 1 INDIRECTANSWEREDHIST \[1(,[0-9]+){5}\] 1 INDIRECTUNANSWEREDHIST \[1(,[0-9]+){5}\] 1 INDIRECTRELAYLESSHIST \[0(,[0-9]+){5}\] 1 $' \
+   && printf '%s\n' "$IH_PROM" | grep -q '^# TYPE pulse_indirect_requested histogram$' \
+   && printf '%s\n' "$IH_PROM" | grep -q '^pulse_indirect_requested_bucket{le="0"} 1$' \
+   && printf '%s\n' "$IH_PROM" | grep -q '^pulse_indirect_relayless_bucket{le="0"} 0$' \
+   && printf '%s\n' "$IH_PROM" | grep -q '^pulse_indirect_relayless_count 1$'; then
+    note ok "cluster indirect-probe-counts histograms count the relay-less target on all surfaces ($IH_METRICS)"
+else
+    note fail "cluster indirect-probe-counts histograms (json '$IH_JSON', metrics '$IH_METRICS')"
 fi
 
 echo "test_indirect_member: $PASS passed, $FAIL failed"

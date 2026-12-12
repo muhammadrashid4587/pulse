@@ -1213,6 +1213,64 @@ int main(void) {
               araw[5] == 0 && ssum == 0 && asum == 0);
     }
 
+    /* Cluster indirect-probe-counts histograms (1.41.0):
+     * lifetime requested / answered / unanswered / relayless
+     * counts bucketed on the decade 0/10/100/1000/10000
+     * scale, all four shapes on one scale. Requested
+     * 0/10/100/1000/10000/10001/5 gives [1,2,1,1,1,1]
+     * (bound in its own bucket, never-escalated counted at
+     * 0); answered the mirror gives [2,1,1,1,1,1];
+     * unanswered all 0 gives [7,0,0,0,0,0]; relayless
+     * 0/0/0/0/0/0/11 gives [6,0,1,0,0,0] -- the shapes read
+     * against each other, so a peer climbing requested while
+     * at <=0 answered, or relayless alone, is visible. Self
+     * (even with huge counts) excluded; SUSPECT and DEAD
+     * members keep theirs. */
+    {
+        member_table_t tic;
+        member_table_init(&tic);
+        static const int64_t requested[] =
+            {0, 10, 100, 1000, 10000, 10001, 5};
+        static const int64_t answered[] =
+            {10001, 10000, 1000, 100, 10, 0, 0};
+        member_t *self = member_add(&tic, "127.0.0.1:17880", &a4, 1);
+        self->indirect_requested = 999999;
+        self->indirect_answered = 999999;
+        self->indirect_unanswered = 999999;
+        self->indirect_relayless = 999999;
+        for (int i = 0; i < 7; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17890 + i);
+            member_t *mm = member_add(&tic, id, &a4, 1);
+            mm->indirect_requested = requested[i];
+            mm->indirect_answered = answered[i];
+            mm->indirect_relayless = (i == 6) ? 11 : 0;
+            if (i == 5) mm->state = MEMBER_SUSPECT;
+            if (i == 6) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_INDIRECT_COUNT_HIST_KINDS]
+                   [PULSE_INDIRECT_COUNT_HIST_BUCKETS];
+        int64_t sums[PULSE_INDIRECT_COUNT_HIST_KINDS] = {-1, -1, -1, -1};
+        int n = member_indirect_count_hist(&tic, "127.0.0.1:17880",
+                                           raw, sums);
+        CHECK(n == 7);
+        CHECK(raw[0][0] == 1 && raw[0][1] == 2 && raw[0][2] == 1 &&
+              raw[0][3] == 1 && raw[0][4] == 1 && raw[0][5] == 1);
+        CHECK(raw[1][0] == 2 && raw[1][1] == 1 && raw[1][2] == 1 &&
+              raw[1][3] == 1 && raw[1][4] == 1 && raw[1][5] == 1);
+        CHECK(raw[2][0] == 7 && raw[2][1] == 0 && raw[2][5] == 0);
+        CHECK(raw[3][0] == 6 && raw[3][1] == 0 && raw[3][2] == 1 &&
+              raw[3][3] == 0 && raw[3][5] == 0);
+        CHECK(sums[0] == 21116 && sums[1] == 21111 &&
+              sums[2] == 0 && sums[3] == 11);
+        CHECK(member_indirect_count_hist(&tic, "127.0.0.1:17880",
+                                         raw, NULL) == 7);
+        sums[0] = sums[1] = sums[2] = sums[3] = -1;
+        CHECK(member_indirect_count_hist(NULL, NULL, raw, sums) == 0);
+        CHECK(raw[0][0] == 0 && raw[0][5] == 0 && raw[3][0] == 0 &&
+              raw[3][5] == 0 && sums[0] == 0 && sums[3] == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

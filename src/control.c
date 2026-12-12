@@ -1683,10 +1683,53 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)mem->indirect_relayless);
         if (send_all(fd, indline) != 0) return;
     }
+    /* Cluster indirect-probe-counts histograms (1.41.0): the
+     * current per-member lifetime indirect-probe counts,
+     * requested / answered / unanswered / relayless
+     * separately on one decade scale --
+     * "INDIRECTREQUESTEDHIST [a,b,c,d,e,f] <members>" and its
+     * ANSWERED / UNANSWERED / RELAYLESS siblings, raw
+     * six-bucket counts (<=0, (0,10], (10,100], (100,1000],
+     * (1000,10000], >10000, same bounds as the probe-counts
+     * histograms, bound in its own bucket) each summing to
+     * <members>, every non-self member counted -- never
+     * escalated about at 0, since the counts are always
+     * numbers, so a peer escalated about but never answering
+     * climbs the requested shape while sitting at <=0
+     * answered, and a relay-less-only peer climbs relayless
+     * alone; SUSPECT/DEAD keeping their counts until GC,
+     * self excluded -- after the INDIRECT lines. Always
+     * present, all zeros / 0 members when the table holds
+     * only self; a snapshot of the lifetime counts, so each
+     * shape only walks right until a member is GC'd or a new
+     * one joins at the left, without bucketing every member
+     * series client-side. Same raw counts JSON reports as
+     * metrics.indirect_*_hist and PROMETHEUS as cumulative
+     * pulse_indirect_requested / _answered / _unanswered /
+     * _relayless. */
+    {
+        static const char *names[PULSE_INDIRECT_COUNT_HIST_KINDS] = {
+            "INDIRECTREQUESTEDHIST", "INDIRECTANSWEREDHIST",
+            "INDIRECTUNANSWEREDHIST", "INDIRECTRELAYLESSHIST"};
+        int64_t raw[PULSE_INDIRECT_COUNT_HIST_KINDS]
+                   [PULSE_INDIRECT_COUNT_HIST_BUCKETS];
+        int n = member_indirect_count_hist(&t, hooks->self_id,
+                                           raw, NULL);
+        for (int k = 0; k < PULSE_INDIRECT_COUNT_HIST_KINDS; k++) {
+            char ihline[160];
+            snprintf(ihline, sizeof ihline,
+                     "\n%s [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                     names[k], (long long)raw[k][0],
+                     (long long)raw[k][1], (long long)raw[k][2],
+                     (long long)raw[k][3], (long long)raw[k][4],
+                     (long long)raw[k][5], n);
+            if (send_all(fd, ihline) != 0) return;
+        }
+    }
     /* Per-member relay counters (1.12.0): the relay-side ledger
      * split by target, as one "RELAY <id> <forwarded> <expired>
      * <dropped>" line per member with any relay count, after the
-     * INDIRECT lines — forwarded is relayed probes about that
+     * INDIRECT*HIST lines — forwarded is relayed probes about that
      * peer whose ACK this node passed back, expired is relayed
      * probes about it that timed out in the relay table, and
      * dropped is PING_REQs about it shed with all 32 slots
@@ -2395,6 +2438,37 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)pa_raw[0], (long long)pa_raw[1],
              (long long)pa_raw[2], (long long)pa_raw[3],
              (long long)pa_raw[4], (long long)pa_raw[5]);
+    /* Cluster indirect-probe-counts histograms (1.41.0): the
+     * per-member lifetime indirect-probe counts requested /
+     * answered / unanswered / relayless as four distributions
+     * in the metrics object -- raw six-bucket counts (<=0,
+     * (0,10], (10,100], (100,1000], (1000,10000], >10000,
+     * one decade scale for all four, same bounds as the
+     * probe counts) each summing to "members", every
+     * non-self member counted (never escalated about at 0,
+     * so a peer escalated about but never answering sits at
+     * <=0 answered while its requested count climbs, and a
+     * relay-less-only peer climbs relayless alone; SUSPECT/
+     * DEAD keep their counts until GC; self excluded). The
+     * keys carry a _hist suffix because the plain
+     * indirect_* keys above are the global scalar totals.
+     * Always present, all zeros with 0 members when the
+     * table holds only self; a snapshot of the lifetime
+     * counts. Same raw counts METRICS reports as
+     * INDIRECT*HIST and PROMETHEUS as cumulative
+     * pulse_indirect_requested / _answered / _unanswered /
+     * _relayless. */
+    int64_t ind_raw[PULSE_INDIRECT_COUNT_HIST_KINDS]
+                   [PULSE_INDIRECT_COUNT_HIST_BUCKETS];
+    int indirect_members = member_indirect_count_hist(
+        &t, hooks->self_id, ind_raw, NULL);
+    char indhist[PULSE_INDIRECT_COUNT_HIST_KINDS][96];
+    for (int k = 0; k < PULSE_INDIRECT_COUNT_HIST_KINDS; k++)
+        snprintf(indhist[k], sizeof indhist[k],
+                 "%lld,%lld,%lld,%lld,%lld,%lld",
+                 (long long)ind_raw[k][0], (long long)ind_raw[k][1],
+                 (long long)ind_raw[k][2], (long long)ind_raw[k][3],
+                 (long long)ind_raw[k][4], (long long)ind_raw[k][5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2606,6 +2680,10 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"traffic_recv\":{\"members\":%d,\"hist\":[%s]},"
         "\"probes_sent\":{\"members\":%d,\"hist\":[%s]},"
         "\"probes_answered\":{\"members\":%d,\"hist\":[%s]},"
+        "\"indirect_requested_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"indirect_answered_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"indirect_unanswered_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"indirect_relayless_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2648,6 +2726,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         fc_members, fchist, f10_members, f10hist,
         traffic_members, tshist, traffic_members, trhist,
         probe_members, pshist, probe_members, pahist,
+        indirect_members, indhist[0], indirect_members, indhist[1],
+        indirect_members, indhist[2], indirect_members, indhist[3],
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -4575,6 +4655,74 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 dirs[d].name, (long long)cum,
                 dirs[d].name, (long long)dirs[d].sum,
                 dirs[d].name, n) == 0;
+        }
+    }
+    /* Cluster indirect-probe-counts histograms (1.41.0): the
+     * per-member lifetime indirect-probe counts requested /
+     * answered / unanswered / relayless as four cumulative
+     * histograms over current counts --
+     * pulse_indirect_requested / _answered / _unanswered /
+     * _relayless (no _total: that suffix is the global scalar
+     * counters above), le 0/10/100/1000/10000/+Inf on one
+     * decade scale (same bounds as pulse_probes_sent /
+     * pulse_probes_answered), _sum the counts summed across
+     * the counted members, _count the members counted (every
+     * non-self member, never escalated about at 0, DEAD until
+     * GC), so a scraper can alert on the share of the cluster
+     * escalated about but never answering -- at <=0 answered
+     * while the requested shape climbs -- without aggregating
+     * every member series. Always emitted, all zeros when the
+     * table holds only self; raw buckets are successive
+     * differences, matching JSON/METRICS. Snapshot at scrape
+     * time of the lifetime counts: each shape only walks
+     * right until a member is GC'd or a new one joins at the
+     * left. */
+    {
+        static const int64_t bounds[] =
+            PULSE_INDIRECT_COUNT_HIST_BOUNDS;
+        int64_t raw[PULSE_INDIRECT_COUNT_HIST_KINDS]
+                   [PULSE_INDIRECT_COUNT_HIST_BUCKETS];
+        int64_t sums[PULSE_INDIRECT_COUNT_HIST_KINDS] = {0};
+        int n = member_indirect_count_hist(&t, hooks->self_id,
+                                           raw, sums);
+        const struct {
+            const char *name;
+            const char *help;
+        } kinds[PULSE_INDIRECT_COUNT_HIST_KINDS] = {
+            {"pulse_indirect_requested",
+             "Lifetime PING_REQ probes sent per member as "
+             "target across the cluster."},
+            {"pulse_indirect_answered",
+             "Lifetime escalations answered after escalation "
+             "per member across the cluster."},
+            {"pulse_indirect_unanswered",
+             "Lifetime escalations expired unanswered with a "
+             "relay per member across the cluster."},
+            {"pulse_indirect_relayless",
+             "Lifetime escalations expired with no relay to "
+             "ask per member across the cluster."},
+        };
+        for (int k = 0; k < PULSE_INDIRECT_COUNT_HIST_KINDS; k++) {
+            ok &= prom_add(&buf, &cap, &used,
+                "# HELP %s %s\n# TYPE %s histogram\n",
+                kinds[k].name, kinds[k].help, kinds[k].name) == 0;
+            int64_t cum = 0;
+            for (int b = 0; b < PULSE_INDIRECT_COUNT_HIST_NBOUNDS;
+                 b++) {
+                cum += raw[k][b];
+                ok &= prom_add(&buf, &cap, &used,
+                    "%s_bucket{le=\"%lld\"} %lld\n",
+                    kinds[k].name, (long long)bounds[b],
+                    (long long)cum) == 0;
+            }
+            cum += raw[k][PULSE_INDIRECT_COUNT_HIST_NBOUNDS];
+            ok &= prom_add(&buf, &cap, &used,
+                "%s_bucket{le=\"+Inf\"} %lld\n"
+                "%s_sum %lld\n"
+                "%s_count %d\n",
+                kinds[k].name, (long long)cum,
+                kinds[k].name, (long long)sums[k],
+                kinds[k].name, n) == 0;
         }
     }
     /* Per-member indirect-probe counters (1.10.0): the global

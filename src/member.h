@@ -109,6 +109,28 @@
 #define PULSE_PROBE_COUNT_HIST_NBOUNDS 5
 #define PULSE_PROBE_COUNT_HIST_BUCKETS 6
 
+/* Cluster indirect-probe-counts histograms (1.41.0): bucket
+ * bounds for the distributions of current per-member lifetime
+ * indirect-probe counts -- requested, answered, unanswered and
+ * relayless (the 1.10.0 requester-side ledger) separately on
+ * one scale. Same decade bounds as the probe counts above, so
+ * direct-probe volume and escalation volume read on one scale:
+ * <=0 (never escalated about / never resolved that way),
+ * (0,10], (10,100], (100,1000], (1000,10000], >10000. 0 is a
+ * real value here (the counts are always numbers), so quiet
+ * members are counted, not excluded; reading the four shapes
+ * against each other is the point -- a peer climbing the
+ * requested shape while sitting at <=0 answered is being
+ * escalated about and never coming back, and one climbing
+ * relayless alone is expiring with nobody to ask. Requested
+ * counts PING_REQs sent (one per relay asked) while the other
+ * three count resolved escalations, so requested can sit
+ * right of the other three for the same member. */
+#define PULSE_INDIRECT_COUNT_HIST_BOUNDS { 0, 10, 100, 1000, 10000 }
+#define PULSE_INDIRECT_COUNT_HIST_NBOUNDS 5
+#define PULSE_INDIRECT_COUNT_HIST_BUCKETS 6
+#define PULSE_INDIRECT_COUNT_HIST_KINDS 4
+
 /* Per-member refute-latency histogram (1.27.0): same five buckets
  * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
  * Bounds duplicated here because member.h cannot include metrics.h. */
@@ -1028,6 +1050,36 @@ int member_probe_count_hist(const member_table_t *t,
                             int64_t *answered_raw,
                             int64_t *sent_sum,
                             int64_t *answered_sum);
+/* Cluster indirect-probe-counts histograms (1.41.0): the
+ * distributions of the current per-member lifetime
+ * indirect-probe counts (indirect_requested /
+ * indirect_answered / indirect_unanswered /
+ * indirect_relayless, in that ledger order in raw/sums)
+ * across the table -- one sample per non-self member in each
+ * of the four shapes, members never escalated about included
+ * at 0 (the counts are always numbers, so 0 is a real
+ * reading; a peer escalated about but never answering sits
+ * at <=0 answered while its requested count climbs, and a
+ * relay-less-only peer climbs relayless alone, which is
+ * exactly the asymmetry the four shapes exist to show;
+ * SUSPECT and DEAD members keep their counts until GC, like
+ * the INDIRECT line and the pulse_member_indirect_*_total
+ * counters; self excluded, since a node never escalates
+ * about itself) -- as raw counts in
+ * PULSE_INDIRECT_COUNT_HIST_BOUNDS buckets (<=0, (0,10],
+ * (10,100], (100,1000], (1000,10000], >10000), a count
+ * exactly at a bound in that bound's bucket (the Prometheus
+ * le rule). Snapshot of the lifetime counts: each shape only
+ * walks right until a member is GC'd or a new one joins at
+ * the left. Every bucket array sums to the returned member
+ * count, and sums (when non-NULL) holds the counts summed
+ * across those members per kind for the PROMETHEUS _sums.
+ * 0 and all-zero raw for a NULL table. */
+int member_indirect_count_hist(
+    const member_table_t *t, const char *self_id,
+    int64_t raw[PULSE_INDIRECT_COUNT_HIST_KINDS]
+               [PULSE_INDIRECT_COUNT_HIST_BUCKETS],
+    int64_t *sums);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —

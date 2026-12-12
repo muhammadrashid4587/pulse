@@ -2055,7 +2055,7 @@ int main(void) {
      * PROMETHEUS reply past 8 KB, cutting off the tail lines),
      * and a truncated reply drops the watch "streams" array at
      * the end. */
-    char reply[32768]; /* PROMETHEUS outgrew 16 KB (1.28.0) */
+    char reply[65536]; /* PROMETHEUS outgrew 32 KB (1.41.0) */
 
     /* RELOAD success: the exact outcome line, no END trailer (like
      * LEAVE/META, a single-line reply). */
@@ -2271,7 +2271,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
-        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2418,6 +2418,19 @@ int main(void) {
             } else if (nindirect < 2) {
                 CHECK(strcmp(line, want_indirect[nindirect]) == 0);
                 nindirect++;
+            } else if (nindirecthist < 4) {
+                /* Cluster indirect-probe-counts histograms
+                 * (1.41.0): INDIRECT*HIST after the INDIRECT
+                 * lines -- canned 17901 (6/2/1/0), 17903
+                 * (0/0/0/3), DEAD 17902 all zero, so every
+                 * shape buckets [2,1,0,0,0,0], self excluded. */
+                static const char *want_ih[4] = {
+                    "INDIRECTREQUESTEDHIST [2,1,0,0,0,0] 3",
+                    "INDIRECTANSWEREDHIST [2,1,0,0,0,0] 3",
+                    "INDIRECTUNANSWEREDHIST [2,1,0,0,0,0] 3",
+                    "INDIRECTRELAYLESSHIST [2,1,0,0,0,0] 3"};
+                CHECK(strcmp(line, want_ih[nindirecthist]) == 0);
+                nindirecthist++;
             } else {
                 CHECK(nrelay < 2);
                 if (nrelay < 2)
@@ -2447,6 +2460,7 @@ int main(void) {
         CHECK(nsuspectdead == 2);
         CHECK(nrefute == 1);
         CHECK(nindirect == 2);
+        CHECK(nindirecthist == 4);
         CHECK(nrelay == 2);
         CHECK(line != NULL && strcmp(line, "END") == 0);
     }
@@ -3091,13 +3105,15 @@ int main(void) {
                  "\"seed_rejoin_backoff_ms\":{\"127.0.0.1:17101\":"
                  "10000,\"127.0.0.1:17103\":0}") != NULL);
     {
-        /* 32 KB, not 16 KB: the reply grows a family at a time
+        /* 64 KB, not 32 KB: the reply grows a family at a time
          * (0.55.0's pulse_seed_last_rejoin_ms pushed it past 8 KB
          * with the canned table), and a truncated reply drops
          * the peer-file gauges at the end. The eight per-member
          * detection-latency families (0.81.0) pushed it past
-         * 16 KB the same way. */
-        char preply[32768];
+         * 16 KB the same way, and the four cluster
+         * indirect-probe-counts histograms (1.41.0) past
+         * 32 KB. */
+        char preply[65536];
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         /* HELP/TYPE pairs and the value lines for the counters. */
         CHECK(strstr(preply, "# HELP pulse_suspected_total ") != NULL);
@@ -3483,6 +3499,32 @@ int main(void) {
         CHECK(strstr(preply, "pulse_probes_answered_bucket{le=\"+Inf\"} 3\n") != NULL);
         CHECK(strstr(preply, "pulse_probes_answered_sum 5\n") != NULL);
         CHECK(strstr(preply, "pulse_probes_answered_count 3\n") != NULL);
+        /* Cluster indirect-probe-counts histograms (1.41.0):
+         * canned 17901 (6/2/1/0), 17903 (0/0/0/3), DEAD 17902
+         * all zero -- cumulative le=0:2, le=10..+Inf:3 in
+         * every shape, sums 6/2/1/3. The trailing space in
+         * the HELP checks keeps them apart from the
+         * pulse_indirect_*_total scalar counters. */
+        CHECK(strstr(preply, "# HELP pulse_indirect_requested ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_indirect_requested histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_requested_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_requested_bucket{le=\"10\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_requested_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_requested_sum 6\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_requested_count 3\n") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_indirect_answered histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_answered_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_answered_sum 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_answered_count 3\n") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_indirect_unanswered histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_unanswered_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_unanswered_sum 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_unanswered_count 3\n") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_indirect_relayless histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_relayless_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_relayless_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_relayless_sum 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_indirect_relayless_count 3\n") != NULL);
         /* Per-member detection latency in PROMETHEUS (0.81.0):
          * the last, mean and worst locally measured
          * last-contact -> SUSPECT latency ride as gauges, one
@@ -3715,13 +3757,14 @@ int main(void) {
      * the never-heard-from dead peer have no phi gauge at all. */
     g_phi_mode = 1;
     {
-        /* 32 KB, not 16 KB: the phi-mode reply carries the phi and
+        /* 64 KB, not 32 KB: the phi-mode reply carries the phi and
          * phi-history families on top of the rest, and 1.26.0's
          * pulse_refute_latency_ms histogram pushed it past 16 KB
-         * (0.62.0's pulse_quiet_peers had pushed it past 8 KB) — a
-         * truncated reply drops the phi-history samples gauges
-         * at the end. */
-        char preply[32768];
+         * (0.62.0's pulse_quiet_peers had pushed it past 8 KB) and
+         * 1.41.0's cluster indirect-probe-counts histograms past
+         * 32 KB — a truncated reply drops the phi-history samples
+         * gauges at the end. */
+        char preply[65536];
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "# TYPE pulse_member_phi gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_member_phi{member=\"127.0.0.1:17901\"} 30.00\n") != NULL);
@@ -3843,7 +3886,14 @@ int main(void) {
      * members 3 (canned counts 5 sent / 4 answered, 2 / 1,
      * DEAD peer 0 / 0; self excluded), raw hists,
      * before rtt_mean_ms. */
-    CHECK(strstr(reply, "\"probes_sent\":{\"members\":3,\"hist\":[1,2,0,0,0,0]},\"probes_answered\":{\"members\":3,\"hist\":[1,2,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
+    CHECK(strstr(reply, "\"probes_sent\":{\"members\":3,\"hist\":[1,2,0,0,0,0]},\"probes_answered\":{\"members\":3,\"hist\":[1,2,0,0,0,0]},\"indirect_requested_hist\"") != NULL);
+    /* JSON cluster indirect-probe-counts histograms
+     * (1.41.0): members 3 (canned 17901 6/2/1/0, 17903
+     * 0/0/0/3, DEAD 17902 all zero; self excluded), every
+     * raw hist [2,1,0,0,0,0], _hist keys because the plain
+     * indirect_* keys are the global scalars, before
+     * rtt_mean_ms. */
+    CHECK(strstr(reply, "\"indirect_requested_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_answered_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_unanswered_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"indirect_relayless_hist\":{\"members\":3,\"hist\":[2,1,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
     /* JSON cluster RTT-mean histogram (1.36.0): members 2
      * (canned means 2 / 0; self/never-answered excluded), raw
      * hist, before phi. */
