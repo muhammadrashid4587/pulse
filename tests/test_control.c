@@ -2271,7 +2271,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nratehist = 0, nflap = 0;
-        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0, nflaphist = 0, nflaps10mhist = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nrelay = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2381,6 +2381,18 @@ int main(void) {
             } else if (ntraffic < 1) {
                 CHECK(strcmp(line, want_traffic[ntraffic]) == 0);
                 ntraffic++;
+            } else if (ntraffichist < 2) {
+                /* Cluster traffic-totals histograms (1.39.0):
+                 * TRAFFICSENTHIST / TRAFFICRECVHIST after the
+                 * TRAFFIC lines -- canned totals 120 sent /
+                 * 118 received for 17901, 0 / 0 for the other
+                 * two non-self members, bucket [2,0,0,1,0,0]
+                 * in both directions, self excluded. */
+                static const char *want_th[2] = {
+                    "TRAFFICSENTHIST [2,0,0,1,0,0] 3",
+                    "TRAFFICRECVHIST [2,0,0,1,0,0] 3"};
+                CHECK(strcmp(line, want_th[ntraffichist]) == 0);
+                ntraffichist++;
             } else if (ndetect < 1) {
                 CHECK(strcmp(line, want_detect[ndetect]) == 0);
                 ndetect++;
@@ -2417,6 +2429,7 @@ int main(void) {
         CHECK(nflaphist == 1);
         CHECK(nflaps10mhist == 1);
         CHECK(ntraffic == 1);
+        CHECK(ntraffichist == 2);
         CHECK(ndetect == 1);
         CHECK(nsuspectdead == 2);
         CHECK(nrefute == 1);
@@ -3418,6 +3431,28 @@ int main(void) {
         CHECK(strstr(preply, "pulse_flaps_10m_bucket{le=\"+Inf\"} 3\n") != NULL);
         CHECK(strstr(preply, "pulse_flaps_10m_sum 3\n") != NULL);
         CHECK(strstr(preply, "pulse_flaps_10m_count 3\n") != NULL);
+        /* Cluster traffic-totals histograms (1.39.0):
+         * cumulative over the canned totals 120 sent / 118
+         * received plus two members at 0 / 0 -- le 0 holds
+         * two in both directions, le 1000 all three, sums
+         * 120 / 118. The trailing space in the HELP checks
+         * keeps them apart from pulse_member_traffic_*. */
+        CHECK(strstr(preply, "# HELP pulse_traffic_sent ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_traffic_sent histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_sent_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_sent_bucket{le=\"100\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_sent_bucket{le=\"1000\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_sent_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_sent_sum 120\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_sent_count 3\n") != NULL);
+        CHECK(strstr(preply, "# HELP pulse_traffic_recv ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_traffic_recv histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_recv_bucket{le=\"0\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_recv_bucket{le=\"100\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_recv_bucket{le=\"1000\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_recv_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_recv_sum 118\n") != NULL);
+        CHECK(strstr(preply, "pulse_traffic_recv_count 3\n") != NULL);
         /* Per-member detection latency in PROMETHEUS (0.81.0):
          * the last, mean and worst locally measured
          * last-contact -> SUSPECT latency ride as gauges, one
@@ -3768,7 +3803,12 @@ int main(void) {
     /* JSON cluster flaps-10m histogram (1.38.0): members 3
      * (canned recent counts 2 / DEAD 1 / quiet 0; self
      * excluded), raw hist, before rtt_mean_ms. */
-    CHECK(strstr(reply, "\"flaps_10m\":{\"members\":3,\"hist\":[1,1,1,0,0,0]},\"rtt_mean_ms\"") != NULL);
+    CHECK(strstr(reply, "\"flaps_10m\":{\"members\":3,\"hist\":[1,1,1,0,0,0]},\"traffic_sent\"") != NULL);
+    /* JSON cluster traffic-totals histograms (1.39.0):
+     * members 3 (canned totals 120 sent / 118 received plus
+     * two members at 0 / 0; self excluded), raw hists,
+     * before rtt_mean_ms. */
+    CHECK(strstr(reply, "\"traffic_sent\":{\"members\":3,\"hist\":[2,0,0,1,0,0]},\"traffic_recv\":{\"members\":3,\"hist\":[2,0,0,1,0,0]},\"rtt_mean_ms\"") != NULL);
     /* JSON cluster RTT-mean histogram (1.36.0): members 2
      * (canned means 2 / 0; self/never-answered excluded), raw
      * hist, before phi. */

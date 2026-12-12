@@ -78,6 +78,22 @@
 #define PULSE_FLAPS_10M_HIST_NBOUNDS 5
 #define PULSE_FLAPS_10M_HIST_BUCKETS 6
 
+/* Cluster traffic-totals histograms (1.39.0): bucket bounds
+ * for the distributions of current per-member lifetime gossip
+ * traffic totals, sent and received separately on one scale.
+ * Lifetime message counts span orders of magnitude -- a peer
+ * never exchanged with, one just joined, an established peer,
+ * a long-lived one -- so the bounds are decades: <=0 (never
+ * exchanged in that direction), (0,10], (10,100], (100,1000],
+ * (1000,10000], >10000. 0 is a real value here (the totals are
+ * always numbers), so silent members are counted, not
+ * excluded; reading sent against received is the point -- a
+ * peer climbing the sent shape while sitting at <=0 received
+ * is being talked to and never answering. */
+#define PULSE_TRAFFIC_HIST_BOUNDS { 0, 10, 100, 1000, 10000 }
+#define PULSE_TRAFFIC_HIST_NBOUNDS 5
+#define PULSE_TRAFFIC_HIST_BUCKETS 6
+
 /* Per-member refute-latency histogram (1.27.0): same five buckets
  * as global refute_latency_ms (1.26.0), 100/250/500/1000 ms.
  * Bounds duplicated here because member.h cannot include metrics.h. */
@@ -946,6 +962,32 @@ int member_flap_count_hist(const member_table_t *t,
 int member_flaps_10m_hist(const member_table_t *t,
                           const char *self_id, int64_t now,
                           int64_t *raw, int64_t *sum);
+/* Cluster traffic-totals histograms (1.39.0): the distributions
+ * of the current per-member lifetime gossip traffic totals
+ * (member_traffic_sent_total / member_traffic_recv_total, all
+ * kinds) across the table -- one sample per non-self member in
+ * each direction, members never exchanged with included at 0
+ * (the totals are always numbers, so 0 is a real reading; a
+ * peer probed but never heard from sits at <=0 received while
+ * its sent total climbs, which is exactly the asymmetry the
+ * pair exists to show; SUSPECT and DEAD members keep their
+ * totals until GC, like the TRAFFIC line and the
+ * pulse_member_traffic_*_total counters; self excluded, since
+ * its only traffic is its own startup JOIN/SYNC when it lists
+ * itself as a seed) -- as raw counts in
+ * PULSE_TRAFFIC_HIST_BOUNDS buckets (<=0, (0,10], (10,100],
+ * (100,1000], (1000,10000], >10000), a total exactly at a
+ * bound in that bound's bucket (the Prometheus le rule).
+ * Snapshot of the lifetime totals: each shape only walks
+ * right until a member is GC'd or a new one joins at the
+ * left. Both bucket arrays sum to the returned member count,
+ * and *sent_sum / *recv_sum (when non-NULL) are the totals
+ * summed across those members for the PROMETHEUS _sums. 0 and
+ * all-zero raw for a NULL table. */
+int member_traffic_hist(const member_table_t *t,
+                        const char *self_id, int64_t *sent_raw,
+                        int64_t *recv_raw, int64_t *sent_sum,
+                        int64_t *recv_sum);
 /* How many of the member's completed flap cycles fall inside
  * the recent window (0.75.0): flap times within
  * PULSE_FLAP_WINDOW_MS of now, at most PULSE_FLAP_HISTORY —

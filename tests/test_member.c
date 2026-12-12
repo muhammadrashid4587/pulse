@@ -1115,6 +1115,55 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
     }
 
+    /* Cluster traffic-totals histograms (1.39.0): lifetime
+     * sent / received totals bucketed on the decade
+     * 0/10/100/1000/10000 scale, both directions on one
+     * scale. Sent 0/10/100/1000/10000/10001/5 gives
+     * [1,2,1,1,1,1] (bound in its own bucket, never-sent
+     * counted at 0); received 10001/10000/1000/100/10/0/0
+     * gives [2,1,1,1,1,1] -- the two shapes read against
+     * each other, so a peer climbing sent while at <=0
+     * received is visible. Self (even with huge totals)
+     * excluded; SUSPECT and DEAD members keep theirs. */
+    {
+        member_table_t tth;
+        member_table_init(&tth);
+        static const int64_t sent[] =
+            {0, 10, 100, 1000, 10000, 10001, 5};
+        static const int64_t recv[] =
+            {10001, 10000, 1000, 100, 10, 0, 0};
+        member_t *self = member_add(&tth, "127.0.0.1:17680", &a4, 1);
+        self->traffic_sent[0] = 999999;
+        self->traffic_recv[0] = 999999;
+        for (int i = 0; i < 7; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17690 + i);
+            member_t *mm = member_add(&tth, id, &a4, 1);
+            mm->traffic_sent[0] = sent[i];
+            mm->traffic_recv[0] = recv[i];
+            if (i == 5) mm->state = MEMBER_SUSPECT;
+            if (i == 6) mm->state = MEMBER_DEAD;
+        }
+        int64_t sraw[PULSE_TRAFFIC_HIST_BUCKETS];
+        int64_t rraw[PULSE_TRAFFIC_HIST_BUCKETS];
+        int64_t ssum = -1, rsum = -1;
+        int n = member_traffic_hist(&tth, "127.0.0.1:17680",
+                                    sraw, rraw, &ssum, &rsum);
+        CHECK(n == 7);
+        CHECK(sraw[0] == 1 && sraw[1] == 2 && sraw[2] == 1 &&
+              sraw[3] == 1 && sraw[4] == 1 && sraw[5] == 1);
+        CHECK(rraw[0] == 2 && rraw[1] == 1 && rraw[2] == 1 &&
+              rraw[3] == 1 && rraw[4] == 1 && rraw[5] == 1);
+        CHECK(ssum == 21116 && rsum == 21111);
+        CHECK(member_traffic_hist(&tth, "127.0.0.1:17680",
+                                  sraw, rraw, NULL, NULL) == 7);
+        ssum = rsum = -1;
+        CHECK(member_traffic_hist(NULL, NULL, sraw, rraw,
+                                  &ssum, &rsum) == 0);
+        CHECK(sraw[0] == 0 && sraw[5] == 0 && rraw[0] == 0 &&
+              rraw[5] == 0 && ssum == 0 && rsum == 0);
+    }
+
     /* Low-probe-rate warning (0.68.0): a peer is low when it is
      * ALIVE, at least PULSE_PROBE_WINDOW_MIN direct probes are in
      * its window, and its recent success rate — answered / sent

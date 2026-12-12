@@ -964,6 +964,37 @@ int member_flaps_10m_hist(const member_table_t *t,
     return n;
 }
 
+int member_traffic_hist(const member_table_t *t,
+                        const char *self_id, int64_t *sent_raw,
+                        int64_t *recv_raw, int64_t *sent_sum,
+                        int64_t *recv_sum) {
+    static const int64_t bounds[] = PULSE_TRAFFIC_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_TRAFFIC_HIST_BUCKETS; b++) {
+        sent_raw[b] = 0;
+        recv_raw[b] = 0;
+    }
+    if (sent_sum) *sent_sum = 0;
+    if (recv_sum) *recv_sum = 0;
+    if (!t) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        const member_t *mem = &t->members[i];
+        if (self_id && strcmp(mem->id, self_id) == 0) continue;
+        int64_t sent = member_traffic_sent_total(mem);
+        int64_t recv = member_traffic_recv_total(mem);
+        int b = 0;
+        while (b < PULSE_TRAFFIC_HIST_NBOUNDS && sent > bounds[b]) b++;
+        sent_raw[b]++;
+        b = 0;
+        while (b < PULSE_TRAFFIC_HIST_NBOUNDS && recv > bounds[b]) b++;
+        recv_raw[b]++;
+        n++;
+        if (sent_sum) *sent_sum += sent;
+        if (recv_sum) *recv_sum += recv;
+    }
+    return n;
+}
+
 void member_rtt_hist(const member_t *m, int *counts, int64_t *sum,
                      int *count) {
     for (int b = 0; b <= PULSE_MEMBER_RTT_HIST_NBOUNDS; b++)

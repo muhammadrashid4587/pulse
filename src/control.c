@@ -1486,13 +1486,52 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
         }
         if (send_all(fd, trafficline) != 0) return;
     }
+    /* Cluster traffic-totals histograms (1.39.0): the current
+     * per-member lifetime gossip traffic totals, sent and
+     * received separately on one decade scale --
+     * "TRAFFICSENTHIST [a,b,c,d,e,f] <members>" and
+     * "TRAFFICRECVHIST [a,b,c,d,e,f] <members>", raw six-bucket
+     * counts (<=0, (0,10], (10,100], (100,1000],
+     * (1000,10000], >10000, bound in its own bucket) each
+     * summing to <members>, every non-self member counted --
+     * never exchanged at 0, since the totals are always
+     * numbers, so a peer probed but never heard from climbs
+     * the sent shape while sitting at <=0 received;
+     * SUSPECT/DEAD keeping their totals until GC, self
+     * excluded -- after the TRAFFIC lines. Always present,
+     * all zeros / 0 members when the table holds only self;
+     * a snapshot of the lifetime totals, so each shape only
+     * walks right until a member is GC'd or a new one joins
+     * at the left, without bucketing every member series
+     * client-side. Same raw counts JSON reports as
+     * metrics.traffic_sent / metrics.traffic_recv and
+     * PROMETHEUS as cumulative pulse_traffic_sent /
+     * pulse_traffic_recv. */
+    {
+        int64_t sent_raw[PULSE_TRAFFIC_HIST_BUCKETS];
+        int64_t recv_raw[PULSE_TRAFFIC_HIST_BUCKETS];
+        int n = member_traffic_hist(&t, hooks->self_id, sent_raw,
+                                    recv_raw, NULL, NULL);
+        char thline[256];
+        snprintf(thline, sizeof thline,
+                 "\nTRAFFICSENTHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d"
+                 "\nTRAFFICRECVHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)sent_raw[0], (long long)sent_raw[1],
+                 (long long)sent_raw[2], (long long)sent_raw[3],
+                 (long long)sent_raw[4], (long long)sent_raw[5], n,
+                 (long long)recv_raw[0], (long long)recv_raw[1],
+                 (long long)recv_raw[2], (long long)recv_raw[3],
+                 (long long)recv_raw[4], (long long)recv_raw[5], n);
+        if (send_all(fd, thline) != 0) return;
+    }
     /* Per-member detection latency (0.81.0): how long detection
      * took for each peer — the last, mean and worst
      * last-direct-contact -> SUSPECT latency, and how many
      * samples the mean is over — as one "DETECT <id> <last_ms>
      * <mean_ms> <max_ms> <samples>" line per member with at
-     * least one locally measured suspicion, after the TRAFFIC
-     * lines, under the same rule as JSON's "detect_ms" /
+     * least one locally measured suspicion, after the
+     * TRAFFICSENTHIST / TRAFFICRECVHIST lines, under the same
+     * rule as JSON's "detect_ms" /
      * "detect_mean_ms" / "detect_max_ms" and PROMETHEUS's
      * pulse_member_detect_ms / pulse_member_detect_mean_ms /
      * pulse_member_detect_max_ms gauges — so a text-protocol
@@ -2258,6 +2297,35 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)f10_raw[0], (long long)f10_raw[1],
              (long long)f10_raw[2], (long long)f10_raw[3],
              (long long)f10_raw[4], (long long)f10_raw[5]);
+    /* Cluster traffic-totals histograms (1.39.0): the
+     * per-member lifetime sent / received traffic totals as
+     * two distributions in the metrics object -- raw
+     * six-bucket counts (<=0, (0,10], (10,100], (100,1000],
+     * (1000,10000], >10000, one decade scale for both
+     * directions) each summing to "members", every non-self
+     * member counted (never exchanged at 0, so a peer probed
+     * but never heard from sits at <=0 received while its
+     * sent total climbs; SUSPECT/DEAD keep their totals
+     * until GC; self excluded). Always present, all zeros
+     * with 0 members when the table holds only self; a
+     * snapshot of the lifetime totals. Same raw counts
+     * METRICS reports as TRAFFICSENTHIST / TRAFFICRECVHIST
+     * and PROMETHEUS as cumulative pulse_traffic_sent /
+     * pulse_traffic_recv. */
+    int64_t ts_raw[PULSE_TRAFFIC_HIST_BUCKETS];
+    int64_t tr_raw[PULSE_TRAFFIC_HIST_BUCKETS];
+    int traffic_members = member_traffic_hist(&t, hooks->self_id,
+                                              ts_raw, tr_raw,
+                                              NULL, NULL);
+    char tshist[96], trhist[96];
+    snprintf(tshist, sizeof tshist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)ts_raw[0], (long long)ts_raw[1],
+             (long long)ts_raw[2], (long long)ts_raw[3],
+             (long long)ts_raw[4], (long long)ts_raw[5]);
+    snprintf(trhist, sizeof trhist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)tr_raw[0], (long long)tr_raw[1],
+             (long long)tr_raw[2], (long long)tr_raw[3],
+             (long long)tr_raw[4], (long long)tr_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2465,6 +2533,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"max\":%lld,\"samples\":%lld,\"hist\":[%s]},"
         "\"flap_count\":{\"members\":%d,\"hist\":[%s]},"
         "\"flaps_10m\":{\"members\":%d,\"hist\":[%s]},"
+        "\"traffic_sent\":{\"members\":%d,\"hist\":[%s]},"
+        "\"traffic_recv\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -2505,6 +2575,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         pmean, (long long)m.rtt_max_ms,
         (long long)m.rtt_samples, prhist,
         fc_members, fchist, f10_members, f10hist,
+        traffic_members, tshist, traffic_members, trhist,
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -4315,6 +4386,64 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_flaps_10m_sum %lld\n"
             "pulse_flaps_10m_count %d\n",
             (long long)cum, (long long)sum, n) == 0;
+    }
+    /* Cluster traffic-totals histograms (1.39.0): the
+     * per-member lifetime sent / received traffic totals as
+     * two cumulative histograms over current totals --
+     * pulse_traffic_sent and pulse_traffic_recv, le
+     * 0/10/100/1000/10000/+Inf on one decade scale, _sum the
+     * totals summed across the counted members, _count the
+     * members counted (every non-self member, never
+     * exchanged at 0, DEAD until GC), so a scraper can alert
+     * on the share of the cluster never answering -- at <=0
+     * received while the sent shape climbs -- without
+     * aggregating every member series. Always emitted, all
+     * zeros when the table holds only self; raw buckets are
+     * successive differences, matching JSON/METRICS.
+     * Snapshot at scrape time of the lifetime totals: each
+     * shape only walks right until a member is GC'd or a
+     * new one joins at the left. */
+    {
+        static const int64_t bounds[] = PULSE_TRAFFIC_HIST_BOUNDS;
+        int64_t sent_raw[PULSE_TRAFFIC_HIST_BUCKETS];
+        int64_t recv_raw[PULSE_TRAFFIC_HIST_BUCKETS];
+        int64_t sent_sum = 0, recv_sum = 0;
+        int n = member_traffic_hist(&t, hooks->self_id, sent_raw,
+                                    recv_raw, &sent_sum, &recv_sum);
+        const struct {
+            const char *name;
+            const char *help;
+            const int64_t *raw;
+            int64_t sum;
+        } dirs[2] = {
+            {"pulse_traffic_sent",
+             "Lifetime gossip messages sent per member across "
+             "the cluster.", sent_raw, sent_sum},
+            {"pulse_traffic_recv",
+             "Lifetime gossip messages received per member "
+             "across the cluster.", recv_raw, recv_sum},
+        };
+        for (int d = 0; d < 2; d++) {
+            ok &= prom_add(&buf, &cap, &used,
+                "# HELP %s %s\n# TYPE %s histogram\n",
+                dirs[d].name, dirs[d].help, dirs[d].name) == 0;
+            int64_t cum = 0;
+            for (int b = 0; b < PULSE_TRAFFIC_HIST_NBOUNDS; b++) {
+                cum += dirs[d].raw[b];
+                ok &= prom_add(&buf, &cap, &used,
+                    "%s_bucket{le=\"%lld\"} %lld\n",
+                    dirs[d].name, (long long)bounds[b],
+                    (long long)cum) == 0;
+            }
+            cum += dirs[d].raw[PULSE_TRAFFIC_HIST_NBOUNDS];
+            ok &= prom_add(&buf, &cap, &used,
+                "%s_bucket{le=\"+Inf\"} %lld\n"
+                "%s_sum %lld\n"
+                "%s_count %d\n",
+                dirs[d].name, (long long)cum,
+                dirs[d].name, (long long)dirs[d].sum,
+                dirs[d].name, n) == 0;
+        }
     }
     /* Per-member indirect-probe counters (1.10.0): the global
      * requester-side ledger split by target, as four labelled

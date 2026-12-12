@@ -373,6 +373,32 @@ building block, not a production service mesh.
   series client-side. Cluster-level, so no per-member
   `SNAPSHOT`/`EVENT` field. See "Cluster flaps-10m
   histogram" below.
+- Cluster traffic-totals histograms (1.39.0): the current
+  per-member lifetime gossip traffic totals, sent and
+  received separately on one decade scale, as two cluster
+  distributions — raw six-bucket counts (<=0, (0,10],
+  (10,100], (100,1000], (1000,10000], >10000, decades
+  because lifetime message counts span orders of magnitude
+  from never-exchanged to long-lived; a total exactly at a
+  bound in that bound's bucket; each shape summing to every
+  non-self member, never-exchanged counted at 0 since the
+  totals are always numbers, so a peer probed but never
+  heard from climbs the sent shape while sitting at <=0
+  received; SUSPECT/DEAD keeping their totals until GC,
+  self excluded) as `metrics.traffic_sent` /
+  `metrics.traffic_recv` (`{"members":N,"hist":[...]}`) in
+  `JSON` (after `flaps_10m`, before `rtt_mean_ms`), one
+  `TRAFFICSENTHIST [a,b,c,d,e,f] <members>` and one
+  `TRAFFICRECVHIST [a,b,c,d,e,f] <members>` line after the
+  `TRAFFIC` lines in `METRICS`, and the cumulative
+  `pulse_traffic_sent` / `pulse_traffic_recv` histograms
+  (`_sum`/`_count`) in `PROMETHEUS`. Always present (all
+  zeros, 0 members, when the table holds only self), a
+  snapshot of the lifetime totals, so each shape only walks
+  right until a member is GC'd or a new one joins at the
+  left. Cluster-level, so no per-member
+  `SNAPSHOT`/`EVENT` field. See "Cluster traffic-totals
+  histograms" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -3925,6 +3951,53 @@ the whole distribution onto each member's event would
 duplicate it; the per-member frozen `flaps_10m` already
 rides there.
 
+## Cluster traffic-totals histograms
+
+Since 1.39.0 the per-member lifetime gossip traffic totals
+— the `traffic` object per member in `JSON`, the `TRAFFIC`
+lines in `METRICS`, the `pulse_member_traffic_sent_total` /
+`pulse_member_traffic_recv_total` counters in `PROMETHEUS`
+— also ride as two cluster-wide distributions, sent and
+received separately on one scale, so "how much of the
+cluster do we actually talk to, and how much of it never
+answers" is one read instead of bucketing every member
+client-side. One sample per non-self member in each
+direction, members never exchanged with included at 0: the
+totals are always numbers, never null, so 0 is a real
+reading — and the pair is the point, since a peer probed
+but never heard from climbs the sent shape while sitting
+at <=0 received, which neither shape says alone.
+`SUSPECT`/`DEAD` members keep their totals until GC, like
+the `TRAFFIC` line; self is excluded, since its only
+traffic is its own startup `JOIN`/`SYNC` when it lists
+itself as a seed. Six buckets on a decade scale: <=0,
+(0,10], (10,100], (100,1000], (1000,10000], >10000 —
+lifetime message counts span orders of magnitude, from a
+peer just joined to one talked to for the node's whole
+life, so linear bounds would pile everyone into one end. A
+total exactly at a bound lands in that bound's bucket, the
+Prometheus `le` rule. `JSON` reports them in the metrics
+object as `traffic_sent` / `traffic_recv`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts each
+summing to `members`, after `flaps_10m`, before
+`rtt_mean_ms`); `METRICS` carries one `TRAFFICSENTHIST
+[a,b,c,d,e,f] <members>` and one `TRAFFICRECVHIST
+[a,b,c,d,e,f] <members>` line after the `TRAFFIC` lines,
+same raw counts; `PROMETHEUS` carries the cumulative
+`pulse_traffic_sent` / `pulse_traffic_recv` histograms
+(`le="0"` … `le="10000"`, `le="+Inf"`, `_sum` the totals
+summed across the counted members, `_count` the members
+counted), so each raw count is the difference of
+successive cumulative counts. Always present on all three
+— all zeros with 0 members when the table holds only
+self. It is a snapshot of the lifetime totals at
+read/scrape time: each shape only walks right as traffic
+accumulates, until a member is GC'd or a new one joins at
+the left. Cluster-level, so it carries no per-member
+`WATCH` `SNAPSHOT`/`EVENT` field — freezing the whole
+distribution onto each member's event would duplicate it;
+the per-member frozen traffic totals already ride there.
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -6619,3 +6692,4 @@ Done in 0.50.0.
 - ~~Cluster RTT-mean histogram: per-member mean RTTs rode on every surface but the cluster shape (how much of the cluster is answering slowly right now) needed client-side bucketing of every member, and the age/rate/phi histograms (1.31.0-1.35.0) had no latency-side sibling; current means across non-self members that have answered a probe (SUSPECT/DEAD until GC, self/never-answered excluded) now bucket raw into <=1, (1,5], (5,10], (10,50], (50,100], >100 ms (first four bounds on the probe-RTT sample scale, 100 the default ack timeout, bound in its own bucket, summing to members) as `metrics.rtt_mean_ms` in `JSON`, `RTTMEANHIST` in `METRICS`, and cumulative `pulse_rtt_mean_ms` in `PROMETHEUS`, always present all-zero/0 before any probe is answered, a snapshot of current means not the lifetime sample histogram, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_rtt_metrics.sh`; 1.36.0.~~ Done in 1.36.0.
 - ~~Cluster flap-count histogram: per-member lifetime flap counts rode on every surface but the cluster shape (how much of the cluster keeps flapping) needed client-side bucketing of every member, and the age/rate/phi/RTT-mean histograms (1.31.0-1.36.0) had no stability-side sibling; current lifetime counts across every non-self member (never-flapped counted at 0 since flap_count is always a number, SUSPECT/DEAD until GC, self excluded) now bucket raw into <=0, (0,1], (1,3], (3,5], (5,10], >10 (bound in its own bucket, summing to members) as `metrics.flap_count` in `JSON`, `FLAPHIST` in `METRICS`, and cumulative `pulse_flap_count` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of lifetime counts not the recent flaps_10m window, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_flap_counter.sh`; 1.37.0.~~ Done in 1.37.0.
 - ~~Cluster flaps-10m histogram: per-member recent flap counts rode on every surface but the cluster shape (how much of the cluster is flapping right now) needed client-side bucketing of every member, and the lifetime flap-count histogram (1.37.0) had no recent-window sibling to diff against; current recent counts across every non-self member (quiet counted at 0 since flaps_10m is always a number, flaps aged out of the window back at 0, SUSPECT/DEAD until GC or the window slides past, self excluded) now bucket raw into <=0, (0,1], (1,3], (3,5], (5,10], >10 (same bounds as the lifetime histogram, bound in its own bucket, summing to members) as `metrics.flaps_10m` in `JSON`, `FLAPS10MHIST` in `METRICS`, and cumulative `pulse_flaps_10m` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the recent window not the lifetime counts, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_flap_counter.sh`; 1.38.0.~~ Done in 1.38.0.
+- ~~Cluster traffic-totals histograms: per-member lifetime gossip traffic totals rode on every surface but the cluster shape (how much of the cluster we actually talk to, and how much never answers) needed client-side bucketing of every member, and the flap histograms (1.37.0-1.38.0) had no traffic-side sibling; current sent and received totals across every non-self member (never-exchanged counted at 0 since the totals are always numbers, so a peer probed but never heard from climbs the sent shape while sitting at <=0 received, SUSPECT/DEAD until GC, self excluded) now bucket raw separately on one decade scale into <=0, (0,10], (10,100], (100,1000], (1000,10000], >10000 (bound in its own bucket, each shape summing to members) as `metrics.traffic_sent` / `metrics.traffic_recv` in `JSON`, `TRAFFICSENTHIST` / `TRAFFICRECVHIST` in `METRICS`, and cumulative `pulse_traffic_sent` / `pulse_traffic_recv` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the lifetime totals, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_traffic_counters.sh`; 1.39.0.~~ Done in 1.39.0.

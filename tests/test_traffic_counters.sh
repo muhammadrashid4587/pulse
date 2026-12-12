@@ -25,6 +25,14 @@
 #     TRAFFIC line with ping sent >= 1 and every received count
 #     0 — probed, never heard from — with the same zeros in JSON.
 #  3. The TRAFFIC lines ride after the PROBES lines, before END.
+#  4. Cluster traffic-totals histograms (1.39.0): with the live
+#     peer and the never-started peer as the two non-self
+#     members, both shapes count 2 members summing to 2, the
+#     received shape holds exactly one member at <=0 (the
+#     never-started peer; the live peer has received), and the
+#     sent shape holds none at <=0 (both have been sent to) --
+#     on METRICS, JSON and PROMETHEUS. Bucket positions past
+#     <=0 are not pinned: the live totals keep climbing.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -227,6 +235,29 @@ if [ -n "$LAST_PROBES" ] && [ -n "$FIRST_TRAFFIC" ] && [ -n "$END_LINE" ] \
 else
     note fail "TRAFFIC lines ride after the PROBES lines, before END (last PROBES line $LAST_PROBES, first TRAFFIC line $FIRST_TRAFFIC, END line $END_LINE)"
     ctl 18981 METRICS
+fi
+
+# 4. Cluster traffic-totals histograms (1.39.0). The <=0
+# buckets are stable once traffic has moved (totals only
+# grow, and the never-started peer never receives), so these
+# reads cannot race the way an exact bucket for the live
+# peer's climbing totals would.
+TH_METRICS="$(ctl 18981 METRICS | grep -E '^TRAFFIC(SENT|RECV)HIST ' || true)"
+TH_JSON="$(ctl 18981 JSON | sed -n '1p' | python3 -c "
+import json, sys
+m = json.load(sys.stdin)['metrics']
+s, r = m['traffic_sent'], m['traffic_recv']
+print('%d,%d,%d,%d,%d,%d' % (s['members'], sum(s['hist']),
+      s['hist'][0], r['members'], sum(r['hist']), r['hist'][0]))
+" 2>/dev/null)"
+TH_PROM="$(ctl 18981 PROMETHEUS | grep -F -e 'pulse_traffic_sent_bucket{le="0"} 0' -e 'pulse_traffic_recv_bucket{le="0"} 1' -e 'pulse_traffic_sent_count 2' -e 'pulse_traffic_recv_count 2' | tr '\n' ' ')"
+if [ "$(echo "$TH_METRICS" | grep -c '^TRAFFICSENTHIST \[0,.*,.*,.*,.*,.*\] 2$')" = "1" ] \
+   && [ "$(echo "$TH_METRICS" | grep -c '^TRAFFICRECVHIST \[1,.*,.*,.*,.*,.*\] 2$')" = "1" ] \
+   && [ "$TH_JSON" = "2,2,0,2,2,1" ] \
+   && [ "$TH_PROM" = 'pulse_traffic_sent_bucket{le="0"} 0 pulse_traffic_sent_count 2 pulse_traffic_recv_bucket{le="0"} 1 pulse_traffic_recv_count 2 ' ]; then
+    note ok "cluster traffic-totals histograms count both non-self members, never-started peer alone at <=0 received and none at <=0 sent, on METRICS/JSON/PROMETHEUS"
+else
+    note fail "cluster traffic-totals histograms count both non-self members, never-started peer alone at <=0 received and none at <=0 sent (metrics '$TH_METRICS', json '$TH_JSON', prom '$TH_PROM')"
 fi
 
 echo "test_traffic_counters: $PASS passed, $FAIL failed"

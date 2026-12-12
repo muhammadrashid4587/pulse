@@ -541,6 +541,28 @@
  *       only self. Snapshot of the recent window, not the
  *       lifetime counts; cluster-level, no per-member
  *       SNAPSHOT/EVENT field.
+ *       Cluster traffic-totals histograms (1.39.0): the
+ *       current per-member lifetime gossip traffic totals,
+ *       sent and received separately on one scale, as two
+ *       distributions -- raw six buckets (<=0, (0,10],
+ *       (10,100], (100,1000], (1000,10000], >10000, bound
+ *       in its own bucket) each summing to every non-self
+ *       member (never exchanged counted at 0, since the
+ *       totals are always numbers; a peer probed but never
+ *       heard from climbs the sent shape while sitting at
+ *       <=0 received; SUSPECT/DEAD keep their totals until
+ *       GC; self excluded) -- as "TRAFFICSENTHIST
+ *       [a,b,c,d,e,f] <members>" and "TRAFFICRECVHIST
+ *       [a,b,c,d,e,f] <members>" lines after the TRAFFIC
+ *       lines in METRICS, "traffic_sent" / "traffic_recv"
+ *       {"members":N,"hist":[...]} in the JSON metrics
+ *       object (after flaps_10m, before rtt_mean_ms), and
+ *       the cumulative pulse_traffic_sent /
+ *       pulse_traffic_recv histograms (_sum/_count) in
+ *       PROMETHEUS. Always present, all zeros / 0 members
+ *       when the table holds only self. Snapshot of the
+ *       lifetime totals; cluster-level, no per-member
+ *       SNAPSHOT/EVENT field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number
