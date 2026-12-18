@@ -17,7 +17,7 @@
 #  4. Node 3 is killed: the first stream carries DEAD for it, the
 #     second still carries nothing.
 #  5. A bad filter is refused up front: WATCH BOGUS answers
-#     "ERR invalid watch filter unknown event type BOGUS".
+#     "ERR invalid watch filter unknown event type BOGUS seed_rejoin_pending=0".
 #  6. The first stream's EVENT lines are exactly JOINED then DEAD,
 #     in order, with strictly increasing sequence numbers.
 # Node 1 runs with a 3 s suspect timeout so the stop/resume window
@@ -209,7 +209,7 @@ else
 fi
 
 # 5. A bad filter is refused up front.
-if [ "$(ctl 18831 WATCH BOGUS)" = "ERR invalid watch filter unknown event type BOGUS" ]; then
+if [ "$(ctl 18831 WATCH BOGUS)" = "ERR invalid watch filter unknown event type BOGUS seed_rejoin_pending=0" ]; then
     note ok "bad WATCH filter is refused with ERR invalid watch filter"
 else
     note fail "bad WATCH filter is refused with ERR invalid watch filter"

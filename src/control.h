@@ -9,7 +9,12 @@
 
 /* TCP control plane for pulse-node: a tiny line-based protocol on a
  * separate TCP port, one command per connection, plain text in and out
- * (netcat-friendly). Commands:
+ * (netcat-friendly). Every ERR reply trails
+ * " seed_rejoin_pending=N" (1.66.0, the ERR gap line since
+ * 1.65.0): seeds with a re-JOIN retry pending, read fresh at
+ * reply time, same gate as STATUS, always present, 0 a real
+ * nothing-pending reading; the existing ERR text keeps its
+ * position as the line's prefix. Commands:
  *
  *   MEMBERS
  *       One line per member, then END:
@@ -1169,7 +1174,8 @@
  *       in the snapshot and in the stream, and a client dedupes by
  *       sequence number. WATCH runs on its own thread, so other
  *       control-plane commands keep answering while a client
- *       watches. No watch hooks: ERR watch not supported.
+ *       watches. No watch hooks: ERR watch not supported
+ *       seed_rejoin_pending=N.
  *       A SUSPECTED event this node raised in phi-accrual mode
  *       carries a trailing " phi=<value>" (0.60.0) — the phi that
  *       crossed the threshold, two decimals. An event whose member
@@ -1273,7 +1279,8 @@
  *       and composes with the type/id filters and FROM, in any
  *       order. A second STATE is refused, like a second FROM,
  *       and a bad state is refused up front with "ERR invalid
- *       watch filter unknown member state <name>".
+ *       watch filter unknown member state <name>
+ *       seed_rejoin_pending=N".
  *       Replay / resume (0.31.0): "WATCH FROM <seq>" replays the
  *       buffered events from that sequence number — in order,
  *       after the snapshot and END, before live events — so a
@@ -1330,6 +1337,8 @@
  *       watch session <n>", a session that is not a number
  *       answers "ERR invalid watch session <arg>", and a missing
  *       session answers "ERR usage: WATCH PAUSE <session>".
+ *       Those three ERR replies trail seed_rejoin_pending=N
+ *       too (1.66.0), like every ERR reply.
  *       A paused stream still sends its HEARTBEAT when 5 s pass
  *       with nothing sent — the stream is alive, it is just not
  *       consuming — and a paused stream whose client goes away
@@ -1363,7 +1372,9 @@
  *       per-stream in JSON; a further stream still runs and still
  *       feeds the totals, it just has no slot to list.
  *   anything else
- *       ERR unknown command
+ *       ERR unknown command seed_rejoin_pending=N
+ *       (an empty command: ERR empty command
+ *       seed_rejoin_pending=N)
  *
  * The server is deliberately dumb: it knows nothing about the node's
  * threads or locks. All state access goes through the hooks, which the

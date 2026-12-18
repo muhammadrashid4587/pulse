@@ -16,9 +16,9 @@
 #  4. A WATCH FROM 0 replays from the oldest buffered event: it
 #     carries the JOINED for node 3 too.
 #  5. A bad FROM is refused up front: WATCH FROM answers
-#     "ERR invalid watch filter FROM requires a sequence number"
+#     "ERR invalid watch filter FROM requires a sequence number seed_rejoin_pending=0"
 #     and WATCH FROM xyz answers
-#     "ERR invalid watch filter invalid FROM seq xyz".
+#     "ERR invalid watch filter invalid FROM seq xyz seed_rejoin_pending=0".
 # The gap path — a FROM below the oldest buffered event, answered
 # with a GAP line and a replay from the oldest — needs 128 events
 # to evict the ring, so it is covered deterministically in the
@@ -176,8 +176,8 @@ else
 fi
 
 # 5. A bad FROM is refused up front.
-if [ "$(ctl 18841 WATCH FROM)" = "ERR invalid watch filter FROM requires a sequence number" ] \
-   && [ "$(ctl 18841 WATCH FROM xyz)" = "ERR invalid watch filter invalid FROM seq xyz" ]; then
+if [ "$(ctl 18841 WATCH FROM)" = "ERR invalid watch filter FROM requires a sequence number seed_rejoin_pending=0" ] \
+   && [ "$(ctl 18841 WATCH FROM xyz)" = "ERR invalid watch filter invalid FROM seq xyz seed_rejoin_pending=0" ]; then
     note ok "bad FROM is refused with ERR invalid watch filter"
 else
     note fail "bad FROM is refused with ERR invalid watch filter"

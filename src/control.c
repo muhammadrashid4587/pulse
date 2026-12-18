@@ -310,6 +310,48 @@ static int send_all(int fd, const char *s) {
     return 0;
 }
 
+/* Pending seed retries on control replies: the count STATUS
+ * trails (1.60.0) and the WATCH header trails at connect time
+ * (1.62.0), read fresh from the metrics ledger when a reply
+ * fires, so an operator learns a seed became unreachable -- or
+ * healed -- without polling STATUS. Same gate and reading as
+ * 1.59.0 (GC'd seeds included, healed and never-re-joined not
+ * counting, 0 always present); no metrics hook reads as the
+ * real nothing-pending 0, like the header. */
+static int control_seed_rejoin_pending(const control_hooks_t *hooks) {
+    if (!hooks || !hooks->metrics) return 0;
+    pulse_metrics_t m;
+    hooks->metrics(hooks->ctx, &m);
+    return metrics_seed_rejoin_pending_count(&m);
+}
+
+/* Pending seed retries on every remaining ERR reply (1.66.0):
+ * the ERR gap line got the count in 1.65.0, but every other
+ * refusal -- LEAVE/META/RELOAD errors, WATCH pause/resume and
+ * filter refusals, watch-not-supported, empty and unknown
+ * commands -- said nothing about seed health, and the operator
+ * who just mistyped a command mid-incident is exactly who
+ * needs it without a second STATUS poll. send_err formats the
+ * existing ERR text (kept as the line's prefix, so parsers
+ * matching it are unaffected) and trails the fresh count:
+ * "ERR <reason> seed_rejoin_pending=<n>". The buffer reserves
+ * room for the trailer, so even the 640-byte RELOAD reason
+ * cannot push it off the line. */
+static void send_err(int fd, const control_hooks_t *hooks,
+                     const char *fmt, ...) {
+    char line[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line - 40, fmt, ap);
+    va_end(ap);
+    if (n < 0) n = 0;
+    if (n > (int)sizeof line - 41) n = (int)sizeof line - 41;
+    snprintf(line + n, sizeof line - (size_t)n,
+             " seed_rejoin_pending=%d\n",
+             control_seed_rejoin_pending(hooks));
+    send_all(fd, line);
+}
+
 /* Read one line (up to \n, or EOF). Returns the length, 0 on EOF with
  * nothing read, -1 on error. The line is NUL-terminated without the
  * trailing newline. */
@@ -5951,69 +5993,65 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
 static void handle_leave(int fd, const control_hooks_t *hooks,
                          const char *arg) {
     if (!arg || arg[0] == '\0') {
-        send_all(fd, "ERR usage: LEAVE <member-id>\n");
+        send_err(fd, hooks, "ERR usage: LEAVE <member-id>");
         return;
     }
     int r = hooks->force_leave(hooks->ctx, arg);
-    char line[128];
     if (r == 1) {
+        char line[128];
         snprintf(line, sizeof line, "OK %s\n", arg);
+        send_all(fd, line);
     } else if (r == -1) {
-        snprintf(line, sizeof line, "ERR cannot leave self\n");
+        send_err(fd, hooks, "ERR cannot leave self");
     } else {
-        snprintf(line, sizeof line, "ERR unknown member %s\n", arg);
+        send_err(fd, hooks, "ERR unknown member %s", arg);
     }
-    send_all(fd, line);
 }
 
 static void handle_meta(int fd, const control_hooks_t *hooks,
                         const char *arg) {
     if (!arg || arg[0] == '\0') {
-        send_all(fd, "ERR usage: META <key=value>\n");
+        send_err(fd, hooks, "ERR usage: META <key=value>");
         return;
     }
     if (!hooks->set_meta) {
-        send_all(fd, "ERR meta not supported\n");
+        send_err(fd, hooks, "ERR meta not supported");
         return;
     }
     char key[PULSE_META_KEY_LEN + 1];
     char value[PULSE_META_VAL_LEN + 1];
     if (member_meta_parse(arg, key, sizeof key, value, sizeof value) != 0) {
-        char line[128];
-        snprintf(line, sizeof line, "ERR invalid meta %s\n", arg);
-        send_all(fd, line);
+        send_err(fd, hooks, "ERR invalid meta %s", arg);
         return;
     }
     int r = hooks->set_meta(hooks->ctx, key, value);
-    char line[128];
     if (r == 0) {
+        char line[128];
         snprintf(line, sizeof line, "OK %s=%s\n", key, value);
+        send_all(fd, line);
     } else if (r == -2) {
-        snprintf(line, sizeof line,
-                 "ERR meta full (max %d)\n", PULSE_MAX_META);
+        send_err(fd, hooks, "ERR meta full (max %d)", PULSE_MAX_META);
     } else {
-        snprintf(line, sizeof line, "ERR invalid meta %s\n", arg);
+        send_err(fd, hooks, "ERR invalid meta %s", arg);
     }
-    send_all(fd, line);
 }
 
 /* RELOAD (0.25.0): re-read --peer-file through the node's reload hook
  * — the same reload SIGHUP triggers — and report the outcome. The
- * error buffer is 640 bytes, so a 768-byte line holds "ERR " plus the
- * whole reason. */
+ * error buffer is 640 bytes; send_err's buffer holds "ERR " plus
+ * the whole reason plus the seed_rejoin_pending trailer (1.66.0). */
 static void handle_reload(int fd, const control_hooks_t *hooks) {
     if (!hooks->reload_peer_file) {
-        send_all(fd, "ERR reload not supported\n");
+        send_err(fd, hooks, "ERR reload not supported");
         return;
     }
     pulse_reload_result_t r;
     hooks->reload_peer_file(hooks->ctx, &r);
     char line[768];
     if (!r.have_file) {
-        send_all(fd, "ERR no peer file\n");
+        send_err(fd, hooks, "ERR no peer file");
     } else if (!r.read_ok) {
-        snprintf(line, sizeof line, "ERR %s\n", r.error);
-        send_all(fd, line);
+        send_err(fd, hooks, "ERR %s", r.error);
     } else {
         snprintf(line, sizeof line,
                  "OK peers=%d added=%d dropped=%d kept=%d bad=%d\n",
@@ -6245,21 +6283,6 @@ static int watch_filter_match_member(const watch_filter_t *f,
     return 1;
 }
 
-/* Pending seed retries on WATCH stream-control lines: the
- * count the header trails at connect time (1.62.0), read fresh
- * from the metrics ledger when a control line fires, so a
- * watcher learns a seed became unreachable -- or healed --
- * without reconnecting or polling STATUS. Same gate and
- * reading as 1.59.0 (GC'd seeds included, healed and
- * never-re-joined not counting, 0 always present); no metrics
- * hook reads as the real nothing-pending 0, like the header. */
-static int watch_seed_rejoin_pending(const control_hooks_t *hooks) {
-    if (!hooks || !hooks->metrics) return 0;
-    pulse_metrics_t m;
-    hooks->metrics(hooks->ctx, &m);
-    return metrics_seed_rejoin_pending_count(&m);
-}
-
 /* WATCH PAUSE / WATCH RESUME (0.37.0): one-shot commands on a
  * separate connection that pause or resume an existing WATCH
  * stream by its session number (the number JSON reports per
@@ -6282,17 +6305,16 @@ static int watch_seed_rejoin_pending(const control_hooks_t *hooks) {
  * operator pausing or resuming a stream mid-incident is on a
  * separate connection and may have no live heartbeat/GAP line
  * in front of them, so the reply itself says whether any seed
- * is still unreachable. Session field keeps its position. */
+ * is still unreachable. Session field keeps its position. The
+ * ERR replies trail the same fresh count (1.66.0, via send_err). */
 static void handle_watch_pause(int fd, const control_hooks_t *hooks,
                                const char *arg) {
     int pause = strncmp(arg, "PAUSE", 5) == 0;
     const char *rest = arg + (pause ? 5 : 6);
     while (*rest == ' ' || *rest == '\t') rest++;
     if (*rest == '\0') {
-        char line[64];
-        snprintf(line, sizeof line, "ERR usage: WATCH %s <session>\n",
+        send_err(fd, hooks, "ERR usage: WATCH %s <session>",
                  pause ? "PAUSE" : "RESUME");
-        send_all(fd, line);
         return;
     }
     /* The session is digits only, with trailing blanks allowed —
@@ -6302,34 +6324,25 @@ static void handle_watch_pause(int fd, const control_hooks_t *hooks,
     const char *digits_end = p;
     while (*p == ' ' || *p == '\t') p++;
     if (*p != '\0' || digits_end == rest) {
-        char line[128];
-        snprintf(line, sizeof line, "ERR invalid watch session %s\n",
-                 rest);
-        send_all(fd, line);
+        send_err(fd, hooks, "ERR invalid watch session %s", rest);
         return;
     }
     errno = 0;
     char *end = NULL;
     unsigned long long v = strtoull(rest, &end, 10);
     if (errno != 0 || v == 0) {
-        char line[128];
-        snprintf(line, sizeof line, "ERR invalid watch session %s\n",
-                 rest);
-        send_all(fd, line);
+        send_err(fd, hooks, "ERR invalid watch session %s", rest);
         return;
     }
     if (watch_pause_set((uint64_t)v, pause) != 0) {
-        char line[128];
-        snprintf(line, sizeof line,
-                 "ERR unknown watch session %llu\n", v);
-        send_all(fd, line);
+        send_err(fd, hooks, "ERR unknown watch session %llu", v);
         return;
     }
     char line[96];
     snprintf(line, sizeof line,
              "OK %s %llu seed_rejoin_pending=%d\n",
              pause ? "paused" : "resumed", v,
-             watch_seed_rejoin_pending(hooks));
+             control_seed_rejoin_pending(hooks));
     send_all(fd, line);
 }
 
@@ -6351,7 +6364,7 @@ static void format_watch_heartbeat(char *line, size_t cap,
                                    const control_hooks_t *hooks) {
     snprintf(line, cap, "HEARTBEAT %lld seed_rejoin_pending=%d\n",
              (long long)time(NULL),
-             watch_seed_rejoin_pending(hooks));
+             control_seed_rejoin_pending(hooks));
 }
 
 /* Pending seed retries on the WATCH GAP line (1.64.0): the GAP
@@ -6374,7 +6387,7 @@ static void format_watch_gap(char *line, size_t cap,
              "GAP %llu %llu seed_rejoin_pending=%d\n",
              (unsigned long long)requested,
              (unsigned long long)oldest,
-             watch_seed_rejoin_pending(hooks));
+             control_seed_rejoin_pending(hooks));
 }
 
 /* Pending seed retries on the ERR gap line (1.65.0): the GAP
@@ -6391,7 +6404,7 @@ static void format_watch_err_gap(char *line, size_t cap,
     snprintf(line, cap,
              "ERR gap: events lost, reconnect"
              " seed_rejoin_pending=%d\n",
-             watch_seed_rejoin_pending(hooks));
+             control_seed_rejoin_pending(hooks));
 }
 
 static int watch_wait_paused(int fd, const control_hooks_t *hooks,
@@ -6537,10 +6550,7 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
     watch_filter_t filter;
     char ferr[128];
     if (parse_watch_filter(arg, &filter, ferr, sizeof ferr) != 0) {
-        char line[256];
-        snprintf(line, sizeof line, "ERR invalid watch filter %s\n",
-                 ferr);
-        send_all(fd, line);
+        send_err(fd, hooks, "ERR invalid watch filter %s", ferr);
         close(fd);
         return;
     }
@@ -7414,12 +7424,12 @@ static int start_watch(int fd, const control_hooks_t *hooks,
                        const char *arg) {
     if (!hooks->watch_next || !hooks->watch_latest_seq ||
         !hooks->watch_oldest_seq) {
-        send_all(fd, "ERR watch not supported\n");
+        send_err(fd, hooks, "ERR watch not supported");
         return 0;
     }
     watch_arg_t *w = malloc(sizeof *w);
     if (!w) {
-        send_all(fd, "ERR watch not supported\n");
+        send_err(fd, hooks, "ERR watch not supported");
         return 0;
     }
     w->fd = fd;
@@ -7449,7 +7459,7 @@ static int start_watch(int fd, const control_hooks_t *hooks,
         g_watch_total--;
         pthread_mutex_unlock(&g_watch_mu);
         free(w);
-        send_all(fd, "ERR watch not supported\n");
+        send_err(fd, hooks, "ERR watch not supported");
         return 0;
     }
     pthread_detach(th);
@@ -7463,7 +7473,7 @@ static int handle_connection(int fd, const control_hooks_t *hooks) {
     int n = read_line(fd, line, sizeof line);
     if (n < 0) return 0;
     if (n == 0) {
-        send_all(fd, "ERR empty command\n");
+        send_err(fd, hooks, "ERR empty command");
         return 0;
     }
     /* Split the command word from its argument. */
@@ -7508,7 +7518,7 @@ static int handle_connection(int fd, const control_hooks_t *hooks) {
             return start_watch(fd, hooks, arg);
         }
     } else {
-        send_all(fd, "ERR unknown command\n");
+        send_err(fd, hooks, "ERR unknown command");
     }
     return 0;
 }

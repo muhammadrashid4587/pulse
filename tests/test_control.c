@@ -2130,13 +2130,13 @@ int main(void) {
     /* RELOAD with no --peer-file. */
     g_reload_mode = 1;
     CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "ERR no peer file\n") == 0);
+    CHECK(strcmp(reply, "ERR no peer file seed_rejoin_pending=0\n") == 0);
 
     /* RELOAD with an unreadable file: the reason rides in the ERR. */
     g_reload_mode = 2;
     CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply,
-                 "ERR cannot read peer file /tmp/nope: No such file or directory\n") == 0);
+                 "ERR cannot read peer file /tmp/nope: No such file or directory seed_rejoin_pending=0\n") == 0);
 
     /* MEMBERS on an empty table is just END; an unknown command is
      * still a clean ERR, so the dispatch around RELOAD is intact. */
@@ -2144,7 +2144,54 @@ int main(void) {
     CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply, "END\n") == 0);
     CHECK(send_cmd(18991, "BOGUS\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "ERR unknown command\n") == 0);
+    CHECK(strcmp(reply, "ERR unknown command seed_rejoin_pending=0\n") == 0);
+
+    /* Pending seed retries on every remaining ERR reply
+     * (1.66.0): with the canned seed mid-retry (metrics mode 2,
+     * one seed with a live failure streak), each refusal family
+     * trails seed_rejoin_pending=1 read fresh -- unknown/empty
+     * commands, LEAVE, META, RELOAD and WATCH pause/resume
+     * refusals (the filter refusal is checked canned-1 where
+     * it is exercised below) -- the existing ERR text keeping its
+     * position as the prefix. The =0 forms are checked where
+     * each family is exercised below. */
+    g_metrics_mode = 2;
+    CHECK(send_cmd(18991, "BOGUS\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply, "ERR unknown command seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply, "ERR empty command seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "LEAVE\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR usage: LEAVE <member-id> seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "LEAVE 127.0.0.1:17942\n", reply,
+                   sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR unknown member 127.0.0.1:17942"
+                 " seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "META\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR usage: META <key=value> seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "META k=v\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply, "ERR meta not supported seed_rejoin_pending=1\n") == 0);
+    g_reload_mode = 1;
+    CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply, "ERR no peer file seed_rejoin_pending=1\n") == 0);
+    g_reload_mode = 2;
+    CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR cannot read peer file /tmp/nope: No such file"
+                 " or directory seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "WATCH PAUSE 99\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR unknown watch session 99 seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "WATCH PAUSE xyz\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR invalid watch session xyz seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "WATCH PAUSE\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR usage: WATCH PAUSE <session>"
+                 " seed_rejoin_pending=1\n") == 0);
+    g_metrics_mode = 0;
 
     /* PEERS on an empty table is just END too. */
     CHECK(send_cmd(18991, "PEERS\n", reply, sizeof reply) > 0);
@@ -5337,39 +5384,43 @@ int main(void) {
      * session that is not a live stream, a session that is not
      * a number, and a missing session. */
     CHECK(send_cmd(18991, "WATCH PAUSE 99\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "ERR unknown watch session 99\n") == 0);
+    CHECK(strcmp(reply, "ERR unknown watch session 99 seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "WATCH RESUME 99\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "ERR unknown watch session 99\n") == 0);
+    CHECK(strcmp(reply, "ERR unknown watch session 99 seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "WATCH PAUSE xyz\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "ERR invalid watch session xyz\n") == 0);
+    CHECK(strcmp(reply, "ERR invalid watch session xyz seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "WATCH PAUSE\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "ERR usage: WATCH PAUSE <session>\n") == 0);
+    CHECK(strcmp(reply, "ERR usage: WATCH PAUSE <session> seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "WATCH RESUME\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "ERR usage: WATCH RESUME <session>\n") == 0);
+    CHECK(strcmp(reply, "ERR usage: WATCH RESUME <session> seed_rejoin_pending=0\n") == 0);
 
-    /* A bad filter is refused up front, and the connection closes. */
+    /* A bad filter is refused up front, and the connection closes.
+     * Canned pending=1 here (1.66.0): the filter refusal trails
+     * the fresh count like every other ERR reply. */
+    g_metrics_mode = 2;
     CHECK(send_cmd(18991, "WATCH BOGUS\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply,
-                 "ERR invalid watch filter unknown event type BOGUS\n") == 0);
+                 "ERR invalid watch filter unknown event type BOGUS seed_rejoin_pending=1\n") == 0);
+    g_metrics_mode = 0;
     CHECK(send_cmd(18991, "WATCH 127.0.0.1:notaport\n", reply,
                    sizeof reply) > 0);
     CHECK(strcmp(reply,
                  "ERR invalid watch filter invalid peer id "
-                 "127.0.0.1:notaport\n") == 0);
+                 "127.0.0.1:notaport seed_rejoin_pending=0\n") == 0);
 
     /* A bad FROM is refused up front too (0.31.0): a missing
      * sequence number, a non-numeric one, and a duplicate FROM. */
     CHECK(send_cmd(18991, "WATCH FROM\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply,
                  "ERR invalid watch filter FROM requires a sequence "
-                 "number\n") == 0);
+                 "number seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "WATCH FROM abc\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply,
-                 "ERR invalid watch filter invalid FROM seq abc\n") == 0);
+                 "ERR invalid watch filter invalid FROM seq abc seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "WATCH FROM 1 FROM 2\n", reply,
                    sizeof reply) > 0);
     CHECK(strcmp(reply,
-                 "ERR invalid watch filter duplicate FROM\n") == 0);
+                 "ERR invalid watch filter duplicate FROM seed_rejoin_pending=0\n") == 0);
 
     /* WATCH state filter (0.39.0): "WATCH STATE <list>" narrows
      * the stream to events that leave their member in one of the
@@ -5493,16 +5544,16 @@ int main(void) {
     CHECK(send_cmd(18991, "WATCH STATE BOGUS\n", reply,
                    sizeof reply) > 0);
     CHECK(strcmp(reply,
-                 "ERR invalid watch filter unknown member state BOGUS\n")
+                 "ERR invalid watch filter unknown member state BOGUS seed_rejoin_pending=0\n")
           == 0);
     CHECK(send_cmd(18991, "WATCH STATE\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply,
                  "ERR invalid watch filter STATE requires a state "
-                 "list\n") == 0);
+                 "list seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "WATCH STATE ALIVE STATE DEAD\n", reply,
                    sizeof reply) > 0);
     CHECK(strcmp(reply,
-                 "ERR invalid watch filter duplicate STATE\n") == 0);
+                 "ERR invalid watch filter duplicate STATE seed_rejoin_pending=0\n") == 0);
 
     /* SNAPSHOT suspect_ms (1.19.0): with the peer-file peer
      * flipped SUSPECT 2500 ms ago, its snapshot line carries
@@ -5549,14 +5600,14 @@ int main(void) {
     if (fd >= 0) {
         CHECK(pthread_create(&server, NULL, serve_thread, &fd) == 0);
         CHECK(send_cmd(18992, "RELOAD\n", reply, sizeof reply) > 0);
-        CHECK(strcmp(reply, "ERR reload not supported\n") == 0);
+        CHECK(strcmp(reply, "ERR reload not supported seed_rejoin_pending=0\n") == 0);
         /* A node with no watch hooks at all: WATCH is refused
          * cleanly instead of crashing on a NULL hook. */
         g_hooks.watch_next = NULL;
         g_hooks.watch_latest_seq = NULL;
         g_hooks.watch_oldest_seq = NULL;
         CHECK(send_cmd(18992, "WATCH\n", reply, sizeof reply) > 0);
-        CHECK(strcmp(reply, "ERR watch not supported\n") == 0);
+        CHECK(strcmp(reply, "ERR watch not supported seed_rejoin_pending=0\n") == 0);
         shutdown(fd, SHUT_RDWR);
         close(fd);
         pthread_join(server, NULL);

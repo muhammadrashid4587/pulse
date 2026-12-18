@@ -125,12 +125,12 @@ else
 fi
 
 # Unknown command and bad LEAVE usage get clean ERR lines.
-if [ "$(ctl 18401 BOGUS)" = "ERR unknown command" ]; then
+if [ "$(ctl 18401 BOGUS)" = "ERR unknown command seed_rejoin_pending=0" ]; then
     note ok "unknown command returns ERR unknown command"
 else
     note fail "unknown command returns ERR unknown command"
 fi
-if [ "$(ctl 18401 LEAVE)" = "ERR usage: LEAVE <member-id>" ]; then
+if [ "$(ctl 18401 LEAVE)" = "ERR usage: LEAVE <member-id> seed_rejoin_pending=0" ]; then
     note ok "LEAVE with no id returns ERR usage"
 else
     note fail "LEAVE with no id returns ERR usage"
@@ -212,12 +212,12 @@ else
 fi
 
 # 4. LEAVE of an unknown id and of self are rejected cleanly.
-if [ "$(ctl 18401 LEAVE 127.0.0.1:17999)" = "ERR unknown member 127.0.0.1:17999" ]; then
+if [ "$(ctl 18401 LEAVE 127.0.0.1:17999)" = "ERR unknown member 127.0.0.1:17999 seed_rejoin_pending=0" ]; then
     note ok "LEAVE of an unknown member returns ERR unknown member"
 else
     note fail "LEAVE of an unknown member returns ERR unknown member"
 fi
-if [ "$(ctl 18401 LEAVE 127.0.0.1:17401)" = "ERR cannot leave self" ]; then
+if [ "$(ctl 18401 LEAVE 127.0.0.1:17401)" = "ERR cannot leave self seed_rejoin_pending=0" ]; then
     note ok "LEAVE of self returns ERR cannot leave self"
 else
     note fail "LEAVE of self returns ERR cannot leave self"

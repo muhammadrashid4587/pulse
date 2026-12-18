@@ -136,12 +136,12 @@ else
     note fail "a runtime META change is gossiped to peers"
     echo "--- ctl output:"; ctl 18501 MEMBERS
 fi
-if [ "$(ctl 18502 META badpair)" = "ERR invalid meta badpair" ]; then
+if [ "$(ctl 18502 META badpair)" = "ERR invalid meta badpair seed_rejoin_pending=0" ]; then
     note ok "META with no '=' returns ERR invalid meta"
 else
     note fail "META with no '=' returns ERR invalid meta"
 fi
-if [ "$(ctl 18502 META)" = "ERR usage: META <key=value>" ]; then
+if [ "$(ctl 18502 META)" = "ERR usage: META <key=value> seed_rejoin_pending=0" ]; then
     note ok "META with no argument returns ERR usage"
 else
     note fail "META with no argument returns ERR usage"
@@ -156,7 +156,7 @@ if [ "$cap_ok" -eq 1 ]; then
 else
     note fail "META fills annotations up to the 8 cap"
 fi
-if [ "$(ctl 18502 META k8=v)" = "ERR meta full (max 8)" ]; then
+if [ "$(ctl 18502 META k8=v)" = "ERR meta full (max 8) seed_rejoin_pending=0" ]; then
     note ok "a ninth annotation is refused with ERR meta full"
 else
     note fail "a ninth annotation is refused with ERR meta full"

@@ -230,25 +230,25 @@ else
 fi
 
 # 5. Bad pause / resume commands are refused.
-if [ "$(ctl 18891 WATCH PAUSE 99)" = "ERR unknown watch session 99" ]; then
+if [ "$(ctl 18891 WATCH PAUSE 99)" = "ERR unknown watch session 99 seed_rejoin_pending=0" ]; then
     note ok "WATCH PAUSE 99 answers ERR unknown watch session 99"
 else
     note fail "WATCH PAUSE 99 answers ERR unknown watch session 99"
     ctl 18891 WATCH PAUSE 99
 fi
-if [ "$(ctl 18891 WATCH RESUME 99)" = "ERR unknown watch session 99" ]; then
+if [ "$(ctl 18891 WATCH RESUME 99)" = "ERR unknown watch session 99 seed_rejoin_pending=0" ]; then
     note ok "WATCH RESUME 99 answers ERR unknown watch session 99"
 else
     note fail "WATCH RESUME 99 answers ERR unknown watch session 99"
     ctl 18891 WATCH RESUME 99
 fi
-if [ "$(ctl 18891 WATCH PAUSE xyz)" = "ERR invalid watch session xyz" ]; then
+if [ "$(ctl 18891 WATCH PAUSE xyz)" = "ERR invalid watch session xyz seed_rejoin_pending=0" ]; then
     note ok "WATCH PAUSE xyz answers ERR invalid watch session xyz"
 else
     note fail "WATCH PAUSE xyz answers ERR invalid watch session xyz"
     ctl 18891 WATCH PAUSE xyz
 fi
-if [ "$(ctl 18891 WATCH PAUSE)" = "ERR usage: WATCH PAUSE <session>" ]; then
+if [ "$(ctl 18891 WATCH PAUSE)" = "ERR usage: WATCH PAUSE <session> seed_rejoin_pending=0" ]; then
     note ok "WATCH PAUSE with no session answers ERR usage"
 else
     note fail "WATCH PAUSE with no session answers ERR usage"

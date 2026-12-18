@@ -193,7 +193,7 @@ if ! wait_for "$TMP/n5.log" "STATUS alive=1" 5; then
 else
     reply="$(ctl 18805 RELOAD)"
     sleep 1
-    if [ "$reply" = "ERR no peer file" ] \
+    if [ "$reply" = "ERR no peer file seed_rejoin_pending=0" ] \
        && grep -q "STATUS alive=1" "$TMP/n5.log" \
        && [ "$(grep -c "START " "$TMP/n5.log")" -eq 1 ] \
        && kill -0 "$(cat "$TMP/n5.pid")" 2>/dev/null; then
@@ -229,7 +229,7 @@ else
     reply="$(ctl 18806 RELOAD)"
     sleep 1
     json6="$(ctl 18806 JSON | head -n 1)"
-    if printf '%s' "$reply" | grep -q "^ERR cannot read peer file $TMP/peers6: " \
+    if printf '%s' "$reply" | grep -q "^ERR cannot read peer file $TMP/peers6: .* seed_rejoin_pending=0$" \
        && wait_for "$TMP/n6.log" "PEERFILE reload $TMP/peers6: cannot read:" 5 \
        && [ -n "$json6" ] \
        && printf '%s' "$json6" | grep -q '"id":"127.0.0.1:17801"' \

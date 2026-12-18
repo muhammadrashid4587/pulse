@@ -236,19 +236,19 @@ else
 fi
 
 # 6. Bad STATE filters are refused up front.
-if [ "$(ctl 18841 WATCH STATE BOGUS)" = "ERR invalid watch filter unknown member state BOGUS" ]; then
+if [ "$(ctl 18841 WATCH STATE BOGUS)" = "ERR invalid watch filter unknown member state BOGUS seed_rejoin_pending=0" ]; then
     note ok "unknown STATE is refused with ERR invalid watch filter"
 else
     note fail "unknown STATE is refused with ERR invalid watch filter"
     ctl 18841 WATCH STATE BOGUS
 fi
-if [ "$(ctl 18841 WATCH STATE)" = "ERR invalid watch filter STATE requires a state list" ]; then
+if [ "$(ctl 18841 WATCH STATE)" = "ERR invalid watch filter STATE requires a state list seed_rejoin_pending=0" ]; then
     note ok "missing STATE list is refused with ERR invalid watch filter"
 else
     note fail "missing STATE list is refused with ERR invalid watch filter"
     ctl 18841 WATCH STATE
 fi
-if [ "$(ctl 18841 WATCH STATE ALIVE STATE DEAD)" = "ERR invalid watch filter duplicate STATE" ]; then
+if [ "$(ctl 18841 WATCH STATE ALIVE STATE DEAD)" = "ERR invalid watch filter duplicate STATE seed_rejoin_pending=0" ]; then
     note ok "duplicate STATE is refused with ERR invalid watch filter"
 else
     note fail "duplicate STATE is refused with ERR invalid watch filter"
