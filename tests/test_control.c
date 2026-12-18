@@ -2664,6 +2664,13 @@ int main(void) {
     CHECK(strstr(reply,
                  "\"seed_rejoin_next_due_in_ms\":{},"
                  "\"seed_rejoin_pending\":0,") != NULL);
+    /* Pending seed retries at the JSON top level (1.61.0):
+     * the header mirrors STATUS, so the same canned 0
+     * rides right after "total", before "members" -- a
+     * header-only consumer need not dig into metrics. */
+    CHECK(strstr(reply,
+                 "\"total\":4,\"seed_rejoin_pending\":0,"
+                 "\"members\":[") != NULL);
     /* Pending seed retries on STATUS (1.60.0): trailing the
      * member counts, 0 here with canned metrics all zero --
      * a real nothing-pending reading, not dropped. */
@@ -3328,6 +3335,11 @@ int main(void) {
                  "{\"127.0.0.1:17101\":0},"
                  "\"seed_rejoin_pending\":1,"
                  "\"adaptive_fast_cycles\"") != NULL);
+    /* Top level (1.61.0): the same canned 1 after "total",
+     * before "members", agreeing with metrics and STATUS. */
+    CHECK(strstr(reply,
+                 "\"seed_rejoin_pending\":1,\"members\":[")
+          != NULL);
     {
         /* 64 KB, not 32 KB: the reply grows a family at a time
          * (0.55.0's pulse_seed_last_rejoin_ms pushed it past 8 KB

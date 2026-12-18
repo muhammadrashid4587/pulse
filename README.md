@@ -914,6 +914,21 @@ building block, not a production service mesh.
   included, healed/never-re-joined not counting, 0 a
   real nothing-pending reading, always present). See
   "Per-seed seed-rejoin next-due-in breakdown" below.
+- Pending seed-retry count at the JSON top level
+  (1.61.0): the `JSON` header mirrors the `STATUS`
+  fields (`id`/`uptime`/`alive`/`suspect`/`dead`/
+  `total`), and since 1.60.0 `STATUS` also trails
+  `seed_rejoin_pending` — so the same count now rides
+  at the top level right after `"total"`, before
+  `"members"`, and a consumer reading only the header
+  (`jq .seed_rejoin_pending`, a streaming parse that
+  stops before the metrics object) gets the same
+  seed-unreachable answer without digging into
+  `metrics.seed_rejoin_pending` (1.59.0, kept). Same
+  gate and reading (GC'd seeds included,
+  healed/never-re-joined not counting, 0 always
+  present). See "Per-seed seed-rejoin next-due-in
+  breakdown" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -1738,7 +1753,7 @@ the port beyond localhost.
 # END
 
 ./pulse-ctl 127.0.0.1:18401 JSON
-# {"id":"127.0.0.1:17101","uptime":42,"alive":2,"suspect":0,"dead":0,"total":2,"members":[{"id":"127.0.0.1:17101","incarnation":1,"state":"ALIVE","phi":null,"phi_history":null,"phi_hist_buckets":null,"meta":{"role":"worker","zone":"us-east-1"},"rtt_ms":null,"rtt_mean_ms":null,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":null,"source":"self"},{"id":"127.0.0.1:17102","incarnation":1,"state":"ALIVE","phi":0.42,"phi_history":[[1200,0.18],[1300,0.21],[1400,0.42]],"phi_hist_buckets":[3,0,0,0,0,0],"meta":{},"rtt_ms":1,"rtt_mean_ms":0,"rtt_max_ms":1,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":12,"source":"peer-file"}],"metrics":{"suspected":1,"dead":1,"refutes":0,"joins":2,"seed_rejoins":0,"seed_rejoins_by_seed":{},"adaptive_fast_cycles":3,"suspect_refuted":0,"slow_peers":0,"quiet_peers":0,"detect_latency_ms":{"mean":203,"max":203,"samples":1,"hist":[0,0,1,0,0]},"suspect_to_dead_ms":{"mean":301,"max":301,"samples":1,"hist":[0,0,1,0,0]},"refute_latency_ms":{"mean":null,"max":0,"samples":0},"probe_rtt_ms":{"mean":0,"max":1,"samples":11,"hist":[10,1,0,0,0]}},"peer_file":{"path":"peers","last_reload":1795450000,"last_mtime":1795449900,"peers":3,"added":1,"dropped":0,"kept":0,"bad":0},"watch":{"subscribers":0,"sessions":0,"delivered":0,"filtered":0,"dropped":0,"paused":0,"streams":[]}}
+# {"id":"127.0.0.1:17101","uptime":42,"alive":2,"suspect":0,"dead":0,"total":2,"seed_rejoin_pending":0,"members":[{"id":"127.0.0.1:17101","incarnation":1,"state":"ALIVE","phi":null,"phi_history":null,"phi_hist_buckets":null,"meta":{"role":"worker","zone":"us-east-1"},"rtt_ms":null,"rtt_mean_ms":null,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":null,"source":"self"},{"id":"127.0.0.1:17102","incarnation":1,"state":"ALIVE","phi":0.42,"phi_history":[[1200,0.18],[1300,0.21],[1400,0.42]],"phi_hist_buckets":[3,0,0,0,0,0],"meta":{},"rtt_ms":1,"rtt_mean_ms":0,"rtt_max_ms":1,"slow":false,"quiet":false,"suspect_ms":null,"last_seen_ms":12,"source":"peer-file"}],"metrics":{"suspected":1,"dead":1,"refutes":0,"joins":2,"seed_rejoins":0,"seed_rejoins_by_seed":{},"adaptive_fast_cycles":3,"suspect_refuted":0,"slow_peers":0,"quiet_peers":0,"detect_latency_ms":{"mean":203,"max":203,"samples":1,"hist":[0,0,1,0,0]},"suspect_to_dead_ms":{"mean":301,"max":301,"samples":1,"hist":[0,0,1,0,0]},"refute_latency_ms":{"mean":null,"max":0,"samples":0},"probe_rtt_ms":{"mean":0,"max":1,"samples":11,"hist":[10,1,0,0,0]}},"peer_file":{"path":"peers","last_reload":1795450000,"last_mtime":1795449900,"peers":3,"added":1,"dropped":0,"kept":0,"bad":0},"watch":{"subscribers":0,"sessions":0,"delivered":0,"filtered":0,"dropped":0,"paused":0,"streams":[]}}
 # END
 ./pulse-ctl 127.0.0.1:18401 WATCH
 # OK watching
@@ -5471,6 +5486,23 @@ reading, always present. Covered by unit tests in
 (healed seed 0 on `STATUS`, dead seed 1 on `STATUS`
 and in the periodic log line).
 
+Since 1.61.0 the same count also rides at the `JSON`
+top level, right after `"total"` and before
+`"members"`: the header already mirrors the `STATUS`
+fields, and `STATUS` trails the count since 1.60.0,
+so a consumer reading only the header
+(`jq .seed_rejoin_pending`, or a streaming parse that
+stops before the metrics object) now gets the same
+answer without digging into
+`metrics.seed_rejoin_pending` (kept, unchanged).
+Same reading as above — GC'd seeds included, healed
+and never-re-joined not counting, 0 always present.
+Covered by unit tests in `tests/test_control.c`
+(canned 0 and canned 1 anchored after `"total"`,
+before `"members"`) and integration in
+`tests/test_rejoin.sh` (healed seed 0 and dead seed
+1 at the top level).
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -7561,7 +7593,9 @@ make test
   pending count (1.59.0) reads 0 for the healed seed and
   1 for the dead seed in all three views, and on
   `STATUS` (1.60.0) the same 0 / 1, the dead seed's 1
-  also in its periodic `STATUS` log line.
+  also in its periodic `STATUS` log line, and at the
+  `JSON` top level (1.61.0) after `"total"`, before
+  `"members"`, the same 0 / 1.
 - `tests/test_sync.sh`: integration test for anti-entropy — a 2-node
   cluster with `--sync-interval-ms 2000` converges, both nodes log a
   periodic `SYNC` line to each other within a few seconds, and both
@@ -8224,3 +8258,4 @@ Done in 0.50.0.
 - ~~Per-member / SNAPSHOT seed-rejoin countdown: the remaining wait rode only the per-seed maps (1.57.0) and bucketed cluster-wide (1.56.0), so a JSON consumer filtering members[] had to join the maps by id and a watcher saw only the due time (1.54.0) to count down itself; the countdown now rides as `"seed_rejoin_next_due_in_ms"` on the JSON member object after `"seed_rejoin_next_due_ms"` (seventh per-member seed field) and live as trailing `seed_rejoin_next_due_in_ms=<n>` after `seed_rejoin_next_due_ms` on WATCH SNAPSHOT, pending-only (due minus now, clamped to 0 past the deadline; healed seed null/absent instead of a due-now 0 while its other six fields keep reset numbers, self/non-seed/never-re-joined null/absent, GC'd seed only in the per-seed maps), EVENT/persisted lines not freezing it yet since a frozen countdown goes stale at record time; covered by unit tests in `tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-JSON checks widened; 1.58.0.~~ Done in 1.58.0.
 - ~~Pending seed-retry count: the countdown maps (1.57.0) named each pending seed and the histogram (1.56.0) bucketed the waits, but "is any seed still unreachable" took counting map entries or labelled series client-side, and no surface carried the plain count the slow/quiet peer warnings have; how many seeds have a re-JOIN retry pending (the countdown maps' own pending gate, GC'd seeds included unlike the histogram's table sample, healed and never-re-joined seeds not counting, 0 emitted as a real nothing-pending reading) now rides as `seed_rejoin_pending=<n>` in `METRICS` (after the countdown map), `"seed_rejoin_pending":<n>` in the `JSON` metrics object (after the countdown object), and unlabelled `pulse_seed_rejoin_pending` gauge in `PROMETHEUS` (HELP/TYPE, always emitted); covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-METRICS check widened; 1.59.0.~~ Done in 1.59.0.
 - ~~Pending seed-retry count on STATUS: the count (1.59.0) rode METRICS/JSON/PROMETHEUS, but the one-line health checks an operator already polls (control `STATUS`) and greps (the periodic `STATUS` log line) still could not say a seed was unreachable without a second METRICS poll; the same count now trails both as `seed_rejoin_pending=<n>` after `total=` (same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always emitted as a real nothing-pending reading); covered by unit tests in `tests/test_control.c` (canned 0 and 1) and integration in `tests/test_rejoin.sh` (healed 0 on STATUS, dead 1 on STATUS and in the periodic log line); 1.60.0.~~ Done in 1.60.0.
+- ~~Pending seed-retry count at the JSON top level: the count rode the JSON metrics object (1.59.0) and trails STATUS (1.60.0), but the JSON header -- which mirrors the STATUS fields id/uptime/alive/suspect/dead/total -- lacked it, so a header-only consumer (jq .seed_rejoin_pending, a streaming parse stopping before metrics) still had to dig into the metrics object; the same count now rides at the top level right after `"total"`, before `"members"` (metrics copy kept, same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always present); covered by unit tests in `tests/test_control.c` (canned 0 anchored on total=4 and canned 1 before members) and integration in `tests/test_rejoin.sh` (healed 0 and dead 1 at the top level); 1.61.0.~~ Done in 1.61.0.

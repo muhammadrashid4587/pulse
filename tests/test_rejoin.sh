@@ -457,6 +457,17 @@ else
     echo "--- status"; echo "$status"
 fi
 
+# 6i. Pending count at the JSON top level (1.61.0): the
+# header mirrors STATUS, so the healed 0 rides right
+# after "total", before "members" -- not only inside
+# the metrics object checked in 6g.
+if echo "$json" | grep -qE '"total":[0-9]+,"seed_rejoin_pending":0,"members":\['; then
+    note ok "JSON top level counts no pending seed retry after healing"
+else
+    note fail "JSON top level counts no pending seed retry after healing"
+    echo "--- json"; echo "$json"
+fi
+
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
 # re-JOIN still fires on the ~5 s tick, but the next waits 10 s
@@ -643,6 +654,16 @@ if grep -qE "STATUS alive=[0-9]+ suspect=[0-9]+ dead=[0-9]+ total=[0-9]+ seed_re
 else
     note fail "periodic STATUS log counts the dead seed's pending retry"
     echo "--- n3 log tail"; tail -n 5 "$TMP/n3.log"
+fi
+
+# Pending count at the JSON top level (1.61.0): node 3's
+# header carries the same 1 after "total", before
+# "members", agreeing with STATUS and metrics above.
+if echo "$n3json" | grep -qE '"total":[0-9]+,"seed_rejoin_pending":1,"members":\['; then
+    note ok "JSON top level counts the dead seed's pending retry"
+else
+    note fail "JSON top level counts the dead seed's pending retry"
+    echo "--- json"; echo "$n3json"
 fi
 
 echo "test_rejoin: $PASS passed, $FAIL failed"

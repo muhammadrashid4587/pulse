@@ -2076,13 +2076,28 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     int64_t uptime = (now - hooks->start_ms) / 1000;
     static char buf[131072];
     size_t used = 0;
+    /* Pending seed retries at the top level (1.61.0): the
+     * JSON header mirrors the STATUS fields (id / uptime /
+     * alive / suspect / dead / total), and since 1.60.0
+     * STATUS also trails seed_rejoin_pending -- so the same
+     * count rides here right after "total", before
+     * "members", and a consumer reading only the header
+     * (jq .seed_rejoin_pending, a streaming parse that stops
+     * before the metrics object) gets the same
+     * seed-unreachable answer STATUS gives, without digging
+     * into metrics.seed_rejoin_pending (1.59.0, kept). Same
+     * gate and reading: GC'd seeds included,
+     * healed/never-re-joined not counting, 0 always
+     * present as a real nothing-pending reading. */
     int w = snprintf(buf + used, sizeof buf - used,
         "{\"id\":\"%s\",\"uptime\":%lld,\"alive\":%d,\"suspect\":%d,"
-        "\"dead\":%d,\"total\":%d,\"members\":[",
+        "\"dead\":%d,\"total\":%d,\"seed_rejoin_pending\":%d,"
+        "\"members\":[",
         hooks->self_id, (long long)uptime,
         member_count_state(&t, MEMBER_ALIVE),
         member_count_state(&t, MEMBER_SUSPECT),
-        member_count_state(&t, MEMBER_DEAD), t.count);
+        member_count_state(&t, MEMBER_DEAD), t.count,
+        metrics_seed_rejoin_pending_count(&m));
     if (w < 0) return;
     used += (size_t)w;
     for (int i = 0; i < t.count; i++) {

@@ -824,6 +824,13 @@
  *       seeds have a re-JOIN retry pending, right after
  *       the countdown object -- the count behind it,
  *       GC'd seeds included, 0 when nothing is pending.
+ *       The same count also rides at the top level
+ *       (1.61.0), right after "total" and before
+ *       "members", mirroring the STATUS fields the header
+ *       already carries (seed_rejoin_pending trailing
+ *       STATUS since 1.60.0), so a header-only consumer
+ *       need not dig into the metrics object; same gate,
+ *       0 always present.
  *       A top-level "peer_file" object carries the --peer-file
  *       state (path, last_reload / last_mtime as unix seconds, and
  *       the counts from the last load), or null when the node runs
