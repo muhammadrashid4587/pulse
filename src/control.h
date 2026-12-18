@@ -794,7 +794,18 @@
  *       two decimals like METRICS and PROMETHEUS — emitted
  *       always, whether or not --phi-accrual is on, so a JSON
  *       consumer can judge a rising per-member "phi" against
- *       the threshold that actually fires the suspicion.
+ *       the threshold that actually fires the suspicion. Each member
+ *       also carries the seed-rejoin fields (1.55.0) after
+ *       "phi_threshold_effective" -- "seed_rejoins",
+ *       "seed_rejoin_failures", "seed_rejoin_backoff_ms",
+ *       "seed_last_rejoin_ms", "seed_last_rejoin_age_ms" and
+ *       "seed_rejoin_next_due_ms", the WATCH SNAPSHOT values on
+ *       the member object itself, so no join against the metrics
+ *       object's per-seed maps is needed; all six are null for
+ *       self, a non-seed and a seed never re-joined, numbers
+ *       for a re-joined seed still in the table (streak, wait
+ *       and due 0 while ALIVE, timestamp kept, age ageing), and
+ *       a GC'd seed rides only in the per-seed maps.
  *   PROMETHEUS
  *       The same values METRICS and JSON report, as Prometheus text
  *       exposition format, then END. Each metric family carries a

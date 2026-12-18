@@ -2642,6 +2642,17 @@ int main(void) {
      * when the next re-JOIN is due -- {} here, canned
      * metrics all zeros. */
     CHECK(strstr(reply, "\"seed_rejoin_next_due_ms\":{}") != NULL);
+    /* Per-member seed fields in JSON (1.55.0): with canned
+     * metrics all zero, every member object carries all six
+     * as null after "phi_threshold_effective" -- never a
+     * fabricated zero. */
+    CHECK(strstr(reply,
+                 "\"seed_rejoins\":null,"
+                 "\"seed_rejoin_failures\":null,"
+                 "\"seed_rejoin_backoff_ms\":null,"
+                 "\"seed_last_rejoin_ms\":null,"
+                 "\"seed_last_rejoin_age_ms\":null,"
+                 "\"seed_rejoin_next_due_ms\":null}") != NULL);
     /* Forwarded indirect probes (1.5.0): the metrics object
      * carries "indirect_forwarded" right after
      * "indirect_dropped" — both 0 here, since the canned
@@ -4568,6 +4579,41 @@ int main(void) {
             }
             CHECK(nmeta == 2);
             CHECK(strstr(wbuf, " meta=role=api\n") != NULL);
+        }
+        /* Per-member seed fields in JSON (1.55.0): mode 2's
+         * canned re-joined seed (17901) carries numbers on
+         * its member object -- count 3, streak 2, wait
+         * 20000, last attempt, a large live age, due
+         * 1700000120000 -- and the other three members
+         * (self, peer-file, DEAD) carry all six as null. */
+        CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
+        {
+            const char *seed_at = strstr(reply,
+                "\"seed_rejoins\":3,"
+                "\"seed_rejoin_failures\":2,"
+                "\"seed_rejoin_backoff_ms\":20000,"
+                "\"seed_last_rejoin_ms\":1700000100000,"
+                "\"seed_last_rejoin_age_ms\":");
+            CHECK(seed_at != NULL);
+            if (seed_at) {
+                long long seed_age = -1;
+                const char *num = strstr(seed_at,
+                    "\"seed_last_rejoin_age_ms\":");
+                CHECK(num != NULL &&
+                      sscanf(num + 26, "%lld", &seed_age) == 1 &&
+                      seed_age > 0);
+                CHECK(strstr(seed_at,
+                    ",\"seed_rejoin_next_due_ms\":"
+                    "1700000120000}") != NULL);
+            }
+            int nnull = 0;
+            const char *scan = reply;
+            while ((scan = strstr(scan,
+                       "\"seed_rejoins\":null,")) != NULL) {
+                nnull++;
+                scan++;
+            }
+            CHECK(nnull == 3);
         }
         /* MEMBERS still answers while the WATCH is open. */
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);

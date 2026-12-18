@@ -2437,6 +2437,49 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         } else {
             snprintf(effthreshbuf, sizeof effthreshbuf, "null");
         }
+        /* Per-member seed-rejoin fields in JSON (1.55.0): the
+         * six values WATCH SNAPSHOT carries trailing for a
+         * re-joined seed (count, failure streak, scheduled
+         * wait, last attempt, its live age, next due) ride
+         * on the member object itself, after
+         * "phi_threshold_effective", so a JSON consumer
+         * reads a seed's retry state beside its state/RTT
+         * without joining the metrics object's per-seed
+         * maps by id. Same re-joined-seed gate, JSON style:
+         * all six are null for self, a non-seed, and a seed
+         * never re-joined -- never a fabricated zero --
+         * while a healed seed keeps numbers (streak, wait
+         * and due reset to 0, timestamp kept, age ageing).
+         * A GC'd seed has no member object, so it rides
+         * only in the per-seed maps, which keep every
+         * re-joined seed. Future timestamp clamps age 0. */
+        char seedbuf[6][32];
+        {
+            const pulse_seed_rejoin_entry_t *e =
+                metrics_seed_rejoin_entry(&m, mem->id);
+            if (e && e->count > 0) {
+                int64_t seed_age = wall_now_unix_ms() -
+                                   e->last_rejoin_unix_ms;
+                if (seed_age < 0) seed_age = 0;
+                snprintf(seedbuf[0], sizeof seedbuf[0], "%lld",
+                         (long long)e->count);
+                snprintf(seedbuf[1], sizeof seedbuf[1], "%lld",
+                         (long long)e->failures);
+                snprintf(seedbuf[2], sizeof seedbuf[2], "%lld",
+                         (long long)e->next_delay_ms);
+                snprintf(seedbuf[3], sizeof seedbuf[3], "%lld",
+                         (long long)e->last_rejoin_unix_ms);
+                snprintf(seedbuf[4], sizeof seedbuf[4], "%lld",
+                         (long long)seed_age);
+                snprintf(seedbuf[5], sizeof seedbuf[5], "%lld",
+                         (long long)
+                             metrics_seed_rejoin_next_due_ms(e));
+            } else {
+                for (int k = 0; k < 6; k++)
+                    snprintf(seedbuf[k], sizeof seedbuf[k],
+                             "null");
+            }
+        }
         w = snprintf(buf + used, sizeof buf - used,
                      "%s{\"id\":\"%s\",\"incarnation\":%u,\"state\":\"%s\","
                      "\"phi\":%s,\"phi_history\":%s,"
@@ -2465,7 +2508,13 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"suspect_dead_hist\":%s,"
                      "\"refute_ms\":%s,\"refute_mean_ms\":%s,"
                      "\"refute_max_ms\":%s,\"refute_samples\":%lld,"
-                     "\"refute_hist\":%s,\"phi_threshold_effective\":%s}",
+                     "\"refute_hist\":%s,\"phi_threshold_effective\":%s,"
+                     "\"seed_rejoins\":%s,"
+                     "\"seed_rejoin_failures\":%s,"
+                     "\"seed_rejoin_backoff_ms\":%s,"
+                     "\"seed_last_rejoin_ms\":%s,"
+                     "\"seed_last_rejoin_age_ms\":%s,"
+                     "\"seed_rejoin_next_due_ms\":%s}",
                      i == 0 ? "" : ",", mem->id, mem->incarnation,
                      member_state_name(mem->state), phibuf, histbuf, phibucketsbuf,
                      metajson,
@@ -2516,7 +2565,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)mem->suspect_dead_samples, sdeadhistbuf,
                      refbuf, refmeanbuf, refmaxbuf,
                      (long long)mem->refute_samples, refhistbuf,
-                     effthreshbuf);
+                     effthreshbuf, seedbuf[0], seedbuf[1],
+                     seedbuf[2], seedbuf[3], seedbuf[4],
+                     seedbuf[5]);
         if (w < 0 || (size_t)w >= sizeof buf - used) return;
         used += (size_t)w;
     }

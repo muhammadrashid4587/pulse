@@ -787,6 +787,25 @@ building block, not a production service mesh.
   of the six fields, never a fabricated zero;
   pre-1.54.0 persisted lines load with no next-due time.
   See "Per-seed seed-rejoin next-due time" below.
+- Per-member seed fields in JSON (1.55.0): the six
+  seed-rejoin values a `WATCH` `SNAPSHOT` line carries
+  trailing for a re-joined seed — count, failure streak,
+  scheduled wait, last attempt, its live age and next
+  due — now ride on the `JSON` member object itself as
+  `"seed_rejoins"`, `"seed_rejoin_failures"`,
+  `"seed_rejoin_backoff_ms"`, `"seed_last_rejoin_ms"`,
+  `"seed_last_rejoin_age_ms"` and
+  `"seed_rejoin_next_due_ms"` after
+  `"phi_threshold_effective"`, so a consumer reads a
+  seed's retry state beside its state and RTT without
+  joining the metrics object's per-seed maps by id.
+  Same gate, JSON style: all six are `null` for self, a
+  non-seed and a seed never re-joined, never a
+  fabricated zero; a healed seed keeps numbers (streak,
+  wait and due reset to 0, timestamp kept, age ageing),
+  and a GC'd seed has no member object, so it rides
+  only in the per-seed maps. See "Per-seed seed-rejoin
+  next-due time" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -842,7 +861,10 @@ building block, not a production service mesh.
   the `WATCH` surfaces as trailing
   `seed_rejoin_next_due_ms=<n>` after the age — live on
   `SNAPSHOT`, frozen at record time on `EVENT` and in
-  the persisted events file (1.54.0). A failed `JOIN` send is retried once,
+  the persisted events file (1.54.0), and all six values
+  ride on the `JSON` member object itself after
+  `"phi_threshold_effective"` (`null` for self, non-seeds
+  and never-re-joined seeds) (1.55.0). A failed `JOIN` send is retried once,
   immediately (0.56.0) — the send socket is `connect()`ed to the
   first seed, so a stale ICMP port-unreachable from a dead seed
   can fail a send that would have gone out fine a moment later —
@@ -5107,6 +5129,33 @@ integration in `tests/test_seed_rejoin_event_log.sh`
 the deadline, snapshot cleared to 0 after the merge,
 self carrying none).
 
+Since 1.55.0 all six seed-rejoin values also ride on
+the `JSON` member object itself, after
+`"phi_threshold_effective"`: `"seed_rejoins"`,
+`"seed_rejoin_failures"`, `"seed_rejoin_backoff_ms"`,
+`"seed_last_rejoin_ms"`, `"seed_last_rejoin_age_ms"`
+(live, clamped to 0 after a wall-clock step back) and
+`"seed_rejoin_next_due_ms"`, in `WATCH` `SNAPSHOT`
+order — so a consumer filtering `members[]` by state
+sees a down seed's streak, wait and deadline beside
+its RTT and phi without joining the metrics object's
+per-seed maps by id. Same re-joined-seed gate, JSON
+style: all six are `null` for self, a non-seed and a
+seed never re-joined, never a fabricated zero; a
+healed seed still in the table keeps numbers, with
+streak, wait and due reset to 0 and the timestamp
+kept ageing, which is how it differs from a member
+that was never a re-joined seed. A GC'd seed has no
+member object, so it rides only in the per-seed maps,
+which keep every re-joined seed. Covered by unit
+tests in `tests/test_control.c` (canned seed carrying
+exact numbers, other members all `null`, empty-metrics
+all `null`) and integration in `tests/test_rejoin.sh`
+(healed seed's member object carrying count above 0
+with streak/wait/due 0, self all `null`); the anchored
+exact-`JSON` checks in `tests/test_control.sh` /
+`tests/test_meta.sh` widened for the trailing fields.
+
 ```sh
 ./pulse-ctl 127.0.0.1:18402 METRICS
 # ... seed_last_rejoin_age_ms_by_seed=127.0.0.1:17101=3000 seed_rejoin_next_due_ms_by_seed=127.0.0.1:17101=1700000110000 ...
@@ -7853,3 +7902,4 @@ Done in 0.50.0.
 - ~~Seed last-rejoin age on WATCH SNAPSHOT/EVENT: the per-seed age of the most recent re-JOIN rode METRICS/JSON/PROMETHEUS (1.51.0) but a watcher saw only the raw timestamp (`seed_last_rejoin_ms`, 1.49.0) beside the count, streak and wait, so a replayed JOINED could not say the retry that merged was fresh without ageing the timestamp client-side and a snapshot could not name how stale a down seed's last retry already was; the age now rides live as trailing `seed_last_rejoin_age_ms=<n>` after `seed_last_rejoin_ms` on SNAPSHOT (kept ageing while ALIVE, future timestamps clamped to 0) and frozen after `seed_last_rejoin_ms` on EVENT lines and the persisted events file, same re-joined-seed gate, self/non-seed/never-re-joined absent, pre-1.52.0 lines load with none, meta stops before it; covered by unit tests in `tests/test_control.c` and integration in `tests/test_seed_rejoin_event_log.sh`, anchored WATCH regexes widened; 1.52.0.~~ Done in 1.52.0.
 - ~~Per-seed seed-rejoin next-due time: when the next re-JOIN to each seed fires was only derivable client-side by adding the scheduled wait (0.56.0) to the last attempt (0.55.0), and the monotonic deadline the scheduler uses is never printed; each re-joined seed's wall-clock due time (last attempt plus scheduled wait, derived at read time, 0 while ALIVE with no retry pending, up to a second early from whole-second timestamp truncation) now rides as `seed_rejoin_next_due_ms_by_seed=<id>=N,<id>=N` in `METRICS` (after the last-rejoin ages, `-` when empty), `"seed_rejoin_next_due_ms":{"<id>":N}` in `JSON` (after `seed_last_rejoin_age_ms`, `{}` when empty), and labelled `pulse_seed_rejoin_next_due_ms{seed="<id>"}` gauge in `PROMETHEUS` (HELP/TYPE, no samples when empty), first-rejoin order, every re-joined seed riding even after GC, never-re-joined no entry; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.53.0.~~ Done in 1.53.0.
 - ~~Seed-rejoin next-due time on WATCH SNAPSHOT/EVENT: when the next re-JOIN to each seed fires rode METRICS/JSON/PROMETHEUS (1.53.0) but a watcher saw only the last attempt (`seed_last_rejoin_ms`, 1.49.0), its age (1.52.0) and the scheduled wait (`seed_rejoin_backoff_ms`, 1.48.0) beside the count and streak, so a replayed JOINED could not say what deadline the merge cancelled without adding the wait client-side and a snapshot could not name when a down seed's next retry fires; the due time now rides live as trailing `seed_rejoin_next_due_ms=<n>` after `seed_last_rejoin_age_ms` on SNAPSHOT (0 while ALIVE, no retry pending) and frozen after `seed_last_rejoin_age_ms` on EVENT lines and the persisted events file, same re-joined-seed gate, self/non-seed/never-re-joined absent, pre-1.54.0 lines load with none, meta stops before it; covered by unit tests in `tests/test_control.c` and integration in `tests/test_seed_rejoin_event_log.sh`, anchored WATCH regexes widened; 1.54.0.~~ Done in 1.54.0.
+- ~~Per-member seed fields in JSON: the six seed-rejoin values rode per-seed maps in the JSON metrics object and trailing on WATCH SNAPSHOT/EVENT (1.54.0), but a JSON consumer filtering members[] had to join the maps by id to see a seed's retry state beside its state/RTT; all six now ride on the member object after `"phi_threshold_effective"` in WATCH order, null for self/non-seed/never-re-joined, numbers for a re-joined seed in the table (streak/wait/due 0 while ALIVE, timestamp kept, age ageing/clamped), GC'd seeds only in the per-seed maps; covered by unit tests in `tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-JSON regexes widened; 1.55.0.~~ Done in 1.55.0.

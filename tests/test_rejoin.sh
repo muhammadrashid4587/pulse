@@ -121,6 +121,22 @@ else
     note fail "JSON breaks the rejoins down per seed"
     echo "--- json"; echo "$json"
 fi
+# Per-member seed fields in JSON (1.55.0): the healed seed's
+# member object itself carries its retry state (count above
+# 0, streak/wait/due reset to 0, timestamp kept, age ageing),
+# and self carries all six as null.
+if echo "$json" | grep -qE '"phi_threshold_effective":null,"seed_rejoins":[1-9][0-9]*,"seed_rejoin_failures":0,"seed_rejoin_backoff_ms":0,"seed_last_rejoin_ms":[1-9][0-9]*,"seed_last_rejoin_age_ms":[0-9]+,"seed_rejoin_next_due_ms":0}'; then
+    note ok "JSON member object carries the healed seed's rejoin fields"
+else
+    note fail "JSON member object carries the healed seed's rejoin fields"
+    echo "--- json"; echo "$json"
+fi
+if echo "$json" | grep -q '"seed_rejoins":null,"seed_rejoin_failures":null,"seed_rejoin_backoff_ms":null,"seed_last_rejoin_ms":null,"seed_last_rejoin_age_ms":null,"seed_rejoin_next_due_ms":null}'; then
+    note ok "JSON self member carries null seed fields"
+else
+    note fail "JSON self member carries null seed fields"
+    echo "--- json"; echo "$json"
+fi
 prom="$("$CTL" 127.0.0.1:18402 PROMETHEUS 2>/dev/null)"
 if echo "$prom" | grep -qE 'pulse_seed_rejoin_total\{seed="127\.0\.0\.1:17401"\} [1-9][0-9]*'; then
     note ok "PROMETHEUS labels the rejoin counter per seed"
