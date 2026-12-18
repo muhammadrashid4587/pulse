@@ -189,6 +189,10 @@ int main(void) {
     CHECK(strstr(buf, "seed_last_rejoin_age_ms_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_rejoin_next_due_ms_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_rejoin_next_due_in_ms_by_seed=-") != NULL);
+    /* Pending count (1.59.0): nothing re-joined, nothing pending. */
+    CHECK(metrics_seed_rejoin_pending_count(&m) == 0);
+    CHECK(metrics_seed_rejoin_pending_count(NULL) == 0);
+    CHECK(strstr(buf, "seed_rejoin_pending=0") != NULL);
     CHECK(metrics_seed_rejoin_entry(&m, "127.0.0.1:17101") == NULL);
     {
         char sbuf[128];
@@ -296,6 +300,11 @@ int main(void) {
               &m.seed_rejoins_by_seed[0], 1700000210000LL) == 10000);
     CHECK(metrics_seed_rejoin_next_due_in_ms(
               &m.seed_rejoins_by_seed[1], 1700000210000LL) == 0);
+    /* Pending count (1.59.0): both seeds backing off, even
+     * with deadlines already passed (due now still pending
+     * until the retry fires or the seed recovers). */
+    CHECK(metrics_seed_rejoin_pending_count(&m) == 2);
+    CHECK(strstr(buf, "seed_rejoin_pending=2") != NULL);
     {
         char sbuf[128];
         metrics_seed_rejoins_json(&m, sbuf, sizeof sbuf);
@@ -406,6 +415,12 @@ int main(void) {
                                              sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "{\"127.0.0.1:17103\":10000}") == 0);
     }
+    /* Pending count (1.59.0) follows the reset too: healed
+     * 17101 no longer counts, pending 17103 still does --
+     * the count behind the one-entry countdown map above. */
+    CHECK(metrics_seed_rejoin_pending_count(&m) == 1);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
+    CHECK(strstr(buf, "seed_rejoin_pending=1") != NULL);
     /* Cluster seed-rejoin-count histogram (1.43.0): lifetime
      * per-seed counts read against the member table, bucketed
      * on the decade 0/10/100/1000/10000 scale. Members with

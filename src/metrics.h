@@ -832,6 +832,19 @@ void metrics_seed_rejoin_next_due_in_json(const pulse_metrics_t *m,
                                           int64_t now_unix_ms,
                                           char *buf, size_t len);
 
+/* How many seeds currently have a re-JOIN retry pending
+ * (1.59.0): per-seed entries whose next due time is nonzero
+ * -- the same pending gate the countdown maps (1.57.0) ride,
+ * so the count always equals the number of entries in
+ * seed_rejoin_next_due_in_ms_by_seed / the JSON countdown
+ * object, GC'd seeds included (unlike the next-due-in
+ * histogram, which samples the table). A recovered seed
+ * (reset, due 0) and a seed never re-joined (no entry) do
+ * not count, so 0 is a real "nothing pending" reading an
+ * operator can alert on directly instead of counting map
+ * entries. NULL metrics reads 0. */
+int metrics_seed_rejoin_pending_count(const pulse_metrics_t *m);
+
 /* Format the detection-latency histogram as a bare comma list
  * "a,b,c,d,e" (no brackets) for embedding in a JSON array. */
 void metrics_detect_hist_json(const pulse_metrics_t *m, char *buf,

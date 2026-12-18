@@ -889,6 +889,20 @@ building block, not a production service mesh.
   re-joined, never a fabricated due-now 0. `EVENT`
   lines do not freeze it yet. See "Per-seed seed-rejoin
   next-due-in breakdown" below.
+- Pending seed-retry count (1.59.0): how many seeds have
+  a re-JOIN retry pending right now, as
+  `seed_rejoin_pending=<n>` in `METRICS` (after the
+  countdown map), `"seed_rejoin_pending":<n>` in the
+  `JSON` metrics object (after the countdown object),
+  and the unlabelled `pulse_seed_rejoin_pending` gauge
+  in `PROMETHEUS` — the count behind the countdown maps,
+  GC'd seeds included, so an operator alerts on "any
+  seed still unreachable" without counting map entries
+  or labelled series. Always present; 0 is a real
+  nothing-pending reading (healed and never-re-joined
+  seeds do not count), unlike the countdown map, which
+  drops a healed seed entirely. See "Per-seed
+  seed-rejoin next-due-in breakdown" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -5408,6 +5422,29 @@ all `null`) and integration in `tests/test_rejoin.sh`
 `tests/test_control.sh` / `tests/test_meta.sh`
 widened for the trailing field.
 
+Since 1.59.0 the pending retries also carry their
+count: `seed_rejoin_pending=<n>` in `METRICS` right
+after the countdown map, `"seed_rejoin_pending":<n>`
+in the `JSON` metrics object right after the
+countdown object, and the unlabelled
+`pulse_seed_rejoin_pending` gauge in `PROMETHEUS`
+(HELP/TYPE, always emitted). The count is the number
+of entries in the countdown maps — seeds with a retry
+pending, GC'd ones included, unlike the next-due-in
+histogram's table sample — so `seed_rejoin_pending > 0`
+is the one-line alert for "a seed is still
+unreachable", where before it took counting map
+entries or labelled series client-side. A healed seed
+and a seed never re-joined do not count, and 0 is
+emitted as a real nothing-pending reading rather
+than dropped, the `slow_peers` rule. Covered by unit
+tests in `tests/test_metrics.c` (0 empty, 2 backing
+off, 1 after a reset) and `tests/test_control.c`
+(canned 0 in `JSON`, canned 1 in `PROMETHEUS`, the
+anchored exact-`METRICS` line widened) and
+integration in `tests/test_rejoin.sh` (healed seed 0
+and dead seed 1 on all three surfaces).
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -7494,7 +7531,9 @@ make test
   sample) and the dead seed counts down inside its ~20 s
   wait in all three views. The per-member countdown
   (1.58.0) is checked on the healed seed's member object
-  (`null`, no retry pending) and self (all `null`).
+  (`null`, no retry pending) and self (all `null`). The
+  pending count (1.59.0) reads 0 for the healed seed and
+  1 for the dead seed in all three views.
 - `tests/test_sync.sh`: integration test for anti-entropy — a 2-node
   cluster with `--sync-interval-ms 2000` converges, both nodes log a
   periodic `SYNC` line to each other within a few seconds, and both
@@ -8155,3 +8194,4 @@ Done in 0.50.0.
 - ~~Cluster seed-rejoin next-due-in histogram: per-seed next-due times rode on every surface (1.53.0-1.55.0) but the cluster shape (are the retries about to fire, or did a seed just schedule a cap-length wait) needed client-side countdown and bucketing of every per-seed due time, and the count/backoff/failures/age histograms (1.43.0-1.45.0, 1.50.0) had no forward-looking sibling for the sixth per-seed field; current times until the next re-JOIN (due minus now) across seeds still in the table with a retry pending (never-re-joined, non-seed and recovered-and-reset members excluded, never at 0, since they have no time-until-next -- unlike the count/backoff/failures shapes where 0 is a real reading, and unlike the age shape where a recovered seed keeps ageing instead of dropping out; passed deadlines clamped to 0, SUSPECT/DEAD until GC, self excluded, a seed awaiting a retry GC'd or not yet joined contributing no sample so the summed waits can sit below the per-seed entries') now bucket raw on the backoff histogram's own bounds into <=0, (0,5000], (5000,10000], (10000,20000], (20000,30000], >30000 ms (bound in its own bucket, summing to members, remaining bucket never right of the scheduled bucket) as `metrics.seed_rejoin_next_due_in_ms_hist` in `JSON` (`_in_ms_hist` key, since plain `seed_rejoin_next_due_ms` is the per-seed object), `SEEDREJOINNEXTDUEINHIST` in `METRICS`, and cumulative `pulse_seed_rejoin_next_due_in_ms_hist` in `PROMETHEUS`, always present all-zero/0 when no seed in the table awaits a retry, a snapshot of the current remaining waits, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-JSON/METRICS checks widened; 1.56.0.~~ Done in 1.56.0.
 - ~~Per-seed seed-rejoin next-due-in breakdown: the cluster next-due-in histogram (1.56.0) bucketed the remaining waits but could not name which seed sits in which bucket, and naming it needed client-side countdown of every per-seed due time (1.53.0); the time still remaining until each pending seed's next re-JOIN (due minus now, clamped to 0 past the deadline -- due now/overdue or the second-truncated timestamp reading it early; only seeds with a retry pending, a recovered seed dropping out instead of reading a due-now 0, the histogram's exclusion rule, never-re-joined no entry, every pending seed riding even after GC unlike the histogram's table sample, first-rejoin order) now rides as `seed_rejoin_next_due_in_ms_by_seed=<id>=N,<id>=N` in `METRICS` (after the due times, `-` when nothing pending), `"seed_rejoin_next_due_in_ms":{"id":N}` in `JSON` (after `seed_rejoin_next_due_ms`, `{}` when nothing pending), and labelled `pulse_seed_rejoin_next_due_in_ms{seed="<id>"}` gauge in `PROMETHEUS` (HELP/TYPE, no samples when nothing pending), a snapshot walking left with the clock; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.57.0.~~ Done in 1.57.0.
 - ~~Per-member / SNAPSHOT seed-rejoin countdown: the remaining wait rode only the per-seed maps (1.57.0) and bucketed cluster-wide (1.56.0), so a JSON consumer filtering members[] had to join the maps by id and a watcher saw only the due time (1.54.0) to count down itself; the countdown now rides as `"seed_rejoin_next_due_in_ms"` on the JSON member object after `"seed_rejoin_next_due_ms"` (seventh per-member seed field) and live as trailing `seed_rejoin_next_due_in_ms=<n>` after `seed_rejoin_next_due_ms` on WATCH SNAPSHOT, pending-only (due minus now, clamped to 0 past the deadline; healed seed null/absent instead of a due-now 0 while its other six fields keep reset numbers, self/non-seed/never-re-joined null/absent, GC'd seed only in the per-seed maps), EVENT/persisted lines not freezing it yet since a frozen countdown goes stale at record time; covered by unit tests in `tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-JSON checks widened; 1.58.0.~~ Done in 1.58.0.
+- ~~Pending seed-retry count: the countdown maps (1.57.0) named each pending seed and the histogram (1.56.0) bucketed the waits, but "is any seed still unreachable" took counting map entries or labelled series client-side, and no surface carried the plain count the slow/quiet peer warnings have; how many seeds have a re-JOIN retry pending (the countdown maps' own pending gate, GC'd seeds included unlike the histogram's table sample, healed and never-re-joined seeds not counting, 0 emitted as a real nothing-pending reading) now rides as `seed_rejoin_pending=<n>` in `METRICS` (after the countdown map), `"seed_rejoin_pending":<n>` in the `JSON` metrics object (after the countdown object), and unlabelled `pulse_seed_rejoin_pending` gauge in `PROMETHEUS` (HELP/TYPE, always emitted); covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-METRICS check widened; 1.59.0.~~ Done in 1.59.0.

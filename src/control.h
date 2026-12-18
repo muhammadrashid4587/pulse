@@ -279,7 +279,12 @@
  *       only seeds with a retry pending ride, "-" when
  *       none is (a recovered seed drops out instead of
  *       reading a due-now 0), every pending seed even
- *       after GC.
+ *       after GC. Pending seed retries (1.59.0):
+ *       "seed_rejoin_pending=N" rides right after the
+ *       countdowns -- how many seeds have a re-JOIN retry
+ *       pending, the count behind the countdown map
+ *       (GC'd seeds included), 0 a real nothing-pending
+ *       reading to alert on without counting map entries.
  *       Per-member phi (0.44.0): after the METRICS line, one
  *       "PHI <id> <value>" line per member that has a phi — phi
  *       mode on, not self, heartbeat history with at least
@@ -811,7 +816,12 @@
  *       after "seed_rejoin_next_due_ms"; only seeds with
  *       a retry pending ride, {} when none is, naming
  *       the seed the cluster next-due-in histogram
- *       (1.56.0) only buckets. A top-level "peer_file" object carries the --peer-file
+ *       (1.56.0) only buckets. The metrics object also
+ *       carries "seed_rejoin_pending" (1.59.0): how many
+ *       seeds have a re-JOIN retry pending, right after
+ *       the countdown object -- the count behind it,
+ *       GC'd seeds included, 0 when nothing is pending.
+ *       A top-level "peer_file" object carries the --peer-file
  *       state (path, last_reload / last_mtime as unix seconds, and
  *       the counts from the last load), or null when the node runs
  *       without --peer-file. A top-level "watch" object (0.33.0)
@@ -904,7 +914,12 @@
  *       pending, in ms (due minus now, clamped to 0
  *       past the deadline; a recovered seed has no line
  *       instead of a due-now 0) — so a scraper can name
- *       the seed about to fire; the event ring capacity (pulse_watch_event_log_cap, 0.36.0)
+ *       the seed about to fire; how many seeds have a
+ *       retry pending rides as "pulse_seed_rejoin_pending"
+ *       (1.59.0), an unlabelled gauge always emitted (0
+ *       included) -- so a scraper alerts on any seed still
+ *       unreachable without counting labelled series; the
+ *       event ring capacity (pulse_watch_event_log_cap, 0.36.0)
  *       as a gauge; the paused-stream count (pulse_watch_paused,
  *       0.37.0) as a gauge; the gossip digest size
  *       (pulse_gossip_digest_size, 0.41.0) as a gauge; the phi

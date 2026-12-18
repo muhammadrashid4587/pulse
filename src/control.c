@@ -3257,7 +3257,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_rejoin_failures\":%s,"
         "\"seed_last_rejoin_age_ms\":%s,"
         "\"seed_rejoin_next_due_ms\":%s,"
-        "\"seed_rejoin_next_due_in_ms\":%s,"
+        "\"seed_rejoin_next_due_in_ms\":%s,\"seed_rejoin_pending\":%d,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
         "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
@@ -3305,6 +3305,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         (long long)m.suspected, (long long)m.dead, (long long)m.refutes,
         (long long)m.joins, (long long)m.seed_rejoins, srjson, srljson,
         srbjson, srfjson, srajson, srdjson, srdijson,
+        metrics_seed_rejoin_pending_count(&m),
         (long long)m.adaptive_fast_cycles,
         (long long)m.indirect_expired,
         (long long)m.indirect_dropped,
@@ -3714,6 +3715,19 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 (long long)until) == 0;
         }
     }
+    /* Pending seed retries (1.59.0): how many seeds have a
+     * re-JOIN retry pending right now -- the count behind
+     * the labelled countdown samples above, GC'd seeds
+     * included, so a scraper can alert on "any seed still
+     * unreachable" (pulse_seed_rejoin_pending > 0) without
+     * counting labelled series. Always emitted, 0 included:
+     * nothing pending is a real reading, like slow_peers. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_seed_rejoin_pending Seeds with a re-JOIN "
+        "retry pending.\n"
+        "# TYPE pulse_seed_rejoin_pending gauge\n"
+        "pulse_seed_rejoin_pending %d\n",
+        metrics_seed_rejoin_pending_count(&m)) == 0;
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_adaptive_fast_cycles_total Probe cycles that "
         "ran at the fast interval because a peer was SUSPECT.\n"

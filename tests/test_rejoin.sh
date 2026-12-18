@@ -425,6 +425,29 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 6g. Pending seed retries (1.59.0): the healed seed has
+# nothing pending, so the count reads a real 0 on all
+# three surfaces -- distinct from the countdown map
+# dropping it entirely above.
+if echo "$metrics" | grep -q "seed_rejoin_pending=0 "; then
+    note ok "METRICS counts no pending seed retry after healing"
+else
+    note fail "METRICS counts no pending seed retry after healing"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -q '"seed_rejoin_pending":0'; then
+    note ok "JSON counts no pending seed retry after healing"
+else
+    note fail "JSON counts no pending seed retry after healing"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q '^pulse_seed_rejoin_pending 0$'; then
+    note ok "PROMETHEUS counts no pending seed retry after healing"
+else
+    note fail "PROMETHEUS counts no pending seed retry after healing"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
 # re-JOIN still fires on the ~5 s tick, but the next waits 10 s
@@ -575,6 +598,28 @@ for surf in metrics json prom; do
         echo "--- $surf until_ms: $until_ms"
     fi
 done
+
+# Pending seed retries (1.59.0): node 3's dead seed is
+# still backing off, so the count reads 1 on all three
+# surfaces -- the alertable total behind the countdown.
+if echo "$n3metrics" | grep -q "seed_rejoin_pending=1 "; then
+    note ok "METRICS counts the dead seed's pending retry"
+else
+    note fail "METRICS counts the dead seed's pending retry"
+    echo "--- metrics"; echo "$n3metrics"
+fi
+if echo "$n3json" | grep -q '"seed_rejoin_pending":1'; then
+    note ok "JSON counts the dead seed's pending retry"
+else
+    note fail "JSON counts the dead seed's pending retry"
+    echo "--- json"; echo "$n3json"
+fi
+if echo "$n3prom" | grep -q '^pulse_seed_rejoin_pending 1$'; then
+    note ok "PROMETHEUS counts the dead seed's pending retry"
+else
+    note fail "PROMETHEUS counts the dead seed's pending retry"
+    echo "--- prom"; echo "$n3prom"
+fi
 
 echo "test_rejoin: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

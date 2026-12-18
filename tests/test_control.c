@@ -2250,7 +2250,7 @@ int main(void) {
             "seed_rejoin_failures_by_seed=- "
             "seed_last_rejoin_age_ms_by_seed=- "
             "seed_rejoin_next_due_ms_by_seed=- "
-            "seed_rejoin_next_due_in_ms_by_seed=- "
+            "seed_rejoin_next_due_in_ms_by_seed=- seed_rejoin_pending=0 "
             "adaptive_fast_cycles=0 suspect_refuted=0 "
             "indirect_expired=0 indirect_dropped=0 "
             "indirect_forwarded=0 indirect_requested=0 "
@@ -2658,6 +2658,12 @@ int main(void) {
      * shape, time remaining until each pending seed's
      * next re-JOIN -- {} here, canned metrics all zero. */
     CHECK(strstr(reply, "\"seed_rejoin_next_due_in_ms\":{}") != NULL);
+    /* Pending seed retries (1.59.0): the count behind the
+     * countdown map -- 0 here, canned metrics all zero,
+     * right after the countdown object. */
+    CHECK(strstr(reply,
+                 "\"seed_rejoin_next_due_in_ms\":{},"
+                 "\"seed_rejoin_pending\":0,") != NULL);
     /* Per-member seed fields in JSON (1.55.0, countdown
      * 1.58.0): with canned metrics all zero, every member
      * object carries all seven as null after
@@ -3306,10 +3312,12 @@ int main(void) {
      * right after the due-times object -- pending 17101's
      * canned deadline is long past, so it clamps to 0
      * (due now), and healed 17103 drops out entirely
-     * instead of reading a due-now 0. */
+     * instead of reading a due-now 0. Pending count
+     * (1.59.0) right after: one seed still backing off. */
     CHECK(strstr(reply,
                  "\"seed_rejoin_next_due_in_ms\":"
                  "{\"127.0.0.1:17101\":0},"
+                 "\"seed_rejoin_pending\":1,"
                  "\"adaptive_fast_cycles\"") != NULL);
     {
         /* 64 KB, not 32 KB: the reply grows a family at a time
@@ -3411,6 +3419,13 @@ int main(void) {
         CHECK(strstr(preply,
                      "pulse_seed_rejoin_next_due_in_ms{seed=\"127.0.0.1:17103\"}")
               == NULL);
+        /* Pending seed retries (1.59.0): one of the two
+         * canned seeds is still backing off, so the count
+         * gauge reads 1 -- the alertable total behind the
+         * labelled countdown samples. HELP/TYPE pair too. */
+        CHECK(strstr(preply, "# HELP pulse_seed_rejoin_pending ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_seed_rejoin_pending gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_rejoin_pending 1\n") != NULL);
         CHECK(strstr(preply, "pulse_adaptive_fast_cycles_total 5\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_refuted_total 1\n") != NULL);
         /* Relayed indirect probes expired (1.3.0): the canned 3
