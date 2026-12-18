@@ -1039,7 +1039,11 @@
  *   WATCH [types] [ids] [FROM <seq>]
  *       A long-lived stream of membership events, for tooling that
  *       watches a cluster instead of polling MEMBERS or JSON once a
- *       second. The reply starts with "OK watching", then one
+ *       second. The reply starts with "OK watching
+ *       seed_rejoin_pending=N" (pending count 1.62.0: seeds
+ *       with a re-JOIN retry pending at connect time, the
+ *       STATUS/JSON-header count, always present, 0 a real
+ *       nothing-pending reading), then one
  *       SNAPSHOT line per member — id, incarnation, state,
  *       last-seen-ms (or '-') and source, the PEERS shape, plus
  *       the member's live counters as trailing key=value fields

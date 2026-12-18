@@ -6494,7 +6494,34 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
     uint64_t seq = start - 1;
     member_table_t t;
     snapshot(hooks->ctx, &t);
-    if (send_all(fd, "OK watching\n") != 0) {
+    /* Snapshot counters (1.15.0): the metrics ledger rides along
+     * for the per-seed re-JOIN count; the rest is per-member.
+     * Fetched before the header (1.62.0) so the header and the
+     * SNAPSHOT lines read one ledger. */
+    pulse_metrics_t snap_metrics;
+    const pulse_metrics_t *snap_metrics_p = NULL;
+    if (hooks->metrics) {
+        hooks->metrics(hooks->ctx, &snap_metrics);
+        snap_metrics_p = &snap_metrics;
+    }
+    /* Pending seed retries on the WATCH header (1.62.0): the
+     * count STATUS trails (1.60.0) and the JSON header carries
+     * (1.61.0) now trails "OK watching", before the SNAPSHOT
+     * lines, so a watcher learns at connect time whether any
+     * seed is still unreachable -- cluster state, so once on
+     * the header, not repeated on every SNAPSHOT/EVENT line.
+     * Always present; 0 is a real nothing-pending reading,
+     * same gate as 1.59.0 (GC'd seeds included, healed and
+     * never-re-joined seeds not counting). A snapshot of
+     * connect time: later changes arrive as events / a fresh
+     * WATCH, like the SNAPSHOT lines below. */
+    char header[64];
+    snprintf(header, sizeof header,
+             "OK watching seed_rejoin_pending=%d\n",
+             snap_metrics_p
+                 ? metrics_seed_rejoin_pending_count(snap_metrics_p)
+                 : 0);
+    if (send_all(fd, header) != 0) {
         close(fd);
         return;
     }
@@ -6513,14 +6540,6 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * SNAPSHOT lines above share this buffer; they are far
      * shorter. */
     char line[4096];
-    /* Snapshot counters (1.15.0): the metrics ledger rides along
-     * for the per-seed re-JOIN count; the rest is per-member. */
-    pulse_metrics_t snap_metrics;
-    const pulse_metrics_t *snap_metrics_p = NULL;
-    if (hooks->metrics) {
-        hooks->metrics(hooks->ctx, &snap_metrics);
-        snap_metrics_p = &snap_metrics;
-    }
     for (int i = 0; i < t.count; i++) {
         if (!watch_filter_match_member(&filter, &t.members[i])) continue;
         format_snapshot_line(line, sizeof line, &t.members[i],

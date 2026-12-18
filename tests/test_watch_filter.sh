@@ -101,7 +101,7 @@ fi
 # 1a. The JOINED,DEAD-for-17833 stream opens with OK and END but
 # no SNAPSHOT: the only peer it cares about has not joined yet.
 if wait_for "$TMP/watch1.out" "^END$" 10; then
-    if [ "$(head -n 1 "$TMP/watch1.out")" = "OK watching" ] \
+    if head -n 1 "$TMP/watch1.out" | grep -Eq '^OK watching seed_rejoin_pending=[0-9]+$' \
        && [ "$(grep -c '^SNAPSHOT' "$TMP/watch1.out")" -eq 0 ]; then
         note ok "type+peer filtered WATCH opens with OK and END, no SNAPSHOT for a peer that has not joined"
     else
@@ -115,7 +115,7 @@ fi
 
 # 1b. The 17832-only stream snapshots only that peer.
 if wait_for "$TMP/watch2.out" "^END$" 10; then
-    if [ "$(head -n 1 "$TMP/watch2.out")" = "OK watching" ] \
+    if head -n 1 "$TMP/watch2.out" | grep -Eq '^OK watching seed_rejoin_pending=[0-9]+$' \
        && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17832 1 ALIVE [0-9]+ peer-file( phi=[0-9]+\.[0-9][0-9])?( probes_sent=[0-9]+ probes_answered=[0-9]+)?( probe_rate=[0-9]+\.[0-9][0-9])?( suspect_ms=[0-9]+)?( rtt_mean_ms=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\]( probe_rate_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+( probe_rate_hist_buckets=\[[0-9,]+\])?)?( last_gossip_ms=[0-9]+)? rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( probe_rate_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+( probe_rate_hist_buckets=\[[0-9,]+\])?)?( last_gossip_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+( detect_hist=\[[0-9,]+\])?)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+( suspect_dead_hist=\[[0-9,]+\])?)?( refute_ms=[0-9]+ refute_mean_ms=[0-9]+ refute_max_ms=[0-9]+ refute_samples=[0-9]+ refute_hist=\[[0-9,]+\])?( phi_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+)?( phi_hist_buckets=\[[0-9,]+\])?( traffic_sent_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] traffic_recv_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?$' "$TMP/watch2.out" \
        && [ "$(grep -c '^SNAPSHOT' "$TMP/watch2.out")" -eq 1 ]; then
         note ok "peer-filtered WATCH snapshots only the filtered peer"

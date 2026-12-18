@@ -468,6 +468,17 @@ else
     echo "--- json"; echo "$json"
 fi
 
+# 6j. Pending count on the WATCH header (1.62.0): a watcher
+# connecting to the healed node reads the same real 0 on the
+# "OK watching" line, before the SNAPSHOT lines.
+watch_head="$(timeout 5 stdbuf -o0 -e0 "$CTL" 127.0.0.1:18402 WATCH 2>/dev/null | head -n 1)"
+if [ "$watch_head" = "OK watching seed_rejoin_pending=0" ]; then
+    note ok "WATCH header counts no pending seed retry after healing"
+else
+    note fail "WATCH header counts no pending seed retry after healing"
+    echo "--- watch header: $watch_head"
+fi
+
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
 # re-JOIN still fires on the ~5 s tick, but the next waits 10 s
@@ -664,6 +675,17 @@ if echo "$n3json" | grep -qE '"total":[0-9]+,"seed_rejoin_pending":1,"members":\
 else
     note fail "JSON top level counts the dead seed's pending retry"
     echo "--- json"; echo "$n3json"
+fi
+
+# Pending count on the WATCH header (1.62.0): a watcher
+# connecting to node 3 reads the same 1 on the "OK watching"
+# line at connect time, before the SNAPSHOT lines.
+n3watch_head="$(timeout 5 stdbuf -o0 -e0 "$CTL" 127.0.0.1:18403 WATCH 2>/dev/null | head -n 1)"
+if [ "$n3watch_head" = "OK watching seed_rejoin_pending=1" ]; then
+    note ok "WATCH header counts the dead seed's pending retry"
+else
+    note fail "WATCH header counts the dead seed's pending retry"
+    echo "--- watch header: $n3watch_head"
 fi
 
 echo "test_rejoin: $PASS passed, $FAIL failed"
