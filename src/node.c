@@ -671,6 +671,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * never re-joined, has none: -1, never a fabricated
      * zero (kept, not reset, once answered). */
     int64_t seed_last_rejoin_ms = -1;
+    /* Seed last-rejoin age at record time (1.52.0): the
+     * per-seed age of the most recent re-JOIN METRICS/JSON/
+     * PROMETHEUS report (1.51.0) — wall-clock now minus
+     * that timestamp, clamped to 0 after a wall-clock step
+     * back — frozen under the same gate as the count above.
+     * Self and a member that is not a re-joined seed, or a
+     * seed never re-joined, has none: -1, never a
+     * fabricated zero (kept ageing, not reset, once
+     * answered; 0 is real when the retry just fired). */
+    int64_t seed_last_rejoin_age_ms = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -1026,6 +1036,16 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                 seed_rejoin_failures = sr->failures;
                 seed_rejoin_backoff_ms = sr->next_delay_ms;
                 seed_last_rejoin_ms = sr->last_rejoin_unix_ms;
+                {
+                    struct timespec wts;
+                    clock_gettime(CLOCK_REALTIME, &wts);
+                    int64_t wall_now = (int64_t)wts.tv_sec * 1000 +
+                                       wts.tv_nsec / 1000000;
+                    seed_last_rejoin_age_ms =
+                        wall_now - sr->last_rejoin_unix_ms;
+                    if (seed_last_rejoin_age_ms < 0)
+                        seed_last_rejoin_age_ms = 0;
+                }
             }
         }
         pthread_mutex_unlock(&g_lock);
@@ -1046,7 +1066,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_seed_last_rejoin_ms(
+    uint64_t seq = pulse_event_record_seed_last_rejoin_age_ms(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1074,7 +1094,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         probe_rate_hist_samples >= 0 ? probe_rate_hist_buckets
                                      : NULL,
         seed_rejoin_failures, seed_rejoin_backoff_ms,
-        seed_last_rejoin_ms);
+        seed_last_rejoin_ms, seed_last_rejoin_age_ms);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1351,6 +1371,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (seed_last_rejoin_ms >= 0)
             fprintf(f, " seed_last_rejoin_ms=%lld",
                     (long long)seed_last_rejoin_ms);
+        if (seed_last_rejoin_age_ms >= 0)
+            fprintf(f, " seed_last_rejoin_age_ms=%lld",
+                    (long long)seed_last_rejoin_age_ms);
         fputc('\n', f);
         fclose(f);
     }

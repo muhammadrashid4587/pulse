@@ -1244,7 +1244,7 @@ static void test_event_log(void) {
          * (0.90 on the bound), 0.92/0.94 in (0.9,0.95], 0.96 in
          * (0.95,1]. */
         int64_t rate_buckets[6] = {0, 0, 3, 2, 1, 0};
-        pulse_event_record_seed_last_rejoin_ms(&saved, PULSE_EVENT_FLAP,
+        pulse_event_record_seed_last_rejoin_age_ms(&saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1259,7 +1259,7 @@ static void test_event_log(void) {
                                        120, 210, 300, 2, ref_hist,
                                        det_hist, sd_hist, phi_buckets,
                                        rate_buckets, 3, 20000,
-                                       1700000200000LL);
+                                       1700000200000LL, 113000);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1611,6 +1611,12 @@ static void test_event_log(void) {
      * from the count, streak and backoff, so the time is
      * really the time. */
     CHECK(ev.seed_last_rejoin_ms == 1700000200000LL);
+    /* The seed last-rejoin age recorded with the
+     * completion comes back with it (1.52.0): the most
+     * recent re-JOIN was already 113000 ms old at the
+     * event, distinct from the count, streak, backoff and
+     * timestamp, so the age is really the age. */
+    CHECK(ev.seed_last_rejoin_age_ms == 113000);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -2041,6 +2047,9 @@ static void test_event_log(void) {
     /* A line without the seed last-rejoin time — the
      * pre-1.49.0 format — loads with it -1 too. */
     CHECK(ev.seed_last_rejoin_ms == -1);
+    /* A line without the seed last-rejoin age — the
+     * pre-1.52.0 format — loads with it -1 too. */
+    CHECK(ev.seed_last_rejoin_age_ms == -1);
     /* A line without the traffic fields — the pre-0.87.0 format
      * — loads with both totals -1, so an old log still loads. */
     CHECK(ev.traffic_sent == -1);
@@ -4429,7 +4438,8 @@ int main(void) {
                            " seed_rejoins=3"
                            " seed_rejoin_failures=2"
                            " seed_rejoin_backoff_ms=20000"
-                           " seed_last_rejoin_ms=1700000100000\n")
+                           " seed_last_rejoin_ms=1700000100000"
+                           " seed_last_rejoin_age_ms=")
                != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17903 2 ALIVE ") != NULL);
         /* No phi history, so no phi= despite phi mode on; its
@@ -4448,14 +4458,17 @@ int main(void) {
          * one member (the seed peer) carries traffic fields. */
         CHECK(strstr(wbuf, "traffic_sent_kinds=[40,30,2,1,25,22]")
               != NULL);
-        /* Seed-rejoin failures (1.47.0), backoff (1.48.0)
-         * and last-rejoin time (1.49.0): exactly one
-         * snapshot line (the re-joined seed peer) carries
-         * the streak, the wait and the time, right after
-         * its count; self, the peer-file peer and the DEAD
-         * peer carry none of the four fields. */
+        /* Seed-rejoin failures (1.47.0), backoff (1.48.0),
+         * last-rejoin time (1.49.0) and last-rejoin age
+         * (1.52.0): exactly one snapshot line (the
+         * re-joined seed peer) carries the streak, the
+         * wait, the time and the live age, right after its
+         * count; self, the peer-file peer and the DEAD
+         * peer carry none of the five fields. The canned
+         * timestamp is in 2023, so the live age is large
+         * and positive, never a fabricated zero. */
         {
-            int nfail = 0, nback = 0, nlast = 0;
+            int nfail = 0, nback = 0, nlast = 0, nage = 0;
             const char *scan = wbuf;
             while ((scan = strstr(scan,
                                   " seed_rejoin_failures=")) != NULL) {
@@ -4474,9 +4487,25 @@ int main(void) {
                 nlast++;
                 scan++;
             }
+            scan = wbuf;
+            while ((scan = strstr(scan,
+                                  " seed_last_rejoin_age_ms="))
+                   != NULL) {
+                nage++;
+                scan++;
+            }
             CHECK(nfail == 1);
             CHECK(nback == 1);
             CHECK(nlast == 1);
+            CHECK(nage == 1);
+            {
+                const char *age_at =
+                    strstr(wbuf, " seed_last_rejoin_age_ms=");
+                long long age = -1;
+                CHECK(age_at != NULL &&
+                      sscanf(age_at + 25, "%lld", &age) == 1 &&
+                      age > 0);
+            }
         }
         /* Member metadata (1.21.0): exactly the seed peer and
          * the DEAD peer carry meta= in the snapshot; self and
@@ -4496,7 +4525,7 @@ int main(void) {
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
         /* Events recorded after the snapshot stream live. */
-        pulse_event_record_seed_last_rejoin_ms(
+        pulse_event_record_seed_last_rejoin_age_ms(
             &g_watch_log, PULSE_EVENT_JOINED, "127.0.0.1:17901",
             1, 1700000000, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, NULL, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -4504,7 +4533,7 @@ int main(void) {
             -1, -1, -1, NULL, NULL, 0, -1, -1, -1, -1, -1,
             -1, -1, 3, NULL, NULL, -1, -1, -1, -1, -1, NULL,
             NULL, NULL, NULL, NULL, 2, 15000,
-            1700000300000LL);
+            1700000300000LL, 45000);
         pulse_event_record(&g_watch_log, PULSE_EVENT_SUSPECTED,
                            "127.0.0.1:17903", 2, 1700000001);
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -4512,7 +4541,8 @@ int main(void) {
                                " seed_rejoins=3"
                                " seed_rejoin_failures=2"
                                " seed_rejoin_backoff_ms=15000"
-                               " seed_last_rejoin_ms=1700000300000\n",
+                               " seed_last_rejoin_ms=1700000300000"
+                               " seed_last_rejoin_age_ms=45000\n",
                                3000));
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
                                "EVENT 2 SUSPECTED 127.0.0.1:17903 2 1700000001\n",

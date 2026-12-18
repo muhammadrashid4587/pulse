@@ -966,7 +966,12 @@
  *       the most recent re-JOIN, kept while ALIVE) right
  *       after seed_rejoin_backoff_ms, under the same gate,
  *       and the same field frozen on EVENT lines after
- *       seed_rejoin_backoff_ms,
+ *       seed_rejoin_backoff_ms; 1.52.0 adds
+ *       seed_last_rejoin_age_ms (the age of that most
+ *       recent re-JOIN, kept ageing while ALIVE) right
+ *       after seed_last_rejoin_ms, under the same gate,
+ *       and the same field frozen on EVENT lines after
+ *       seed_last_rejoin_ms,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
