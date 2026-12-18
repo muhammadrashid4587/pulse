@@ -653,6 +653,94 @@ int main(void) {
                   &hm, NULL, NULL, now, raw, &sum) == 0);
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
     }
+    /* Cluster seed-rejoin next-due-in histogram (1.56.0):
+     * current per-seed times until the next re-JOIN fires
+     * (due = last attempt + scheduled wait, minus now)
+     * read against the member table, bucketed on the
+     * backoff histogram's own 0/5/10/20/30 s bounds.
+     * Members with remaining waits (no entry)/-500/5000/
+     * 10000/20000/30000/30001 give [1,1,1,1,1,1] over 6
+     * members (bound in its own bucket, past the cap in
+     * the last, never-re-joined excluded -- no pending
+     * retry, never due-now 0 -- and the overdue -500
+     * clamped to 0 in the first bucket); self (even with
+     * a pending entry) excluded, SUSPECT and DEAD members
+     * keep theirs, and an entry for a seed no longer in
+     * the table (GC'd) contributes no sample. Resetting a
+     * seed that came back drops it out entirely (due 0,
+     * no time-until-next) -- unlike the age shape, where
+     * it keeps ageing. Table built by hand: the helper
+     * reads ids and states only. */
+    {
+        pulse_metrics_t hm;
+        metrics_init(&hm);
+        const int64_t now = 1700000100000LL;
+        static const int64_t untils[] = {-500, 5000, 10000,
+                                         20000, 30000, 30001};
+        member_table_t ht;
+        memset(&ht, 0, sizeof ht);
+        snprintf(ht.members[0].id, PULSE_ID_LEN, "127.0.0.1:17880");
+        ht.count = 1;
+        for (int i = 0; i < 7; i++) {
+            snprintf(ht.members[ht.count].id, PULSE_ID_LEN,
+                     "127.0.0.1:%d", 17890 + i);
+            if (i == 5) ht.members[ht.count].state = MEMBER_SUSPECT;
+            if (i == 6) ht.members[ht.count].state = MEMBER_DEAD;
+            ht.count++;
+        }
+        /* Entries: self pending, members 17891..17896 the
+         * remaining waits above (17890 has none; each last
+         * attempt 1 s ago, wait = 1000 + until), plus a
+         * GC'd seed still awaiting a retry. */
+        snprintf(hm.seed_rejoins_by_seed[0].id, PULSE_ID_LEN,
+                 "127.0.0.1:17880");
+        hm.seed_rejoins_by_seed[0].last_rejoin_unix_ms = now;
+        hm.seed_rejoins_by_seed[0].next_delay_ms = 30000;
+        for (int i = 0; i < 6; i++) {
+            snprintf(hm.seed_rejoins_by_seed[1 + i].id, PULSE_ID_LEN,
+                     "127.0.0.1:%d", 17891 + i);
+            hm.seed_rejoins_by_seed[1 + i].last_rejoin_unix_ms =
+                now - 1000;
+            hm.seed_rejoins_by_seed[1 + i].next_delay_ms =
+                1000 + untils[i];
+        }
+        snprintf(hm.seed_rejoins_by_seed[7].id, PULSE_ID_LEN,
+                 "127.0.0.1:17999");
+        hm.seed_rejoins_by_seed[7].last_rejoin_unix_ms = now;
+        hm.seed_rejoins_by_seed[7].next_delay_ms = 5000;
+        hm.seed_rejoin_seed_count = 8;
+        int64_t raw[PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS];
+        int64_t sum = -1;
+        int n = metrics_seed_rejoin_next_due_in_hist(
+            &hm, &ht, "127.0.0.1:17880", now, raw, &sum);
+        CHECK(n == 6);
+        CHECK(raw[0] == 1 && raw[1] == 1 && raw[2] == 1 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 95001);
+        /* The 5000-remaining seed came back: resetting its
+         * backoff clears the due time, so it drops out of
+         * the shape and the sum falls by exactly 5000. */
+        metrics_reset_seed_backoff(&hm, "127.0.0.1:17892");
+        CHECK(metrics_seed_rejoin_next_due_in_hist(
+                  &hm, &ht, "127.0.0.1:17880", now, raw,
+                  &sum) == 5);
+        CHECK(raw[0] == 1 && raw[1] == 0 && raw[5] == 1);
+        CHECK(sum == 90001);
+        CHECK(metrics_seed_rejoin_next_due_in_hist(
+                  &hm, &ht, "127.0.0.1:17880", now, raw,
+                  NULL) == 5);
+        /* NULL metrics: no entries, so no pending retries
+         * -- not every member at 0 like the count/backoff/
+         * failures histograms. */
+        CHECK(metrics_seed_rejoin_next_due_in_hist(
+                  NULL, &ht, "127.0.0.1:17880", now, raw,
+                  &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
+        sum = -1;
+        CHECK(metrics_seed_rejoin_next_due_in_hist(
+                  &hm, NULL, NULL, now, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
+    }
     metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=127.0.0.1:17101=0,"
                       "127.0.0.1:17103=10000") != NULL);

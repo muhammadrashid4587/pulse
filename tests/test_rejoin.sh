@@ -251,6 +251,32 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 5f. Cluster seed-rejoin next-due-in histogram (1.56.0): node
+# 2's seed healed, so its retry is no longer pending (due
+# reset to 0) and it drops out of the shape entirely --
+# unlike the age histogram above, which still counts it --
+# so all three surfaces read all zeros, 0 members.
+if echo "$metrics" | grep -q "SEEDREJOINNEXTDUEINHIST \[0,0,0,0,0,0\] 0"; then
+    note ok "METRICS buckets the seed-rejoin next-due-in cluster-wide"
+else
+    note fail "METRICS buckets the seed-rejoin next-due-in cluster-wide"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -q '"seed_rejoin_next_due_in_ms_hist":{"members":0,"hist":\[0,0,0,0,0,0\]}'; then
+    note ok "JSON buckets the seed-rejoin next-due-in cluster-wide"
+else
+    note fail "JSON buckets the seed-rejoin next-due-in cluster-wide"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q 'pulse_seed_rejoin_next_due_in_ms_hist_bucket{le="+Inf"} 0' \
+   && echo "$prom" | grep -q 'pulse_seed_rejoin_next_due_in_ms_hist_sum 0' \
+   && echo "$prom" | grep -q 'pulse_seed_rejoin_next_due_in_ms_hist_count 0'; then
+    note ok "PROMETHEUS histograms the seed-rejoin next-due-in cluster-wide"
+else
+    note fail "PROMETHEUS histograms the seed-rejoin next-due-in cluster-wide"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 6. Per-seed last rejoin (0.55.0): when each seed was last retried,
 # as unix milliseconds — a 13-digit timestamp, recent (this run),
 # in all three views, under the same seed key as the breakdown.

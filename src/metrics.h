@@ -166,6 +166,31 @@
 #define PULSE_SEED_LAST_REJOIN_AGE_HIST_NBOUNDS 5
 #define PULSE_SEED_LAST_REJOIN_AGE_HIST_BUCKETS 6
 
+/* Cluster seed-rejoin next-due-in histogram (1.56.0): bucket
+ * bounds for the distribution of current per-member times
+ * until the next re-JOIN fires (the per-seed next-due time,
+ * last_rejoin_unix_ms + next_delay_ms, minus now, read
+ * against the member table) -- the backoff histogram's own
+ * bounds (1.44.0), so the scheduled wait and the wait still
+ * remaining read on one scale and a seed's remaining bucket
+ * never sits right of its scheduled bucket: <=0 (due now or
+ * overdue: the deadline passed and the retry is imminent,
+ * or the second-truncated timestamp reads the due time up
+ * to a second early), (0,5000] (fires within the 5 s base
+ * interval), (5000,10000], (10000,20000], (20000,30000]
+ * (a wait at the 30 s cap just scheduled), >30000 (only a
+ * jittered-up cap, +10% at most, just scheduled). Unlike
+ * the count/backoff/failures histograms there is no 0
+ * reading for a quiet member: only a seed with a retry
+ * actually pending has a time-until-next, so never
+ * re-joined, not a seed, and recovered-and-reset (due 0)
+ * members are excluded, like the last-rejoin-age
+ * histogram's members with no last attempt -- counting
+ * them at 0 would claim a retry is due now. */
+#define PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BOUNDS { 0, 5000, 10000, 20000, 30000 }
+#define PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_NBOUNDS 5
+#define PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS 6
+
 typedef struct {
     char id[PULSE_ID_LEN]; /* seed id, "host:port", IPv6 bracketed */
     int64_t count;         /* re-JOINs sent to this seed */
@@ -517,6 +542,53 @@ int metrics_seed_last_rejoin_age_hist(
     const pulse_metrics_t *m, const member_table_t *t,
     const char *self_id, int64_t now_unix_ms,
     int64_t raw[PULSE_SEED_LAST_REJOIN_AGE_HIST_BUCKETS],
+    int64_t *sum);
+/* Cluster seed-rejoin next-due-in histogram (1.56.0): the
+ * distribution of the current per-member times until the
+ * next re-JOIN fires across the table -- one sample per
+ * non-self member that is a seed with a retry pending (a
+ * per-seed entry whose metrics_seed_rejoin_next_due_ms is
+ * nonzero), its value that due time minus now_unix_ms,
+ * clamped to 0 when the deadline has passed (the retry is
+ * imminent, or the second-truncated last-attempt timestamp
+ * reads the due time up to a second before the monotonic
+ * deadline actually fires); a member with no pending retry
+ * -- never re-joined, not a seed, or recovered and reset
+ * (due 0) -- has no time-until-next and is excluded, never
+ * counted at 0, like the last-rejoin-age histogram's
+ * members with no last attempt -- so members counted is
+ * seeds still in the table awaiting a retry, not every
+ * non-self member, and unlike the age shape a recovered
+ * seed drops out instead of ageing on: samples piling at
+ * <=0 are retries firing now, one seed alone past 20000
+ * beside them just scheduled a cap-length wait while the
+ * rest are about to fire; SUSPECT and DEAD members keep
+ * their remaining waits until GC; self excluded, since a
+ * node never re-joins itself -- as raw counts in
+ * PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BOUNDS buckets (<=0,
+ * (0,5000], (5000,10000], (10000,20000], (20000,30000],
+ * >30000), a remaining wait exactly at a bound in that
+ * bound's bucket (the Prometheus le rule), the same bounds
+ * as the backoff histogram (1.44.0) so scheduled and
+ * remaining waits read on one scale. Snapshot of the
+ * current remaining waits, not a lifetime counter: every
+ * wait walks left with the clock until the re-JOIN fires
+ * and either schedules a longer wait (jumping right) or
+ * merges and drops the seed out -- and a seed awaiting a
+ * retry that has been GC'd (or has not joined yet)
+ * contributes no sample, so the summed waits can sit
+ * below the per-seed entries'. The buckets sum to the
+ * returned member count, and sum (when non-NULL) holds
+ * the remaining waits summed across those members for
+ * the PROMETHEUS _sum. 0 and all-zero raw for a NULL
+ * table or NULL metrics (no entries, so no pending
+ * retries -- unlike the count/backoff/failures
+ * histograms, where NULL metrics counts every member
+ * at 0). */
+int metrics_seed_rejoin_next_due_in_hist(
+    const pulse_metrics_t *m, const member_table_t *t,
+    const char *self_id, int64_t now_unix_ms,
+    int64_t raw[PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS],
     int64_t *sum);
 /* The seed is ALIVE again: its backoff resets — failures,
  * next_delay_ms and next_due_ms all go to 0, so the next outage

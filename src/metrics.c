@@ -236,6 +236,42 @@ int metrics_seed_last_rejoin_age_hist(
     return n;
 }
 
+int metrics_seed_rejoin_next_due_in_hist(
+    const pulse_metrics_t *m, const member_table_t *t,
+    const char *self_id, int64_t now_unix_ms,
+    int64_t raw[PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS],
+    int64_t *sum) {
+    static const int64_t bounds[] =
+        PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS; b++)
+        raw[b] = 0;
+    if (sum) *sum = 0;
+    if (!t || !m) return 0;
+    int n = 0;
+    for (int i = 0; i < t->count; i++) {
+        const member_t *mem = &t->members[i];
+        if (self_id && strcmp(mem->id, self_id) == 0) continue;
+        const pulse_seed_rejoin_entry_t *e =
+            metrics_seed_rejoin_entry(m, mem->id);
+        /* No entry (never re-joined, or not a seed) or no
+         * retry pending (recovered, due 0): no
+         * time-until-next, so no sample -- never a
+         * fabricated due-now 0. */
+        int64_t due = metrics_seed_rejoin_next_due_ms(e);
+        if (due <= 0) continue;
+        int64_t until = due - now_unix_ms;
+        if (until < 0) until = 0; /* deadline passed: imminent */
+        int b = 0;
+        while (b < PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_NBOUNDS &&
+               until > bounds[b])
+            b++;
+        raw[b]++;
+        if (sum) *sum += until;
+        n++;
+    }
+    return n;
+}
+
 void metrics_reset_seed_backoff(pulse_metrics_t *m, const char *seed_id) {
     if (seed_id == NULL) return;
     for (int i = 0; i < m->seed_rejoin_seed_count; i++) {

@@ -651,6 +651,30 @@
  *       the table. Snapshot of the current ages;
  *       cluster-level, no per-member SNAPSHOT/EVENT
  *       field.
+ *       Cluster seed-rejoin next-due-in histogram (1.56.0):
+ *       the current per-member times until the next re-JOIN
+ *       fires (the per-seed next-due time minus now; only
+ *       seeds still in the table with a retry pending
+ *       counted -- never re-joined / not a seed / recovered-
+ *       and-reset has no time-until-next and is excluded,
+ *       never at 0, a passed deadline clamped to 0,
+ *       SUSPECT/DEAD until GC, self excluded) bucketed raw
+ *       on the backoff histogram's own bounds (<=0,
+ *       (0,5000], (5000,10000], (10000,20000],
+ *       (20000,30000], >30000 ms, bound in its own bucket)
+ *       summing to <members> -- as a
+ *       "SEEDREJOINNEXTDUEINHIST [a,b,c,d,e,f] <members>"
+ *       line after the SEEDLASTREJOINAGEHIST line in
+ *       METRICS, "seed_rejoin_next_due_in_ms_hist"
+ *       {"members":N,"hist":[...]} in the JSON metrics
+ *       object (after seed_last_rejoin_age_ms_hist, before
+ *       rtt_mean_ms), and the cumulative
+ *       pulse_seed_rejoin_next_due_in_ms_hist histogram
+ *       (_sum/_count) in PROMETHEUS. Always present, all
+ *       zeros / 0 members when no seed in the table awaits
+ *       a retry. Snapshot of the current remaining waits;
+ *       cluster-level, no per-member SNAPSHOT/EVENT
+ *       field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number

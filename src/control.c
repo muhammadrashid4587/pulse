@@ -1986,6 +1986,47 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)raw[4], (long long)raw[5], n);
         if (send_all(fd, srahline) != 0) return;
     }
+    /* Cluster seed-rejoin next-due-in histogram (1.56.0):
+     * the current per-member times until the next re-JOIN
+     * fires as one distribution --
+     * "SEEDREJOINNEXTDUEINHIST [a,b,c,d,e,f] <members>",
+     * raw six-bucket counts (<=0, (0,5000], (5000,10000],
+     * (10000,20000], (20000,30000], >30000, the backoff
+     * histogram's own bounds so scheduled and remaining
+     * waits read on one scale, bound in its own bucket)
+     * summing to <members>, only seeds still in the table
+     * with a retry pending counted -- never re-joined
+     * (or not a seed, or recovered and reset) has no
+     * time-until-next, so it is excluded, never at 0,
+     * unlike the count/backoff/failures shapes above and
+     * unlike the age shape, where a recovered seed keeps
+     * ageing; a passed deadline clamps to 0 (due now);
+     * SUSPECT/DEAD keeping their remaining waits until
+     * GC, self excluded -- after the SEEDLASTREJOINAGEHIST
+     * line. A seed awaiting a retry GC'd or not yet joined
+     * contributes no sample, so the summed waits can sit
+     * below the per-seed entries'. Always present, all
+     * zeros / 0 members when no seed in the table awaits
+     * a retry; a snapshot of the current remaining waits,
+     * so every wait walks left with the clock until the
+     * re-JOIN fires, without subtracting now from every
+     * per-seed due time client-side. Same raw counts JSON
+     * reports as metrics.seed_rejoin_next_due_in_ms_hist
+     * and PROMETHEUS as cumulative
+     * pulse_seed_rejoin_next_due_in_ms_hist. */
+    {
+        int64_t raw[PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS];
+        int n = metrics_seed_rejoin_next_due_in_hist(
+            &m, &t, hooks->self_id, wall_now_unix_ms(), raw,
+            NULL);
+        char srdihline[160];
+        snprintf(srdihline, sizeof srdihline,
+                 "\nSEEDREJOINNEXTDUEINHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, srdihline) != 0) return;
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -2902,6 +2943,38 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)sra_raw[0], (long long)sra_raw[1],
              (long long)sra_raw[2], (long long)sra_raw[3],
              (long long)sra_raw[4], (long long)sra_raw[5]);
+    /* Cluster seed-rejoin next-due-in histogram (1.56.0):
+     * the current per-member times until the next re-JOIN
+     * fires as one distribution in the metrics object --
+     * raw six-bucket counts (<=0, (0,5000], (5000,10000],
+     * (10000,20000], (20000,30000], >30000, the backoff
+     * histogram's own bounds) summing to "members", only
+     * seeds still in the table with a retry pending
+     * counted (never re-joined, not a seed, or recovered
+     * and reset has no time-until-next and is excluded,
+     * never at 0; a passed deadline clamps to 0;
+     * SUSPECT/DEAD keep their remaining waits until GC;
+     * self excluded; a seed awaiting a retry GC'd or not
+     * yet joined contributes no sample, so the summed
+     * waits can sit below the per-seed entries'). The key
+     * carries the _in_ms_hist suffix because the plain
+     * seed_rejoin_next_due_ms key is the per-seed object
+     * of due times this counts down from. Always present,
+     * all zeros with 0 members when no seed in the table
+     * awaits a retry; a snapshot of the current remaining
+     * waits. Same raw counts METRICS reports as
+     * SEEDREJOINNEXTDUEINHIST and PROMETHEUS as cumulative
+     * pulse_seed_rejoin_next_due_in_ms_hist. */
+    int64_t srdi_raw[PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS];
+    int seed_due_in_members =
+        metrics_seed_rejoin_next_due_in_hist(
+            &m, &t, hooks->self_id, wall_now_unix_ms(),
+            srdi_raw, NULL);
+    char srdihist[96];
+    snprintf(srdihist, sizeof srdihist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)srdi_raw[0], (long long)srdi_raw[1],
+             (long long)srdi_raw[2], (long long)srdi_raw[3],
+             (long long)srdi_raw[4], (long long)srdi_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -3166,6 +3239,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_rejoin_backoff_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"seed_rejoin_failures_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"seed_last_rejoin_age_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"seed_rejoin_next_due_in_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -3216,6 +3290,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         seed_backoff_members, srbhist,
         seed_failures_members, srfhist,
         seed_age_members, srahist,
+        seed_due_in_members, srdihist,
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -5604,6 +5679,62 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_seed_last_rejoin_age_ms_hist_bucket{le=\"+Inf\"} %lld\n"
             "pulse_seed_last_rejoin_age_ms_hist_sum %lld\n"
             "pulse_seed_last_rejoin_age_ms_hist_count %d\n",
+            (long long)cum, (long long)sum, n) == 0;
+    }
+    /* Cluster seed-rejoin next-due-in histogram (1.56.0):
+     * the current per-member times until the next re-JOIN
+     * fires as one cumulative histogram over remaining
+     * waits -- pulse_seed_rejoin_next_due_in_ms_hist (the
+     * _in_ms_hist suffix because the plain
+     * pulse_seed_rejoin_next_due_ms name is the labelled
+     * per-seed gauge of due times this counts down from),
+     * le 0/5000/10000/20000/30000/+Inf on the backoff
+     * histogram's own bounds, _sum the remaining waits
+     * summed across the counted members, _count the
+     * members counted (only seeds still in the table with
+     * a retry pending -- never re-joined, not a seed, or
+     * recovered and reset has no time-until-next and is
+     * excluded, never at 0, DEAD until GC; a seed awaiting
+     * a retry GC'd or not yet joined contributes no
+     * sample, so _sum can sit below the per-seed
+     * entries'), so a scraper can alert on waits piling
+     * at <=0 -- retries firing now -- beside a seed past
+     * 20000 that just scheduled a cap-length wait,
+     * without subtracting now from every per-seed due
+     * time. Always emitted, all zeros when no seed in the
+     * table awaits a retry; raw buckets are successive
+     * differences, matching JSON/METRICS. Snapshot at
+     * scrape time of the current remaining waits: every
+     * wait walks left with the clock until the re-JOIN
+     * fires. */
+    {
+        static const int64_t bounds[] =
+            PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BOUNDS;
+        int64_t raw[PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_BUCKETS];
+        int64_t sum = 0;
+        int n = metrics_seed_rejoin_next_due_in_hist(
+            &m, &t, hooks->self_id, wall_now_unix_ms(), raw,
+            &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_seed_rejoin_next_due_in_ms_hist "
+            "Current time in ms until the next re-JOIN per "
+            "member as seed across the cluster.\n"
+            "# TYPE pulse_seed_rejoin_next_due_in_ms_hist "
+            "histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0;
+             b < PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_NBOUNDS;
+             b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_seed_rejoin_next_due_in_ms_hist_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_seed_rejoin_next_due_in_ms_hist_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_seed_rejoin_next_due_in_ms_hist_sum %lld\n"
+            "pulse_seed_rejoin_next_due_in_ms_hist_count %d\n",
             (long long)cum, (long long)sum, n) == 0;
     }
     /* Per-member relay counters (1.12.0): the relay-side ledger
