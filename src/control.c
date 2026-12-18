@@ -715,19 +715,25 @@ static void format_snapshot_line(char *line, size_t cap,
     if (metrics) {
         const pulse_seed_rejoin_entry_t *e =
             metrics_seed_rejoin_entry(metrics, m->id);
-        /* Seed-rejoin failures (1.47.0) and backoff (1.48.0):
-         * the live consecutive unanswered streak and the
-         * jittered delay before the next re-JOIN ride right
-         * after the count, under the same re-joined-seed
-         * gate — 0 while ALIVE is the real reset streak and
-         * cancelled wait, never a fabricated zero. */
+        /* Seed-rejoin failures (1.47.0), backoff (1.48.0)
+         * and last-rejoin time (1.49.0): the live
+         * consecutive unanswered streak, the jittered delay
+         * before the next re-JOIN and the wall-clock unix-ms
+         * time of the most recent re-JOIN ride right after
+         * the count, under the same re-joined-seed gate —
+         * 0 while ALIVE is the real reset streak and
+         * cancelled wait, the last-rejoin time stays the
+         * time of that last attempt, never a fabricated
+         * zero. */
         if (e && e->count > 0)
             APPEND_COUNTERS(" seed_rejoins=%lld"
                             " seed_rejoin_failures=%lld"
-                            " seed_rejoin_backoff_ms=%lld",
+                            " seed_rejoin_backoff_ms=%lld"
+                            " seed_last_rejoin_ms=%lld",
                             (long long)e->count,
                             (long long)e->failures,
-                            (long long)e->next_delay_ms);
+                            (long long)e->next_delay_ms,
+                            (long long)e->last_rejoin_unix_ms);
     }
 #undef APPEND_COUNTERS
     snprintf(line + used, cap - used, "\n");
@@ -6302,7 +6308,13 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * trailing " seed_rejoin_backoff_ms=<n>" after
              * seed_rejoin_failures, frozen at the event (0
              * once the seed answered); same gate and absence
-             * rule. */
+             * rule. Seed last-rejoin time (1.49.0): the same
+             * event carries the wall-clock unix-ms time of
+             * the most recent re-JOIN as trailing
+             * " seed_last_rejoin_ms=<n>" after
+             * seed_rejoin_backoff_ms, frozen at the event
+             * (kept, not reset, once the seed answered);
+             * same gate and absence rule. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -6592,6 +6604,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " seed_rejoin_backoff_ms=%lld",
                          (long long)ev.seed_rejoin_backoff_ms);
+                used = strlen(line);
+            }
+            if (ev.seed_last_rejoin_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " seed_last_rejoin_ms=%lld",
+                         (long long)ev.seed_last_rejoin_ms);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

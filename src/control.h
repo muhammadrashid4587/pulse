@@ -911,7 +911,12 @@
  *       live jittered delay before the next re-JOIN, 0 while
  *       ALIVE) right after seed_rejoin_failures, under the
  *       same gate, and the same field frozen on EVENT lines
- *       after seed_rejoin_failures,
+ *       after seed_rejoin_failures; 1.49.0 adds
+ *       seed_last_rejoin_ms (the wall-clock unix-ms time of
+ *       the most recent re-JOIN, kept while ALIVE) right
+ *       after seed_rejoin_backoff_ms, under the same gate,
+ *       and the same field frozen on EVENT lines after
+ *       seed_rejoin_backoff_ms,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
