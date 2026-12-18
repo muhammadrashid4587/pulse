@@ -257,10 +257,9 @@ int metrics_seed_rejoin_next_due_in_hist(
          * retry pending (recovered, due 0): no
          * time-until-next, so no sample -- never a
          * fabricated due-now 0. */
-        int64_t due = metrics_seed_rejoin_next_due_ms(e);
-        if (due <= 0) continue;
-        int64_t until = due - now_unix_ms;
-        if (until < 0) until = 0; /* deadline passed: imminent */
+        int64_t until =
+            metrics_seed_rejoin_next_due_in_ms(e, now_unix_ms);
+        if (until < 0) continue;
         int b = 0;
         while (b < PULSE_SEED_REJOIN_NEXT_DUE_IN_HIST_NBOUNDS &&
                until > bounds[b])
@@ -622,6 +621,57 @@ void metrics_seed_rejoin_next_due_json(const pulse_metrics_t *m,
     snprintf(buf + used, len - used, "}");
 }
 
+int64_t metrics_seed_rejoin_next_due_in_ms(
+    const pulse_seed_rejoin_entry_t *e, int64_t now_unix_ms) {
+    int64_t due = metrics_seed_rejoin_next_due_ms(e);
+    if (due <= 0) return -1; /* no retry pending */
+    int64_t until = due - now_unix_ms;
+    return until < 0 ? 0 : until; /* deadline passed: imminent */
+}
+
+void metrics_seed_rejoin_next_due_in_text(const pulse_metrics_t *m,
+                                          int64_t now_unix_ms,
+                                          char *buf, size_t len) {
+    size_t used = 0;
+    int emitted = 0;
+    for (int i = 0; i < m->seed_rejoin_seed_count; i++) {
+        int64_t until = metrics_seed_rejoin_next_due_in_ms(
+            &m->seed_rejoins_by_seed[i], now_unix_ms);
+        if (until < 0) continue; /* recovered: no countdown */
+        int w = snprintf(buf + used, len - used, "%s%s=%lld",
+                         emitted == 0 ? "" : ",",
+                         m->seed_rejoins_by_seed[i].id,
+                         (long long)until);
+        if (w < 0 || (size_t)w >= len - used) return;
+        used += (size_t)w;
+        emitted++;
+    }
+    if (emitted == 0) snprintf(buf, len, "-");
+}
+
+void metrics_seed_rejoin_next_due_in_json(const pulse_metrics_t *m,
+                                          int64_t now_unix_ms,
+                                          char *buf, size_t len) {
+    size_t used = 0;
+    int emitted = 0;
+    int w = snprintf(buf, len, "{");
+    if (w < 0 || (size_t)w >= len) return;
+    used += (size_t)w;
+    for (int i = 0; i < m->seed_rejoin_seed_count; i++) {
+        int64_t until = metrics_seed_rejoin_next_due_in_ms(
+            &m->seed_rejoins_by_seed[i], now_unix_ms);
+        if (until < 0) continue; /* recovered: no countdown */
+        w = snprintf(buf + used, len - used, "%s\"%s\":%lld",
+                     emitted == 0 ? "" : ",",
+                     m->seed_rejoins_by_seed[i].id,
+                     (long long)until);
+        if (w < 0 || (size_t)w >= len - used) return;
+        used += (size_t)w;
+        emitted++;
+    }
+    snprintf(buf + used, len - used, "}");
+}
+
 void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
                     char *buf, size_t len) {
     char detect[96], suspect_dead[96], refute[96], rtt[96];
@@ -643,6 +693,8 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
     char last_rejoin_age[1408];
     /* Per-seed next-rejoin due times (1.53.0): same shape/bound. */
     char next_due[1408];
+    /* Per-seed next-rejoin countdowns (1.57.0): same shape/bound. */
+    char next_due_in[1408];
     format_group(detect, sizeof detect, m->detect_samples, m->detect_sum_ms,
                  m->detect_max_ms);
     format_group(suspect_dead, sizeof suspect_dead, m->suspect_dead_samples,
@@ -663,6 +715,9 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
                                       last_rejoin_age,
                                       sizeof last_rejoin_age);
     metrics_seed_rejoin_next_due_text(m, next_due, sizeof next_due);
+    metrics_seed_rejoin_next_due_in_text(m, now_unix_ms,
+                                         next_due_in,
+                                         sizeof next_due_in);
     snprintf(buf, len,
              "METRICS suspected=%lld dead=%lld refutes=%lld joins=%lld "
              "seed_rejoins=%lld seed_rejoins_by_seed=%s "
@@ -671,6 +726,7 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
              "seed_rejoin_failures_by_seed=%s "
              "seed_last_rejoin_age_ms_by_seed=%s "
              "seed_rejoin_next_due_ms_by_seed=%s "
+             "seed_rejoin_next_due_in_ms_by_seed=%s "
              "adaptive_fast_cycles=%lld suspect_refuted=%lld "
              "indirect_expired=%lld indirect_dropped=%lld "
              "indirect_forwarded=%lld indirect_requested=%lld "
@@ -682,7 +738,7 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
              (long long)m->suspected, (long long)m->dead,
              (long long)m->refutes, (long long)m->joins,
              (long long)m->seed_rejoins, by_seed, last_rejoin, backoff,
-             failures, last_rejoin_age, next_due,
+             failures, last_rejoin_age, next_due, next_due_in,
              (long long)m->adaptive_fast_cycles,
              (long long)m->suspect_refuted,
              (long long)m->indirect_expired,

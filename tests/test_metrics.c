@@ -188,6 +188,7 @@ int main(void) {
     CHECK(strstr(buf, "seed_rejoin_failures_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_last_rejoin_age_ms_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_rejoin_next_due_ms_by_seed=-") != NULL);
+    CHECK(strstr(buf, "seed_rejoin_next_due_in_ms_by_seed=-") != NULL);
     CHECK(metrics_seed_rejoin_entry(&m, "127.0.0.1:17101") == NULL);
     {
         char sbuf[128];
@@ -214,6 +215,14 @@ int main(void) {
         metrics_seed_rejoin_next_due_text(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "-") == 0);
         CHECK(metrics_seed_rejoin_next_due_ms(NULL) == 0);
+        metrics_seed_rejoin_next_due_in_json(&m, 1700000260000LL,
+                                             sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{}") == 0);
+        metrics_seed_rejoin_next_due_in_text(&m, 1700000260000LL,
+                                             sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "-") == 0);
+        CHECK(metrics_seed_rejoin_next_due_in_ms(
+                  NULL, 1700000260000LL) == -1);
     }
     /* The delay/due args are the backoff (0.56.0) the caller
      * scheduled for the next retry: the first attempt leaves one
@@ -276,6 +285,17 @@ int main(void) {
           1700000220000LL);
     CHECK(metrics_seed_rejoin_next_due_ms(&m.seed_rejoins_by_seed[1]) ==
           1700000160000LL);
+    /* Per-seed next-rejoin countdowns (1.57.0): due minus
+     * the fixed now metrics_format was handed
+     * (1700000260000) -- both deadlines already passed, so
+     * both clamp to 0 (due now), never negative, naming
+     * the seeds the cluster histogram (1.56.0) buckets. */
+    CHECK(strstr(buf, "seed_rejoin_next_due_in_ms_by_seed="
+                      "127.0.0.1:17101=0,127.0.0.1:17103=0") != NULL);
+    CHECK(metrics_seed_rejoin_next_due_in_ms(
+              &m.seed_rejoins_by_seed[0], 1700000210000LL) == 10000);
+    CHECK(metrics_seed_rejoin_next_due_in_ms(
+              &m.seed_rejoins_by_seed[1], 1700000210000LL) == 0);
     {
         char sbuf[128];
         metrics_seed_rejoins_json(&m, sbuf, sizeof sbuf);
@@ -322,6 +342,17 @@ int main(void) {
         metrics_seed_rejoin_next_due_text(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "127.0.0.1:17101=1700000220000,"
                            "127.0.0.1:17103=1700000160000") == 0);
+        /* Countdowns at 1700000210000: 17101 still has
+         * 10000 of its wait left, 17103's deadline passed
+         * and clamps to 0. */
+        metrics_seed_rejoin_next_due_in_text(&m, 1700000210000LL,
+                                             sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "127.0.0.1:17101=10000,"
+                           "127.0.0.1:17103=0") == 0);
+        metrics_seed_rejoin_next_due_in_json(&m, 1700000210000LL,
+                                             sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":10000,"
+                           "\"127.0.0.1:17103\":0}") == 0);
     }
     /* A NULL seed id counts only the total: the breakdown keeps
      * agreeing with it (the total can run ahead if a caller ever
@@ -361,6 +392,19 @@ int main(void) {
         metrics_seed_rejoin_next_due_json(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":0,"
                            "\"127.0.0.1:17103\":1700000160000}") == 0);
+        /* Countdown (1.57.0) follows the reset the other
+         * way: healed 17101 drops out entirely (no
+         * time-until-next, never a due-now 0 -- the
+         * histogram's exclusion rule), leaving only
+         * pending 17103, 10000 left at 1700000150000. */
+        CHECK(metrics_seed_rejoin_next_due_in_ms(
+                  &m.seed_rejoins_by_seed[0], 1700000150000LL) == -1);
+        metrics_seed_rejoin_next_due_in_text(&m, 1700000150000LL,
+                                             sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "127.0.0.1:17103=10000") == 0);
+        metrics_seed_rejoin_next_due_in_json(&m, 1700000150000LL,
+                                             sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{\"127.0.0.1:17103\":10000}") == 0);
     }
     /* Cluster seed-rejoin-count histogram (1.43.0): lifetime
      * per-seed counts read against the member table, bucketed

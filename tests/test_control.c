@@ -2250,6 +2250,7 @@ int main(void) {
             "seed_rejoin_failures_by_seed=- "
             "seed_last_rejoin_age_ms_by_seed=- "
             "seed_rejoin_next_due_ms_by_seed=- "
+            "seed_rejoin_next_due_in_ms_by_seed=- "
             "adaptive_fast_cycles=0 suspect_refuted=0 "
             "indirect_expired=0 indirect_dropped=0 "
             "indirect_forwarded=0 indirect_requested=0 "
@@ -2653,6 +2654,10 @@ int main(void) {
      * when the next re-JOIN is due -- {} here, canned
      * metrics all zeros. */
     CHECK(strstr(reply, "\"seed_rejoin_next_due_ms\":{}") != NULL);
+    /* Per-seed next-rejoin countdowns (1.57.0): same
+     * shape, time remaining until each pending seed's
+     * next re-JOIN -- {} here, canned metrics all zero. */
+    CHECK(strstr(reply, "\"seed_rejoin_next_due_in_ms\":{}") != NULL);
     /* Per-member seed fields in JSON (1.55.0): with canned
      * metrics all zero, every member object carries all six
      * as null after "phi_threshold_effective" -- never a
@@ -3294,6 +3299,15 @@ int main(void) {
     CHECK(strstr(reply,
                  "\"seed_rejoin_next_due_ms\":{\"127.0.0.1:17101\":"
                  "1700000110000,\"127.0.0.1:17103\":0}") != NULL);
+    /* Per-seed next-rejoin countdowns in JSON (1.57.0):
+     * right after the due-times object -- pending 17101's
+     * canned deadline is long past, so it clamps to 0
+     * (due now), and healed 17103 drops out entirely
+     * instead of reading a due-now 0. */
+    CHECK(strstr(reply,
+                 "\"seed_rejoin_next_due_in_ms\":"
+                 "{\"127.0.0.1:17101\":0},"
+                 "\"adaptive_fast_cycles\"") != NULL);
     {
         /* 64 KB, not 32 KB: the reply grows a family at a time
          * (0.55.0's pulse_seed_last_rejoin_ms pushed it past 8 KB
@@ -3381,6 +3395,19 @@ int main(void) {
         CHECK(strstr(preply,
                      "pulse_seed_rejoin_next_due_ms{seed=\"127.0.0.1:17103\"} "
                      "0\n") != NULL);
+        /* Per-seed next-rejoin countdowns (1.57.0): a
+         * labelled gauge right after the due-time gauge --
+         * pending 17101 clamps to 0 past its canned
+         * deadline, healed 17103 has no line at all.
+         * HELP/TYPE pair too. */
+        CHECK(strstr(preply, "# HELP pulse_seed_rejoin_next_due_in_ms ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_seed_rejoin_next_due_in_ms gauge\n") != NULL);
+        CHECK(strstr(preply,
+                     "pulse_seed_rejoin_next_due_in_ms{seed=\"127.0.0.1:17101\"} "
+                     "0\n") != NULL);
+        CHECK(strstr(preply,
+                     "pulse_seed_rejoin_next_due_in_ms{seed=\"127.0.0.1:17103\"}")
+              == NULL);
         CHECK(strstr(preply, "pulse_adaptive_fast_cycles_total 5\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_refuted_total 1\n") != NULL);
         /* Relayed indirect probes expired (1.3.0): the canned 3
@@ -4298,7 +4325,7 @@ int main(void) {
      * applicable" — while the rest of the exposition is unchanged. */
     g_peerfile_mode = 1;
     {
-        char preply[8192];
+        char preply[16384]; /* 1.57.0 gauge pushed exposition past 8 KB */
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "pulse_peer_file_") == NULL);
         CHECK(strstr(preply, "pulse_suspected_total 2\n") != NULL);
@@ -4309,7 +4336,7 @@ int main(void) {
      * and the histogram is all zeros with _sum 0 and _count 0. */
     g_metrics_mode = 0;
     {
-        char preply[8192];
+        char preply[16384]; /* 1.57.0 gauge pushed exposition past 8 KB */
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "pulse_detect_latency_ms_mean 0\n") != NULL);
         CHECK(strstr(preply, "pulse_detect_latency_ms_max 0\n") != NULL);

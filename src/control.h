@@ -268,7 +268,18 @@
  *       printed), "-" under the same rule; 0 while the
  *       seed is ALIVE and no retry is pending, and up to
  *       a second early from the stored timestamp's
- *       whole-second truncation.
+ *       whole-second truncation. Per-seed next-rejoin
+ *       countdowns (1.57.0):
+ *       "seed_rejoin_next_due_in_ms_by_seed=<id>=N,<id>=N"
+ *       rides right after the due times -- the time in
+ *       ms still remaining until each pending seed's
+ *       next re-JOIN (due minus now, clamped to 0 past
+ *       the deadline), naming the seed the cluster
+ *       next-due-in histogram (1.56.0) only buckets;
+ *       only seeds with a retry pending ride, "-" when
+ *       none is (a recovered seed drops out instead of
+ *       reading a due-now 0), every pending seed even
+ *       after GC.
  *       Per-member phi (0.44.0): after the METRICS line, one
  *       "PHI <id> <value>" line per member that has a phi — phi
  *       mode on, not self, heartbeat history with at least
@@ -791,7 +802,16 @@
  *       re-joined yet, right after
  *       "seed_last_rejoin_age_ms"; 0 while the seed is
  *       ALIVE and no retry is pending, up to a second
- *       early from whole-second truncation. A top-level "peer_file" object carries the --peer-file
+ *       early from whole-second truncation. The metrics
+ *       object also carries "seed_rejoin_next_due_in_ms"
+ *       (1.57.0): the same shape, but the time in ms
+ *       still remaining until each pending seed's next
+ *       re-JOIN -- due minus now, clamped to 0 past the
+ *       deadline -- {"127.0.0.1:17101":7000} -- right
+ *       after "seed_rejoin_next_due_ms"; only seeds with
+ *       a retry pending ride, {} when none is, naming
+ *       the seed the cluster next-due-in histogram
+ *       (1.56.0) only buckets. A top-level "peer_file" object carries the --peer-file
  *       state (path, last_reload / last_mtime as unix seconds, and
  *       the counts from the last load), or null when the node runs
  *       without --peer-file. A top-level "watch" object (0.33.0)
@@ -872,7 +892,14 @@
  *       the scheduled wait, derived; 0 while ALIVE with
  *       no retry pending, never-re-joined no line, up to
  *       a second early) — so a scraper can alert on a
- *       deadline already past; the event ring capacity (pulse_watch_event_log_cap, 0.36.0)
+ *       deadline already past; the time still remaining
+ *       until each pending seed's next re-JOIN rides as
+ *       "pulse_seed_rejoin_next_due_in_ms" (1.57.0), one
+ *       labelled gauge sample per seed with a retry
+ *       pending, in ms (due minus now, clamped to 0
+ *       past the deadline; a recovered seed has no line
+ *       instead of a due-now 0) — so a scraper can name
+ *       the seed about to fire; the event ring capacity (pulse_watch_event_log_cap, 0.36.0)
  *       as a gauge; the paused-stream count (pulse_watch_paused,
  *       0.37.0) as a gauge; the gossip digest size
  *       (pulse_gossip_digest_size, 0.41.0) as a gauge; the phi

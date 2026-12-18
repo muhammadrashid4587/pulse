@@ -657,6 +657,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           seed_rejoin_failures_by_seed=<id>=N,<id>=N|->
  *           seed_last_rejoin_age_ms_by_seed=<id>=N,<id>=N|->
  *           seed_rejoin_next_due_ms_by_seed=<id>=N,<id>=N|->
+ *           seed_rejoin_next_due_in_ms_by_seed=<id>=N,<id>=N|->
  *           adaptive_fast_cycles=N suspect_refuted=N
  *           indirect_expired=N indirect_dropped=N indirect_forwarded=N
  *           indirect_requested=N indirect_answered=N
@@ -797,6 +798,39 @@ void metrics_seed_rejoin_next_due_text(const pulse_metrics_t *m,
  * yet. N is the same due time as the text form. */
 void metrics_seed_rejoin_next_due_json(const pulse_metrics_t *m,
                                        char *buf, size_t len);
+
+/* Time in ms until one seed's next re-JOIN is due (1.57.0):
+ * metrics_seed_rejoin_next_due_ms minus now_unix_ms, clamped
+ * to 0 when the deadline has passed (due now or overdue, or
+ * the second-truncated timestamp reads it up to a second
+ * early) -- the per-seed countdown behind the cluster
+ * next-due-in histogram (1.56.0), so a consumer names the
+ * seed a bucket only counts without subtracting now from
+ * the due time itself. -1 when no retry is pending (seed
+ * ALIVE again, streak/wait reset, or no timestamp): a
+ * recovered seed has no time-until-next, and 0 would claim
+ * a retry is due now, the histogram's own exclusion rule. */
+int64_t metrics_seed_rejoin_next_due_in_ms(
+    const pulse_seed_rejoin_entry_t *e, int64_t now_unix_ms);
+
+/* Format the per-seed next-rejoin countdowns (1.57.0) as a
+ * bare comma list "id=N,id=N" (no spaces) for the METRICS
+ * line, or "-" when no seed has a retry pending. Only
+ * pending seeds ride, in first-rejoin order, even one GC'd
+ * out of the member table (unlike the histogram, which
+ * samples the table); a recovered seed drops out instead
+ * of reading 0, and a passed deadline clamps to 0. */
+void metrics_seed_rejoin_next_due_in_text(const pulse_metrics_t *m,
+                                          int64_t now_unix_ms,
+                                          char *buf, size_t len);
+
+/* Format the per-seed next-rejoin countdowns (1.57.0) as a
+ * JSON object "{\"id\":N,...}" for embedding in the JSON
+ * metrics object, or "{}" when no seed has a retry
+ * pending. N is the same countdown as the text form. */
+void metrics_seed_rejoin_next_due_in_json(const pulse_metrics_t *m,
+                                          int64_t now_unix_ms,
+                                          char *buf, size_t len);
 
 /* Format the detection-latency histogram as a bare comma list
  * "a,b,c,d,e" (no brackets) for embedding in a JSON array. */

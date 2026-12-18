@@ -3142,7 +3142,19 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
      * reads the deadline directly instead of adding the
      * wait to the last attempt itself. The stored last
      * attempt is truncated to whole seconds, so the due
-     * time can read up to a second early. */
+     * time can read up to a second early.
+     * Per-seed next-rejoin countdowns (1.57.0): the same
+     * shape again, but the time still remaining until
+     * each pending seed's next re-JOIN -- due minus now,
+     * clamped to 0 past the deadline -- so a JSON
+     * consumer names the seed the cluster next-due-in
+     * histogram (1.56.0) only buckets without counting
+     * down every due time itself. Only seeds with a
+     * retry pending ride: a recovered seed drops out
+     * ({} when none is pending) instead of reading 0,
+     * which would claim a retry is due now -- the
+     * histogram's exclusion rule -- while every pending
+     * seed rides even after GC, unlike the histogram. */
     char srjson[1408];
     metrics_seed_rejoins_json(&m, srjson, sizeof srjson);
     char srljson[1408];
@@ -3156,6 +3168,10 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                                       srajson, sizeof srajson);
     char srdjson[1408];
     metrics_seed_rejoin_next_due_json(&m, srdjson, sizeof srdjson);
+    char srdijson[1408];
+    metrics_seed_rejoin_next_due_in_json(&m, wall_now_unix_ms(),
+                                         srdijson,
+                                         sizeof srdijson);
     /* WATCH subscribers (0.33.0): the same counts METRICS reports,
      * as a top-level "watch" object — how many WATCH streams are
      * connected right now, and how many sessions since startup —
@@ -3207,6 +3223,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_rejoin_failures\":%s,"
         "\"seed_last_rejoin_age_ms\":%s,"
         "\"seed_rejoin_next_due_ms\":%s,"
+        "\"seed_rejoin_next_due_in_ms\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
         "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
@@ -3253,7 +3270,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"gossip_digest_size\":%d,\"phi_threshold\":%.2f}\nEND\n",
         (long long)m.suspected, (long long)m.dead, (long long)m.refutes,
         (long long)m.joins, (long long)m.seed_rejoins, srjson, srljson,
-        srbjson, srfjson, srajson, srdjson,
+        srbjson, srfjson, srajson, srdjson, srdijson,
         (long long)m.adaptive_fast_cycles,
         (long long)m.indirect_expired,
         (long long)m.indirect_dropped,
@@ -3631,6 +3648,37 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             m.seed_rejoins_by_seed[i].id,
             (long long)metrics_seed_rejoin_next_due_ms(
                 &m.seed_rejoins_by_seed[i])) == 0;
+    }
+    /* Per-seed next-rejoin countdowns (1.57.0): the time
+     * still remaining until each pending seed's next
+     * re-JOIN -- due minus wall-clock now, clamped to 0
+     * past the deadline -- one labelled gauge sample per
+     * seed with a retry pending, so a scraper can alert
+     * on the seed about to fire (or overdue at 0) and
+     * name the seed the cluster next-due-in histogram
+     * (1.56.0) only buckets, without counting down the
+     * pulse_seed_rejoin_next_due_ms deadlines itself. A
+     * recovered seed has no line instead of a fabricated
+     * due-now 0, and a node with nothing pending emits
+     * the HELP/TYPE pair with no samples, like the
+     * gauges above. The plain name is free: the cluster
+     * histogram is pulse_seed_rejoin_next_due_in_ms_hist. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_seed_rejoin_next_due_in_ms Time in ms "
+        "until the next re-JOIN to each seed is due, by "
+        "seed (only seeds with a retry pending).\n"
+        "# TYPE pulse_seed_rejoin_next_due_in_ms gauge\n") == 0;
+    {
+        int64_t wall_now = wall_now_unix_ms();
+        for (int i = 0; i < m.seed_rejoin_seed_count; i++) {
+            int64_t until = metrics_seed_rejoin_next_due_in_ms(
+                &m.seed_rejoins_by_seed[i], wall_now);
+            if (until < 0) continue; /* recovered: no countdown */
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_seed_rejoin_next_due_in_ms{seed=\"%s\"} %lld\n",
+                m.seed_rejoins_by_seed[i].id,
+                (long long)until) == 0;
+        }
     }
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_adaptive_fast_cycles_total Probe cycles that "

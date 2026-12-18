@@ -396,6 +396,33 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 6f. Per-seed next-rejoin countdown (1.57.0): the healed
+# seed has no retry pending, so it drops out of the
+# countdown entirely -- "-" / {} / no gauge sample --
+# instead of reading 0, which would claim a retry is due
+# now (the histogram's exclusion rule, 5f). The due-time
+# entry above still reads 0, so healed stays distinct
+# from never-re-joined.
+if echo "$metrics" | grep -q "seed_rejoin_next_due_in_ms_by_seed=- "; then
+    note ok "METRICS drops the healed seed from the next-rejoin countdown"
+else
+    note fail "METRICS drops the healed seed from the next-rejoin countdown"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -q '"seed_rejoin_next_due_in_ms":{}'; then
+    note ok "JSON drops the healed seed from the next-rejoin countdown"
+else
+    note fail "JSON drops the healed seed from the next-rejoin countdown"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q '# TYPE pulse_seed_rejoin_next_due_in_ms gauge' \
+   && ! echo "$prom" | grep -q 'pulse_seed_rejoin_next_due_in_ms{seed="127.0.0.1:17401"}'; then
+    note ok "PROMETHEUS drops the healed seed from the next-rejoin countdown"
+else
+    note fail "PROMETHEUS drops the healed seed from the next-rejoin countdown"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
 # re-JOIN still fires on the ~5 s tick, but the next waits 10 s
@@ -524,6 +551,26 @@ for surf in metrics json prom; do
     else
         note fail "$(echo "$surf" | tr a-z A-Z) puts the dead seed's next rejoin in the near future"
         echo "--- $surf due: $due now_ms: $now_ms"
+    fi
+done
+
+# Per-seed next-rejoin countdown (1.57.0): the dead
+# seed's next attempt is one ~20 s wait out and just
+# scheduled, so the time remaining sits inside that wait
+# (plus the 1 s truncation slack) and above 0 -- naming
+# the seed the cluster histogram only buckets -- on all
+# three surfaces.
+for surf in metrics json prom; do
+    case "$surf" in
+        metrics) until_ms="$(echo "$n3metrics" | sed -n 's/.*seed_rejoin_next_due_in_ms_by_seed=127\.0\.0\.1:17409=\([0-9]*\).*/\1/p')" ;;
+        json) until_ms="$(echo "$n3json" | sed -n 's/.*"seed_rejoin_next_due_in_ms":{"127\.0\.0\.1:17409":\([0-9]*\)}.*/\1/p')" ;;
+        prom) until_ms="$(echo "$n3prom" | sed -n 's/.*pulse_seed_rejoin_next_due_in_ms{seed="127\.0\.0\.1:17409"} \([0-9]*\).*/\1/p')" ;;
+    esac
+    if [ -n "$until_ms" ] && [ "$until_ms" -gt 0 ] && [ "$until_ms" -le 23000 ]; then
+        note ok "$(echo "$surf" | tr a-z A-Z) counts down the dead seed's next rejoin"
+    else
+        note fail "$(echo "$surf" | tr a-z A-Z) counts down the dead seed's next rejoin"
+        echo "--- $surf until_ms: $until_ms"
     fi
 done
 
