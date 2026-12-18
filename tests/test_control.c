@@ -2316,7 +2316,7 @@ int main(void) {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
         int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
-        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nseedhist = 0, nseedbackoffhist = 0, nseedfailureshist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
+        int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nseedhist = 0, nseedbackoffhist = 0, nseedfailureshist = 0, nseedagehist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
@@ -2521,6 +2521,17 @@ int main(void) {
                 CHECK(strcmp(line,
                              "SEEDREJOINFAILURESHIST [3,0,0,0,0,0] 3") == 0);
                 nseedfailureshist++;
+            } else if (nseedagehist < 1) {
+                /* Cluster seed-last-rejoin-age histogram
+                 * (1.50.0): SEEDLASTREJOINAGEHIST after
+                 * the SEEDREJOINFAILURESHIST line --
+                 * canned metrics mode 0 has no per-seed
+                 * entries, so no member has a last
+                 * attempt to age: all zeros, 0 members
+                 * (excluded, never age 0). */
+                CHECK(strcmp(line,
+                             "SEEDLASTREJOINAGEHIST [0,0,0,0,0,0] 0") == 0);
+                nseedagehist++;
             } else {
                 CHECK(0);
             }
@@ -2553,6 +2564,7 @@ int main(void) {
         CHECK(nseedhist == 1);
         CHECK(nseedbackoffhist == 1);
         CHECK(nseedfailureshist == 1);
+        CHECK(nseedagehist == 1);
         CHECK(line != NULL && strcmp(line, "END") == 0);
     }
 
@@ -3701,6 +3713,20 @@ int main(void) {
         CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_bucket{le=\"+Inf\"} 3\n") != NULL);
         CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_sum 0\n") != NULL);
         CHECK(strstr(preply, "pulse_seed_rejoin_failures_hist_count 3\n") != NULL);
+        /* Cluster seed-last-rejoin-age histogram (1.50.0):
+         * the canned per-seed entries name seeds that are
+         * not in the canned table, so no member has a
+         * last attempt to age -- cumulative le=5000..+Inf
+         * all 0, _sum 0, _count 0 (excluded, never age
+         * 0). The _age_ms_hist suffix keeps the family
+         * apart from the pulse_seed_last_rejoin_ms gauge. */
+        CHECK(strstr(preply, "# HELP pulse_seed_last_rejoin_age_ms_hist ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_seed_last_rejoin_age_ms_hist histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_last_rejoin_age_ms_hist_bucket{le=\"5000\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_last_rejoin_age_ms_hist_bucket{le=\"60000\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_last_rejoin_age_ms_hist_bucket{le=\"+Inf\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_last_rejoin_age_ms_hist_sum 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_seed_last_rejoin_age_ms_hist_count 0\n") != NULL);
         /* Per-member detection latency in PROMETHEUS (0.81.0):
          * the last, mean and worst locally measured
          * last-contact -> SUSPECT latency ride as gauges, one
@@ -4094,8 +4120,16 @@ int main(void) {
      * (1.45.0): members 3 (canned table, self excluded),
      * no per-seed entries in this mode so raw hist
      * [3,0,0,0,0,0] (no streak anywhere), _hist key
-     * matching the backoff sibling, before rtt_mean_ms. */
-    CHECK(strstr(reply, "\"seed_rejoin_failures_hist\":{\"members\":3,\"hist\":[3,0,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
+     * matching the backoff sibling, before
+     * seed_last_rejoin_age_ms_hist. */
+    CHECK(strstr(reply, "\"seed_rejoin_failures_hist\":{\"members\":3,\"hist\":[3,0,0,0,0,0]},\"seed_last_rejoin_age_ms_hist\"") != NULL);
+    /* JSON cluster seed-last-rejoin-age histogram
+     * (1.50.0): no per-seed entries in this mode, so no
+     * member has a last attempt to age -- members 0,
+     * all-zero hist (excluded, never age 0), _age_ms_hist
+     * key because plain seed_last_rejoin_ms is the
+     * per-seed object, before rtt_mean_ms. */
+    CHECK(strstr(reply, "\"seed_last_rejoin_age_ms_hist\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"rtt_mean_ms\"") != NULL);
     /* JSON cluster RTT-mean histogram (1.36.0): members 2
      * (canned means 2 / 0; self/never-answered excluded), raw
      * hist, before phi. */

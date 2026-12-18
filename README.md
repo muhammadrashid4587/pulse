@@ -660,6 +660,44 @@ building block, not a production service mesh.
   none of the four fields, never a fabricated zero;
   pre-1.49.0 persisted lines load with no last-rejoin
   time. See "Per-seed seed-rejoin failures" below.
+- Cluster seed-last-rejoin-age histogram (1.50.0): the
+  current per-member ages of the most recent re-JOIN
+  (now minus the per-seed last-rejoin timestamp) as one
+  cluster distribution — raw six-bucket counts (<=5000,
+  (5000,10000], (10000,20000], (20000,30000],
+  (30000,60000], >60000 ms, the backoff schedule's own
+  5/10/20/30 s steps plus a minute, so each bucket is
+  one stage of an outage read backwards from the last
+  attempt; an age exactly at a bound in that bound's
+  bucket; summing to the re-joined seeds still in the
+  table — never-re-joined and non-seed members excluded,
+  never at age 0, since they have no last attempt to
+  age, unlike the count/backoff/failures histograms
+  where 0 is a real reading; a recovered seed keeps
+  ageing right, its timestamp kept while its streak and
+  wait reset, so ages at <=5000 are retries firing now
+  and one seed past 60000 beside them recovered long
+  ago; SUSPECT/DEAD keeping their ages until GC, self
+  excluded, and a re-joined seed GC'd or not yet joined
+  contributing no sample, so the summed ages can sit
+  below the per-seed entries'; a future timestamp after
+  a wall-clock step back clamps to age 0) as
+  `metrics.seed_last_rejoin_age_ms_hist`
+  (`{"members":N,"hist":[...]}`, the `_age_ms_hist` key
+  because plain `seed_last_rejoin_ms` is the per-seed
+  object of timestamps this ages) in `JSON` (after
+  `seed_rejoin_failures_hist`, before `rtt_mean_ms`),
+  one `SEEDLASTREJOINAGEHIST [a,b,c,d,e,f] <members>`
+  line after the `SEEDREJOINFAILURESHIST` line in
+  `METRICS`, and the cumulative
+  `pulse_seed_last_rejoin_age_ms_hist` histogram
+  (`_sum`/`_count`) in `PROMETHEUS`. Always present
+  (all zeros, 0 members, when no re-joined seed is in
+  the table), a snapshot of the current ages, so every
+  age walks right with the clock until the next re-JOIN
+  resets that seed to the left. Cluster-level, so no
+  per-member `SNAPSHOT`/`EVENT` field. See "Cluster
+  seed-last-rejoin-age histogram" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -4727,6 +4765,76 @@ none).
 # pulse_seed_rejoin_failures{seed="127.0.0.1:17101"} 1
 ```
 
+## Cluster seed-last-rejoin-age histogram
+
+Since 1.50.0 the per-member ages of the most recent
+re-JOIN — now minus each re-joined seed's
+`last_rejoin_unix_ms` timestamp (0.55.0), until now
+visible only as the raw per-seed timestamps a consumer
+had to age and bucket itself — also ride as one
+cluster-wide distribution, so "are the retries firing
+now, or is that timestamp just history from a seed that
+recovered long ago" is one read instead of ageing every
+per-seed entry client-side. One sample per non-self
+member that is a seed this node has re-joined, its
+value the age of that seed's most recent attempt.
+Unlike the count (1.43.0), backoff (1.44.0) and
+failures (1.45.0) histograms, a member with no entry —
+never re-joined, or not a seed — is excluded, never
+counted at age 0: it has no last attempt to age, and
+age 0 would claim a retry just fired, the same rule as
+the last-seen-age histogram's never-heard members. A
+seed that came back ALIVE keeps ageing right — its
+timestamp is kept while its streak and wait reset — so
+the shape separates a live outage from history.
+`SUSPECT`/`DEAD` members keep their ages until GC;
+self is excluded, since a node never re-joins itself.
+A re-joined seed that has been GC'd, or has not joined
+yet, contributes no sample — it is not in the table to
+count — so the summed ages can sit below the per-seed
+entries'. Six buckets on the backoff schedule's own
+steps plus a minute: <=5000, (5000,10000],
+(10000,20000], (20000,30000], (30000,60000], >60000
+ms — retried within the 5 s base interval (the retry
+is firing, or just merged), then one bucket per stage
+of the wait still running, past the 30 s cap
+(recovered, or the retry has stalled), then last
+retried over a minute ago (long recovered). An age
+exactly at a bound lands in that bound's bucket, the
+Prometheus `le` rule. The stored timestamp is
+wall-clock unix ms at one-second granularity, so ages
+carry up to a second of truncation; a timestamp in the
+future, after the wall clock stepped back, clamps to
+age 0 rather than bucketing negative. `JSON` reports
+it in the metrics object as
+`seed_last_rejoin_age_ms_hist`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts
+summing to `members`, after
+`seed_rejoin_failures_hist`, before `rtt_mean_ms`; the
+`_age_ms_hist` key because plain `seed_last_rejoin_ms`
+is the per-seed object of timestamps this ages);
+`METRICS` carries one
+`SEEDLASTREJOINAGEHIST [a,b,c,d,e,f] <members>` line
+after the `SEEDREJOINFAILURESHIST` line, same raw
+counts; `PROMETHEUS` carries the cumulative
+`pulse_seed_last_rejoin_age_ms_hist` histogram
+(`le="5000"` … `le="60000"`, `le="+Inf"`, `_sum` the
+ages summed across the counted members, `_count` the
+members counted), so each raw count is the difference
+of successive cumulative counts. Always present on all
+three — all zeros with 0 members when no re-joined
+seed is in the table. It is a snapshot of the current
+ages at read/scrape time, not a lifetime counter:
+every age walks right with the clock until the next
+re-JOIN resets that seed to the left. Cluster-level,
+so it carries no per-member `WATCH`
+`SNAPSHOT`/`EVENT` field — freezing the whole
+distribution onto each member's event would duplicate
+it. Covered by unit tests in `tests/test_metrics.c` /
+`tests/test_control.c` and integration in
+`tests/test_rejoin.sh` (healed seed counted once, its
+age in exactly one bucket, all three surfaces).
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -7453,3 +7561,4 @@ Done in 0.50.0.
 - ~~Seed-rejoin failures on WATCH SNAPSHOT/EVENT: the per-seed consecutive unanswered streak rode METRICS/JSON/PROMETHEUS (1.46.0) but a watcher saw only the lifetime count (`seed_rejoins`, 1.14.0/1.15.0), so a replayed JOINED could not say what streak the merge reset and a snapshot could not name how deep into backoff a down seed already was; the streak now rides live as trailing `seed_rejoin_failures=<n>` after `seed_rejoins` on SNAPSHOT (0 while ALIVE) and frozen after `seed_rejoins` on EVENT lines and the persisted events file, same re-joined-seed gate, self/non-seed/never-re-joined absent, pre-1.47.0 lines load with none, meta stops before it; covered by unit tests in `tests/test_control.c` and integration in `tests/test_seed_rejoin_event_log.sh`; 1.47.0.~~ Done in 1.47.0.
 - ~~Seed-rejoin backoff on WATCH SNAPSHOT/EVENT: the per-seed jittered delay before the next re-JOIN rode METRICS/JSON/PROMETHEUS (0.56.0) but a watcher saw only the lifetime count (`seed_rejoins`, 1.14.0/1.15.0) and the streak behind the delay (`seed_rejoin_failures`, 1.47.0), so a replayed JOINED could not say what wait the merge cancelled and a snapshot could not name the actual scheduled wait for a down seed; the delay now rides live as trailing `seed_rejoin_backoff_ms=<n>` after `seed_rejoin_failures` on SNAPSHOT (0 while ALIVE) and frozen after `seed_rejoin_failures` on EVENT lines and the persisted events file, same re-joined-seed gate, self/non-seed/never-re-joined absent, pre-1.48.0 lines load with none, meta stops before it; covered by unit tests in `tests/test_control.c` and integration in `tests/test_seed_rejoin_event_log.sh`; 1.48.0.~~ Done in 1.48.0.
 - ~~Seed last-rejoin time on WATCH SNAPSHOT/EVENT: the per-seed wall-clock unix-ms time of the most recent re-JOIN rode METRICS/JSON/PROMETHEUS (0.55.0) but a watcher saw only the lifetime count (`seed_rejoins`, 1.14.0/1.15.0), the streak behind the delay (`seed_rejoin_failures`, 1.47.0) and the scheduled wait (`seed_rejoin_backoff_ms`, 1.48.0), so a replayed JOINED could not say when the retry that merged was sent and a snapshot could not name when a down seed was last retried; the time now rides live as trailing `seed_last_rejoin_ms=<n>` after `seed_rejoin_backoff_ms` on SNAPSHOT (kept while ALIVE, unlike the streak and the wait) and frozen after `seed_rejoin_backoff_ms` on EVENT lines and the persisted events file, same re-joined-seed gate, self/non-seed/never-re-joined absent, pre-1.49.0 lines load with none, meta stops before it; covered by unit tests in `tests/test_control.c` and integration in `tests/test_seed_rejoin_event_log.sh`; 1.49.0.~~ Done in 1.49.0.
+- ~~Cluster seed-last-rejoin-age histogram: per-seed last-rejoin timestamps rode on every surface but the cluster shape (are the retries firing now, or is that timestamp history from a seed that recovered long ago) needed client-side ageing and bucketing of every per-seed entry, and the count/backoff/failures histograms (1.43.0-1.45.0) had no age-side sibling for the fourth per-seed field; current ages (now minus last_rejoin_unix_ms) across re-joined seeds still in the table (never-re-joined and non-seed members excluded, never at age 0, since they have no last attempt to age -- unlike the count/backoff/failures shapes where 0 is a real reading; recovered seeds keep ageing right, timestamp kept while streak and wait reset, so ages at <=5000 are retries firing now and one seed past 60000 beside them recovered long ago, SUSPECT/DEAD until GC, self excluded, a re-joined seed GC'd or not yet joined contributing no sample so the summed ages can sit below the per-seed entries', future timestamps after a wall-clock step back clamped to age 0) now bucket raw on the schedule's own steps plus a minute into <=5000, (5000,10000], (10000,20000], (20000,30000], (30000,60000], >60000 ms (bound in its own bucket, summing to members) as `metrics.seed_last_rejoin_age_ms_hist` in `JSON` (`_age_ms_hist` key, since plain `seed_last_rejoin_ms` is the per-seed object), `SEEDLASTREJOINAGEHIST` in `METRICS`, and cumulative `pulse_seed_last_rejoin_age_ms_hist` in `PROMETHEUS`, always present all-zero/0 when no re-joined seed is in the table, a snapshot of the current ages, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.50.0.~~ Done in 1.50.0.

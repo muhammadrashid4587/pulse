@@ -208,6 +208,33 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 5e. Cluster seed-last-rejoin-age histogram (1.50.0): node 2's
+# table holds itself plus the healed seed, the one re-joined
+# seed in the table, so exactly one member is counted and its
+# age sits in exactly one bucket (which one depends on how
+# long ago the merging re-JOIN fired, so the bucket is not
+# pinned) on all three surfaces.
+if echo "$metrics" | grep -qE "SEEDLASTREJOINAGEHIST \[(1,0,0,0,0,0|0,1,0,0,0,0|0,0,1,0,0,0|0,0,0,1,0,0|0,0,0,0,1,0|0,0,0,0,0,1)\] 1"; then
+    note ok "METRICS buckets the seed last-rejoin age cluster-wide"
+else
+    note fail "METRICS buckets the seed last-rejoin age cluster-wide"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -qE '"seed_last_rejoin_age_ms_hist":\{"members":1,"hist":\[(1,0,0,0,0,0|0,1,0,0,0,0|0,0,1,0,0,0|0,0,0,1,0,0|0,0,0,0,1,0|0,0,0,0,0,1)\]\}'; then
+    note ok "JSON buckets the seed last-rejoin age cluster-wide"
+else
+    note fail "JSON buckets the seed last-rejoin age cluster-wide"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q 'pulse_seed_last_rejoin_age_ms_hist_bucket{le="+Inf"} 1' \
+   && echo "$prom" | grep -qE 'pulse_seed_last_rejoin_age_ms_hist_sum [0-9]+' \
+   && echo "$prom" | grep -q 'pulse_seed_last_rejoin_age_ms_hist_count 1'; then
+    note ok "PROMETHEUS histograms the seed last-rejoin age cluster-wide"
+else
+    note fail "PROMETHEUS histograms the seed last-rejoin age cluster-wide"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 6. Per-seed last rejoin (0.55.0): when each seed was last retried,
 # as unix milliseconds — a 13-digit timestamp, recent (this run),
 # in all three views, under the same seed key as the breakdown.

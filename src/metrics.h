@@ -142,6 +142,30 @@
 #define PULSE_SEED_REJOIN_FAILURES_HIST_NBOUNDS 5
 #define PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS 6
 
+/* Cluster seed-last-rejoin-age histogram (1.50.0): bucket
+ * bounds for the distribution of current per-member ages
+ * of the most recent re-JOIN (now minus the per-seed
+ * last_rejoin_unix_ms, read against the member table) --
+ * the backoff schedule's own steps again, so each bucket
+ * is one stage of an outage read backwards from the last
+ * attempt: <=5000 (retried within the 5 s base interval:
+ * the retry is firing, or just merged), (5000,10000],
+ * (10000,20000], (20000,30000] (a wait at the 30 s cap
+ * still running), (30000,60000] (past the cap: recovered,
+ * or the retry has stalled), >60000 (last retried over a
+ * minute ago: long recovered, the timestamp is history).
+ * Unlike the count/backoff/failures histograms there is
+ * no 0 reading to count: a member never re-joined (or
+ * not a seed) has no last attempt, so it is excluded,
+ * like the last-seen-age histogram's never-heard members
+ * -- counting it at age 0 would claim a retry just
+ * fired. The stored timestamp is wall-clock unix ms at
+ * one-second granularity, so ages carry up to a second
+ * of truncation and sub-second bounds would be noise. */
+#define PULSE_SEED_LAST_REJOIN_AGE_HIST_BOUNDS { 5000, 10000, 20000, 30000, 60000 }
+#define PULSE_SEED_LAST_REJOIN_AGE_HIST_NBOUNDS 5
+#define PULSE_SEED_LAST_REJOIN_AGE_HIST_BUCKETS 6
+
 typedef struct {
     char id[PULSE_ID_LEN]; /* seed id, "host:port", IPv6 bracketed */
     int64_t count;         /* re-JOINs sent to this seed */
@@ -448,6 +472,49 @@ int metrics_seed_rejoin_failures_hist(
     const pulse_metrics_t *m, const member_table_t *t,
     const char *self_id,
     int64_t raw[PULSE_SEED_REJOIN_FAILURES_HIST_BUCKETS],
+    int64_t *sum);
+/* Cluster seed-last-rejoin-age histogram (1.50.0): the
+ * distribution of the current per-member ages of the
+ * most recent re-JOIN across the table -- one sample per
+ * non-self member that is a seed this node has re-joined
+ * (a per-seed entry with a last-rejoin timestamp), its
+ * value now_unix_ms minus that timestamp; a member with
+ * no entry (never re-joined, or not a seed) has no last
+ * attempt and is excluded, never counted at age 0, like
+ * the last-seen-age histogram's never-heard members --
+ * so members counted is re-joined seeds still in the
+ * table, not every non-self member, and a seed that
+ * came back ALIVE keeps ageing right (its timestamp is
+ * kept, unlike the streak and the wait, which reset):
+ * ages piling at <=5000 are retries firing now, one
+ * seed alone past 60000 beside fresh ages is a seed
+ * that recovered long ago while another is still down;
+ * SUSPECT and DEAD members keep their ages until GC;
+ * self excluded, since a node never re-joins itself --
+ * as raw counts in
+ * PULSE_SEED_LAST_REJOIN_AGE_HIST_BOUNDS buckets
+ * (<=5000, (5000,10000], (10000,20000], (20000,30000],
+ * (30000,60000], >60000), an age exactly at a bound in
+ * that bound's bucket (the Prometheus le rule). A
+ * timestamp in the future (the wall clock stepped back
+ * after the attempt) clamps to age 0 rather than
+ * bucketing negative. Snapshot of the current ages,
+ * not a lifetime counter: every age walks right with
+ * the clock until the next re-JOIN resets that seed to
+ * the left -- and a re-joined seed that has been GC'd
+ * (or has not joined yet) contributes no sample, so
+ * the summed ages can sit below the per-seed entries'.
+ * The buckets sum to the returned member count, and sum
+ * (when non-NULL) holds the ages summed across those
+ * members for the PROMETHEUS _sum. 0 and all-zero raw
+ * for a NULL table or NULL metrics (no entries, so no
+ * samples -- unlike the count/backoff/failures
+ * histograms, where NULL metrics counts every member
+ * at 0). */
+int metrics_seed_last_rejoin_age_hist(
+    const pulse_metrics_t *m, const member_table_t *t,
+    const char *self_id, int64_t now_unix_ms,
+    int64_t raw[PULSE_SEED_LAST_REJOIN_AGE_HIST_BUCKETS],
     int64_t *sum);
 /* The seed is ALIVE again: its backoff resets — failures,
  * next_delay_ms and next_due_ms all go to 0, so the next outage

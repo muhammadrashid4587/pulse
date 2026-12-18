@@ -284,6 +284,16 @@ int control_listen(int port, int family) {
     return fd;
 }
 
+/* Wall-clock now as unix milliseconds (1.50.0): the clock the
+ * per-seed last_rejoin_unix_ms timestamps are stored on, so the
+ * seed-last-rejoin-age histogram can age them. pulse_now_ms is
+ * monotonic and means nothing against a unix timestamp. */
+static int64_t wall_now_unix_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static int send_all(int fd, const char *s) {
     size_t len = strlen(s);
     size_t sent = 0;
@@ -1919,6 +1929,48 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)raw[4], (long long)raw[5], n);
         if (send_all(fd, srfhline) != 0) return;
     }
+    /* Cluster seed-last-rejoin-age histogram (1.50.0): the
+     * current per-member ages of the most recent re-JOIN
+     * as one distribution --
+     * "SEEDLASTREJOINAGEHIST [a,b,c,d,e,f] <members>", raw
+     * six-bucket counts (<=5000, (5000,10000],
+     * (10000,20000], (20000,30000], (30000,60000],
+     * >60000, the backoff schedule's own 5/10/20/30 s
+     * steps plus a minute, bound in its own bucket)
+     * summing to <members>, only re-joined seeds still in
+     * the table counted -- never re-joined (or not a
+     * seed) has no last attempt to age, so it is
+     * excluded, never at age 0, unlike the count/
+     * backoff/failures shapes above; a recovered seed
+     * keeps ageing right, its timestamp kept while its
+     * streak and wait reset, so ages at <=5000 are
+     * retries firing now and one seed past 60000 beside
+     * them recovered long ago; SUSPECT/DEAD keeping
+     * their ages until GC, self excluded -- after the
+     * SEEDREJOINFAILURESHIST line. A re-joined seed GC'd
+     * or not yet joined contributes no sample, so the
+     * summed ages can sit below the per-seed entries'.
+     * Always present, all zeros / 0 members when no
+     * re-joined seed is in the table; a snapshot of the
+     * current ages, so every age walks right with the
+     * clock until the next re-JOIN resets that seed to
+     * the left, without ageing every per-seed timestamp
+     * client-side. Same raw counts JSON reports as
+     * metrics.seed_last_rejoin_age_ms_hist and PROMETHEUS
+     * as cumulative pulse_seed_last_rejoin_age_ms_hist. */
+    {
+        int64_t raw[PULSE_SEED_LAST_REJOIN_AGE_HIST_BUCKETS];
+        int n = metrics_seed_last_rejoin_age_hist(
+            &m, &t, hooks->self_id, wall_now_unix_ms(), raw,
+            NULL);
+        char srahline[160];
+        snprintf(srahline, sizeof srahline,
+                 "\nSEEDLASTREJOINAGEHIST [%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, srahline) != 0) return;
+    }
     send_all(fd, "\nEND\n");
 }
 
@@ -2751,6 +2803,39 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)srf_raw[0], (long long)srf_raw[1],
              (long long)srf_raw[2], (long long)srf_raw[3],
              (long long)srf_raw[4], (long long)srf_raw[5]);
+    /* Cluster seed-last-rejoin-age histogram (1.50.0): the
+     * current per-member ages of the most recent re-JOIN
+     * as one distribution in the metrics object -- raw
+     * six-bucket counts (<=5000, (5000,10000],
+     * (10000,20000], (20000,30000], (30000,60000],
+     * >60000, the backoff schedule's own steps plus a
+     * minute) summing to "members", only re-joined seeds
+     * still in the table counted (never re-joined or not
+     * a seed has no last attempt and is excluded, never
+     * at age 0; a recovered seed keeps ageing right, so
+     * ages at <=5000 are retries firing now and one seed
+     * past 60000 beside them recovered long ago;
+     * SUSPECT/DEAD keep their ages until GC; self
+     * excluded; a re-joined seed GC'd or not yet joined
+     * contributes no sample, so the summed ages can sit
+     * below the per-seed entries'). The key carries the
+     * _age_ms_hist suffix because the plain
+     * seed_last_rejoin_ms key is the per-seed object of
+     * timestamps this ages. Always present, all zeros
+     * with 0 members when no re-joined seed is in the
+     * table; a snapshot of the current ages. Same raw
+     * counts METRICS reports as SEEDLASTREJOINAGEHIST and
+     * PROMETHEUS as cumulative
+     * pulse_seed_last_rejoin_age_ms_hist. */
+    int64_t sra_raw[PULSE_SEED_LAST_REJOIN_AGE_HIST_BUCKETS];
+    int seed_age_members = metrics_seed_last_rejoin_age_hist(
+        &m, &t, hooks->self_id, wall_now_unix_ms(), sra_raw,
+        NULL);
+    char srahist[96];
+    snprintf(srahist, sizeof srahist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)sra_raw[0], (long long)sra_raw[1],
+             (long long)sra_raw[2], (long long)sra_raw[3],
+             (long long)sra_raw[4], (long long)sra_raw[5]);
     /* Cluster RTT-mean histogram (1.36.0): the per-member
      * "rtt_mean_ms" values as one distribution in the metrics
      * object -- raw six-bucket counts (<=1, (1,5], (5,10],
@@ -2983,6 +3068,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_rejoins_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"seed_rejoin_backoff_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"seed_rejoin_failures_hist\":{\"members\":%d,\"hist\":[%s]},"
+        "\"seed_last_rejoin_age_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
@@ -3032,6 +3118,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         seed_rejoin_members, srhist,
         seed_backoff_members, srbhist,
         seed_failures_members, srfhist,
+        seed_age_members, srahist,
         rm_members, rmhist,
         cphi_members, cphihist,
         prate_members, pratehist, sa_members, sahist,
@@ -5306,6 +5393,58 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_seed_rejoin_failures_hist_bucket{le=\"+Inf\"} %lld\n"
             "pulse_seed_rejoin_failures_hist_sum %lld\n"
             "pulse_seed_rejoin_failures_hist_count %d\n",
+            (long long)cum, (long long)sum, n) == 0;
+    }
+    /* Cluster seed-last-rejoin-age histogram (1.50.0): the
+     * current per-member ages of the most recent re-JOIN
+     * as one cumulative histogram over current ages --
+     * pulse_seed_last_rejoin_age_ms_hist (the _age_ms_hist
+     * suffix because the plain pulse_seed_last_rejoin_ms
+     * name is the labelled per-seed gauge of timestamps
+     * this ages), le 5000/10000/20000/30000/60000/+Inf on
+     * the backoff schedule's own 5/10/20/30 s steps plus
+     * a minute, _sum the ages summed across the counted
+     * members, _count the members counted (only re-joined
+     * seeds still in the table -- never re-joined or not
+     * a seed has no last attempt and is excluded, never
+     * at age 0, DEAD until GC; a re-joined seed GC'd or
+     * not yet joined contributes no sample, so _sum can
+     * sit below the per-seed entries'), so a scraper can
+     * alert on ages piling at <=5000 -- retries firing
+     * now -- beside a seed past 60000 that recovered long
+     * ago, without ageing every per-seed timestamp.
+     * Always emitted, all zeros when no re-joined seed is
+     * in the table; raw buckets are successive
+     * differences, matching JSON/METRICS. Snapshot at
+     * scrape time of the current ages: every age walks
+     * right with the clock until the next re-JOIN resets
+     * that seed to the left. */
+    {
+        static const int64_t bounds[] =
+            PULSE_SEED_LAST_REJOIN_AGE_HIST_BOUNDS;
+        int64_t raw[PULSE_SEED_LAST_REJOIN_AGE_HIST_BUCKETS];
+        int64_t sum = 0;
+        int n = metrics_seed_last_rejoin_age_hist(
+            &m, &t, hooks->self_id, wall_now_unix_ms(), raw,
+            &sum);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_seed_last_rejoin_age_ms_hist Current "
+            "age in ms of the most recent re-JOIN per member "
+            "as seed across the cluster.\n"
+            "# TYPE pulse_seed_last_rejoin_age_ms_hist histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0;
+             b < PULSE_SEED_LAST_REJOIN_AGE_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_seed_last_rejoin_age_ms_hist_bucket{le=\"%lld\"} %lld\n",
+                (long long)bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_SEED_LAST_REJOIN_AGE_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_seed_last_rejoin_age_ms_hist_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_seed_last_rejoin_age_ms_hist_sum %lld\n"
+            "pulse_seed_last_rejoin_age_ms_hist_count %d\n",
             (long long)cum, (long long)sum, n) == 0;
     }
     /* Per-member relay counters (1.12.0): the relay-side ledger

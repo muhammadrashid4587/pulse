@@ -608,6 +608,30 @@
  *       Snapshot of the current (exact, never jittered)
  *       streaks; cluster-level, no per-member
  *       SNAPSHOT/EVENT field.
+ *       Cluster seed-last-rejoin-age histogram (1.50.0):
+ *       the current per-member ages of the most recent
+ *       re-JOIN (now minus the per-seed last-rejoin
+ *       timestamp; only re-joined seeds still in the table
+ *       counted -- never re-joined / not a seed has no
+ *       last attempt and is excluded, never at age 0,
+ *       recovered seeds keep ageing right, SUSPECT/DEAD
+ *       until GC, self excluded) bucketed raw on the
+ *       schedule's own steps plus a minute (<=5000,
+ *       (5000,10000], (10000,20000], (20000,30000],
+ *       (30000,60000], >60000 ms, bound in its own
+ *       bucket) summing to <members> -- as a
+ *       "SEEDLASTREJOINAGEHIST [a,b,c,d,e,f] <members>"
+ *       line after the SEEDREJOINFAILURESHIST line in
+ *       METRICS, "seed_last_rejoin_age_ms_hist"
+ *       {"members":N,"hist":[...]} in the JSON metrics
+ *       object (after seed_rejoin_failures_hist, before
+ *       rtt_mean_ms), and the cumulative
+ *       pulse_seed_last_rejoin_age_ms_hist histogram
+ *       (_sum/_count) in PROMETHEUS. Always present, all
+ *       zeros / 0 members when no re-joined seed is in
+ *       the table. Snapshot of the current ages;
+ *       cluster-level, no per-member SNAPSHOT/EVENT
+ *       field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then END. Member phi is a number
