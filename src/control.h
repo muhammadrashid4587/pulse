@@ -907,7 +907,11 @@
  *       unanswered re-JOIN streak, 0 while ALIVE) right after
  *       seed_rejoins, under the same re-joined-seed gate, and
  *       the same field frozen on EVENT lines after
- *       seed_rejoins,
+ *       seed_rejoins; 1.48.0 adds seed_rejoin_backoff_ms (the
+ *       live jittered delay before the next re-JOIN, 0 while
+ *       ALIVE) right after seed_rejoin_failures, under the
+ *       same gate, and the same field frozen on EVENT lines
+ *       after seed_rejoin_failures,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated

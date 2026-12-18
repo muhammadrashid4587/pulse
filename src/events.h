@@ -675,6 +675,24 @@ typedef struct {
      * EVENT line, after seed_rejoins, and the persisted log
      * carries the same trailing field. */
     int64_t seed_rejoin_failures;
+    /* Seed-rejoin backoff at record time (1.48.0): the delay
+     * in ms this node would wait before the next re-JOIN to
+     * the member seed when the event was recorded, under the
+     * same gate as seed_rejoins above — the same jittered
+     * delay METRICS/JSON/PROMETHEUS report per seed (0.56.0),
+     * frozen at the event instead of recomputed at replay
+     * time, so a replayed JOINED/REVIVED for a late seed
+     * shows the wait the merge cancelled (0 once it answered)
+     * and a DEAD for a seed that died again shows the actual
+     * scheduled wait, not just the streak behind it. -1 for
+     * self, a member that is not a re-joined seed, or a seed
+     * never re-joined: an absent value, never a fabricated
+     * zero (0 itself is real: the seed answered and the
+     * backoff reset). A WATCH consumer reads it as trailing
+     * " seed_rejoin_backoff_ms=<n>" on the EVENT line, after
+     * seed_rejoin_failures, and the persisted log carries the
+     * same trailing field. */
+    int64_t seed_rejoin_backoff_ms;
 } pulse_event_t;
 
 typedef struct {
@@ -1894,6 +1912,72 @@ uint64_t pulse_event_record_seed_rejoin_failures(pulse_event_log_t *log,
                                   const int64_t *probe_rate_hist_buckets,
                                   int64_t seed_rejoin_failures);
 
+/* Same plus the seed-rejoin backoff delay (1.48.0), or -1
+ * when the member is not a re-joined seed. */
+uint64_t pulse_event_record_seed_rejoin_backoff_ms(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins,
+                                  const int64_t *probe_rate_hist_list_ms,
+                                  const double *probe_rate_hist_list_rate,
+                                  int64_t probe_rate_hist_list_count,
+                                  int64_t refute_ms,
+                                  int64_t refute_mean_ms,
+                                  int64_t refute_max_ms,
+                                  int64_t refute_samples,
+                                  const int64_t *refute_hist,
+                                  const int64_t *detect_hist,
+                                  const int64_t *suspect_dead_hist,
+                                  const int64_t *phi_hist_buckets,
+                                  const int64_t *probe_rate_hist_buckets,
+                                  int64_t seed_rejoin_failures,
+                                  int64_t seed_rejoin_backoff_ms);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -1996,7 +2080,11 @@ uint64_t pulse_event_record_seed_rejoin_failures(pulse_event_log_t *log,
  * 1.47.0, after seed_rejoins: the seed's consecutive
  * unanswered re-JOIN streak at record time, the same streak
  * the per-seed failures breakdown reports (0 once the seed
- * answered),
+ * answered) — and trailing " seed_rejoin_backoff_ms=<n>"
+ * under the same gate — 1.48.0, after seed_rejoin_failures:
+ * the delay in ms before the next re-JOIN to the seed at
+ * record time, the same jittered delay the per-seed backoff
+ * breakdown reports (0 once the seed answered),
  * atomically via a tmp file + rename, so a crash
  * mid-write never leaves a half-written file. Returns the number
  * of events written, or -1 if the file could not be written. Used
@@ -2105,7 +2193,10 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path);
  * without the trailing seed-rejoin failure streak — written
  * before 1.47.0, or any event whose member is not a re-joined
  * seed — loads with it -1; the meta value stops before it
- * too. */
+ * too. A line without the trailing seed-rejoin backoff —
+ * written before 1.48.0, or any event whose member is not a
+ * re-joined seed — loads with it -1; the meta value stops
+ * before it too. */
 int pulse_event_log_load(pulse_event_log_t *log, const char *path);
 
 /* The latest sequence number recorded so far (0 when the log is

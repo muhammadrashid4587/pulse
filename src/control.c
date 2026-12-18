@@ -715,15 +715,19 @@ static void format_snapshot_line(char *line, size_t cap,
     if (metrics) {
         const pulse_seed_rejoin_entry_t *e =
             metrics_seed_rejoin_entry(metrics, m->id);
-        /* Seed-rejoin failures (1.47.0): the live consecutive
-         * unanswered streak rides right after the count, under
-         * the same re-joined-seed gate — 0 while ALIVE is the
-         * real reset streak, never a fabricated zero. */
+        /* Seed-rejoin failures (1.47.0) and backoff (1.48.0):
+         * the live consecutive unanswered streak and the
+         * jittered delay before the next re-JOIN ride right
+         * after the count, under the same re-joined-seed
+         * gate — 0 while ALIVE is the real reset streak and
+         * cancelled wait, never a fabricated zero. */
         if (e && e->count > 0)
             APPEND_COUNTERS(" seed_rejoins=%lld"
-                            " seed_rejoin_failures=%lld",
+                            " seed_rejoin_failures=%lld"
+                            " seed_rejoin_backoff_ms=%lld",
                             (long long)e->count,
-                            (long long)e->failures);
+                            (long long)e->failures,
+                            (long long)e->next_delay_ms);
     }
 #undef APPEND_COUNTERS
     snprintf(line + used, cap - used, "\n");
@@ -6292,7 +6296,13 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * event carries the seed's consecutive unanswered
              * streak as trailing " seed_rejoin_failures=<n>"
              * after seed_rejoins, frozen at the event (0 once
-             * the seed answered); same gate and absence rule. */
+             * the seed answered); same gate and absence rule.
+             * Seed-rejoin backoff (1.48.0): the same event
+             * carries the delay before the next re-JOIN as
+             * trailing " seed_rejoin_backoff_ms=<n>" after
+             * seed_rejoin_failures, frozen at the event (0
+             * once the seed answered); same gate and absence
+             * rule. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -6576,6 +6586,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " seed_rejoin_failures=%lld",
                          (long long)ev.seed_rejoin_failures);
+                used = strlen(line);
+            }
+            if (ev.seed_rejoin_backoff_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " seed_rejoin_backoff_ms=%lld",
+                         (long long)ev.seed_rejoin_backoff_ms);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

@@ -655,6 +655,14 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * re-joined seed, or a seed never re-joined, has none:
      * -1, never a fabricated zero (0 is real once answered). */
     int64_t seed_rejoin_failures = -1;
+    /* Seed-rejoin backoff at record time (1.48.0): the
+     * per-seed jittered delay before the next re-JOIN
+     * METRICS/JSON/PROMETHEUS report (0.56.0), frozen under
+     * the same gate as the count above. Self and a member
+     * that is not a re-joined seed, or a seed never
+     * re-joined, has none: -1, never a fabricated zero (0
+     * is real once answered). */
+    int64_t seed_rejoin_backoff_ms = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -1008,6 +1016,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
             if (sr && sr->count > 0) {
                 seed_rejoins = sr->count;
                 seed_rejoin_failures = sr->failures;
+                seed_rejoin_backoff_ms = sr->next_delay_ms;
             }
         }
         pthread_mutex_unlock(&g_lock);
@@ -1028,7 +1037,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
-    uint64_t seq = pulse_event_record_seed_rejoin_failures(
+    uint64_t seq = pulse_event_record_seed_rejoin_backoff_ms(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1055,7 +1064,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         phi_hist_samples >= 0 ? phi_hist_buckets : NULL,
         probe_rate_hist_samples >= 0 ? probe_rate_hist_buckets
                                      : NULL,
-        seed_rejoin_failures);
+        seed_rejoin_failures, seed_rejoin_backoff_ms);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1326,6 +1335,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (seed_rejoin_failures >= 0)
             fprintf(f, " seed_rejoin_failures=%lld",
                     (long long)seed_rejoin_failures);
+        if (seed_rejoin_backoff_ms >= 0)
+            fprintf(f, " seed_rejoin_backoff_ms=%lld",
+                    (long long)seed_rejoin_backoff_ms);
         fputc('\n', f);
         fclose(f);
     }

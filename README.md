@@ -84,8 +84,9 @@ building block, not a production service mesh.
   (the member's
   annotations, only when it carries at least one — self
   included, the one field self does carry), the `indirect_*` and
-  `relay_*` counts, `seed_rejoins` and (1.47.0) its
-  live `seed_rejoin_failures` streak — in
+  `relay_*` counts, `seed_rejoins`, (1.47.0) its
+  live `seed_rejoin_failures` streak and (1.48.0) its
+  live `seed_rejoin_backoff_ms` wait — in
   the same names and order the `EVENT` log freezes them in, each
   group only when it has something to report, never a fabricated
   zero, self carrying no counters. A watcher connecting mid-incident
@@ -625,6 +626,22 @@ building block, not a production service mesh.
   seeds carry neither field, never a fabricated zero;
   pre-1.47.0 persisted lines load with no streak. See
   "Per-seed seed-rejoin failures" below.
+- Seed-rejoin backoff on WATCH (1.48.0): the jittered delay
+  before the next re-JOIN now rides the watcher surfaces
+  too, parity with the per-seed breakdown (0.56.0) — live
+  as trailing `seed_rejoin_backoff_ms=<n>` right after
+  `seed_rejoin_failures` on a `WATCH` `SNAPSHOT` line for
+  a re-joined seed (0 while ALIVE, no wait pending), and
+  frozen at record time as the same trailing field after
+  `seed_rejoin_failures` on every `EVENT` line for such a
+  seed and in the persisted `<data-dir>/events` file, so a
+  replayed `JOINED` shows the wait the merge cancelled and
+  a `DEAD` shows the actual scheduled wait, not just the
+  streak behind it. Same gate as the count: self,
+  non-seeds and never-re-joined seeds carry none of the
+  three fields, never a fabricated zero; pre-1.48.0
+  persisted lines load with no backoff. See "Per-seed
+  seed-rejoin failures" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -2375,7 +2392,10 @@ counts (each group only when any of it is nonzero), and
 `seed_rejoins` (only for a seed this node has re-joined, read off
 the same metrics ledger as `seed_rejoins_by_seed`; since 1.47.0
 its live consecutive unanswered streak rides right after it as
-`seed_rejoin_failures`, 0 while the seed is ALIVE). Since 1.16.0
+`seed_rejoin_failures`, 0 while the seed is ALIVE, and since
+1.48.0 its live jittered wait before the next re-JOIN rides
+right after that as `seed_rejoin_backoff_ms`, also 0 while
+the seed is ALIVE). Since 1.16.0
 the RTT and detection-latency values ride too, in their
 EVENT-log positions: `rtt_mean_ms` after the probe counts,
 `rtt_hist=[a,b,c,d,e]` and `rtt_ms`/`rtt_max_ms` after the
@@ -4615,6 +4635,36 @@ persisted `JOINED`/`REVIVED` carrying the streak,
 snapshot back at 0 after the merge, self carrying
 neither).
 
+Since 1.48.0 the jittered delay before the next re-JOIN
+also rides the `WATCH` surfaces, parity with the per-seed
+backoff breakdown (0.56.0): live as trailing
+`seed_rejoin_backoff_ms=<n>` right after
+`seed_rejoin_failures` on the `SNAPSHOT` line of a
+re-joined seed — 0 while ALIVE, no wait pending, the
+scheduled delay while it is down — and frozen at record
+time as the same trailing field after
+`seed_rejoin_failures` on every `EVENT` line for such a
+seed and in the persisted `<data-dir>/events` file, read
+off the metrics ledger like the count and the streak, so
+it rides even after the seed was garbage-collected and
+later attempts cannot rewrite what an earlier event saw:
+a replayed `JOINED` shows the wait the merge cancelled,
+a `DEAD` for a seed that died again shows the actual
+scheduled wait, not just the streak behind it. Same gate
+as the count — self, a member that is not a re-joined
+seed, and a seed never re-joined carry none of the three
+fields, never a fabricated zero — and pre-1.48.0
+persisted lines load with no backoff, the `meta` value
+stopping before it like before the streak. Covered by
+unit tests in `tests/test_control.c` (canned seed
+snapshot at count 3 / streak 2 / backoff 20000, live
+`EVENT` line frozen at 15000, save/load round-trip at
+count 7 / streak 3 / backoff 20000, old-format absence)
+and integration in `tests/test_seed_rejoin_event_log.sh`
+(replayed and persisted `JOINED`/`REVIVED` carrying the
+backoff, snapshot back at 0 after the merge, self
+carrying none).
+
 ```sh
 ./pulse-ctl 127.0.0.1:18402 METRICS
 # ... seed_rejoin_backoff_ms_by_seed=127.0.0.1:17101=10000 seed_rejoin_failures_by_seed=127.0.0.1:17101=1 ...
@@ -6333,7 +6383,14 @@ the `EVENT` line and in the persisted file, under the
 same gate — 0 once the seed answered is a real reset
 streak, absence is never a fabricated zero — and the live
 streak rides the `SNAPSHOT` line in the same position;
-see "Per-seed seed-rejoin failures" above.
+see "Per-seed seed-rejoin failures" above. Since 1.48.0
+the jittered delay before the next re-JOIN freezes
+alongside it as trailing ` seed_rejoin_backoff_ms=<n>`
+after the streak, on the `EVENT` line and in the
+persisted file, under the same gate — 0 once the seed
+answered is no wait pending, absence is never a
+fabricated zero — and the live delay rides the
+`SNAPSHOT` line in the same position.
 
 Measured Dec 11, 2026, loopback on this machine, in
 `tests/test_seed_rejoin_event_log.sh`: a node whose seed was
@@ -7334,3 +7391,4 @@ Done in 0.50.0.
 - ~~Cluster seed-rejoin-failures histogram: the per-seed consecutive-failure streak behind the backoff was internal state visible only through the jittered delay it schedules, so the cluster shape (are the seeds missing together, or is one seed gone while the rest recovered) needed client-side bucketing of every per-seed entry, and the seed-rejoin-backoff histogram (1.44.0) had no attempts-side sibling to diff against without the jitter; current streaks across every non-self member (never-re-joined, non-seed and recovered-and-reset members counted at 0 since the streak is always a number, so seeds climbing right together are an outage deepening and one seed alone past 10 is a seed that is gone, SUSPECT/DEAD until GC, self excluded, a seed mid-streak GC'd or not yet joined contributing no sample so the summed streaks can sit below the per-seed entries', the streak exact policy state never jittered) now bucket raw on the schedule's own stages in attempts into <=0, (0,1], (1,2], (2,3], (3,10], >10 (bound in its own bucket, summing to members) as `metrics.seed_rejoin_failures_hist` in `JSON` (`_hist` key matching the backoff sibling), `SEEDREJOINFAILURESHIST` in `METRICS`, and cumulative `pulse_seed_rejoin_failures_hist` in `PROMETHEUS`, always present all-zero/0 when the table holds only self, a snapshot of the current streaks, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.45.0.~~ Done in 1.45.0.
 - ~~Per-seed seed-rejoin failures breakdown: the exact consecutive-failure streak behind each seed's jittered backoff delay was visible only bucketed cluster-wide in the failures histogram (1.45.0), which cannot name which seed is gone, and the per-seed surfaces carried count/last/backoff but not the streak itself; each re-joined seed's current streak now rides as `seed_rejoin_failures_by_seed=<id>=N,<id>=N` in `METRICS` (after the backoff delays, `-` when empty), `"seed_rejoin_failures":{"<id>":N}` in `JSON` (after `seed_rejoin_backoff_ms`, `{}` when empty, the plain name 1.45.0 left free), and labelled `pulse_seed_rejoin_failures{seed="<id>"}` gauge in `PROMETHEUS` (HELP/TYPE, no samples when empty), first-rejoin order, 0 while ALIVE (reset, entry intact), climbing per unanswered attempt, never-re-joined no entry; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.46.0.~~ Done in 1.46.0.
 - ~~Seed-rejoin failures on WATCH SNAPSHOT/EVENT: the per-seed consecutive unanswered streak rode METRICS/JSON/PROMETHEUS (1.46.0) but a watcher saw only the lifetime count (`seed_rejoins`, 1.14.0/1.15.0), so a replayed JOINED could not say what streak the merge reset and a snapshot could not name how deep into backoff a down seed already was; the streak now rides live as trailing `seed_rejoin_failures=<n>` after `seed_rejoins` on SNAPSHOT (0 while ALIVE) and frozen after `seed_rejoins` on EVENT lines and the persisted events file, same re-joined-seed gate, self/non-seed/never-re-joined absent, pre-1.47.0 lines load with none, meta stops before it; covered by unit tests in `tests/test_control.c` and integration in `tests/test_seed_rejoin_event_log.sh`; 1.47.0.~~ Done in 1.47.0.
+- ~~Seed-rejoin backoff on WATCH SNAPSHOT/EVENT: the per-seed jittered delay before the next re-JOIN rode METRICS/JSON/PROMETHEUS (0.56.0) but a watcher saw only the lifetime count (`seed_rejoins`, 1.14.0/1.15.0) and the streak behind the delay (`seed_rejoin_failures`, 1.47.0), so a replayed JOINED could not say what wait the merge cancelled and a snapshot could not name the actual scheduled wait for a down seed; the delay now rides live as trailing `seed_rejoin_backoff_ms=<n>` after `seed_rejoin_failures` on SNAPSHOT (0 while ALIVE) and frozen after `seed_rejoin_failures` on EVENT lines and the persisted events file, same re-joined-seed gate, self/non-seed/never-re-joined absent, pre-1.48.0 lines load with none, meta stops before it; covered by unit tests in `tests/test_control.c` and integration in `tests/test_seed_rejoin_event_log.sh`; 1.48.0.~~ Done in 1.48.0.
