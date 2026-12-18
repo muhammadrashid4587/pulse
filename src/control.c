@@ -715,8 +715,15 @@ static void format_snapshot_line(char *line, size_t cap,
     if (metrics) {
         const pulse_seed_rejoin_entry_t *e =
             metrics_seed_rejoin_entry(metrics, m->id);
+        /* Seed-rejoin failures (1.47.0): the live consecutive
+         * unanswered streak rides right after the count, under
+         * the same re-joined-seed gate — 0 while ALIVE is the
+         * real reset streak, never a fabricated zero. */
         if (e && e->count > 0)
-            APPEND_COUNTERS(" seed_rejoins=%lld", (long long)e->count);
+            APPEND_COUNTERS(" seed_rejoins=%lld"
+                            " seed_rejoin_failures=%lld",
+                            (long long)e->count,
+                            (long long)e->failures);
     }
 #undef APPEND_COUNTERS
     snprintf(line + used, cap - used, "\n");
@@ -6280,7 +6287,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * trailing " seed_rejoins=<n>" after the relay
              * counters when they are present, frozen at the
              * event; self and a member that is not a re-joined
-             * seed carry none, never a fabricated zero. */
+             * seed carry none, never a fabricated zero.
+             * Seed-rejoin failure streak (1.47.0): the same
+             * event carries the seed's consecutive unanswered
+             * streak as trailing " seed_rejoin_failures=<n>"
+             * after seed_rejoins, frozen at the event (0 once
+             * the seed answered); same gate and absence rule. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -6558,6 +6570,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " seed_rejoins=%lld",
                          (long long)ev.seed_rejoins);
+                used = strlen(line);
+            }
+            if (ev.seed_rejoin_failures >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " seed_rejoin_failures=%lld",
+                         (long long)ev.seed_rejoin_failures);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {

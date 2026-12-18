@@ -902,7 +902,12 @@
  *       traffic and before the metadata; 1.23.0 adds
  *       probe_rate_hist_list=[[age_ms,rate],...] (every
  *       sampled pair, oldest first, the probe_rate_hist gate)
- *       after the phi-history list and before the metadata,
+ *       after the phi-history list and before the metadata;
+ *       1.47.0 adds seed_rejoin_failures (the live consecutive
+ *       unanswered re-JOIN streak, 0 while ALIVE) right after
+ *       seed_rejoins, under the same re-joined-seed gate, and
+ *       the same field frozen on EVENT lines after
+ *       seed_rejoins,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
