@@ -2658,17 +2658,20 @@ int main(void) {
      * shape, time remaining until each pending seed's
      * next re-JOIN -- {} here, canned metrics all zero. */
     CHECK(strstr(reply, "\"seed_rejoin_next_due_in_ms\":{}") != NULL);
-    /* Per-member seed fields in JSON (1.55.0): with canned
-     * metrics all zero, every member object carries all six
-     * as null after "phi_threshold_effective" -- never a
-     * fabricated zero. */
+    /* Per-member seed fields in JSON (1.55.0, countdown
+     * 1.58.0): with canned metrics all zero, every member
+     * object carries all seven as null after
+     * "phi_threshold_effective" -- never a fabricated
+     * zero. */
     CHECK(strstr(reply,
                  "\"seed_rejoins\":null,"
                  "\"seed_rejoin_failures\":null,"
                  "\"seed_rejoin_backoff_ms\":null,"
                  "\"seed_last_rejoin_ms\":null,"
                  "\"seed_last_rejoin_age_ms\":null,"
-                 "\"seed_rejoin_next_due_ms\":null}") != NULL);
+                 "\"seed_rejoin_next_due_ms\":null,"
+                 "\"seed_rejoin_next_due_in_ms\":null}")
+          != NULL);
     /* Forwarded indirect probes (1.5.0): the metrics object
      * carries "indirect_forwarded" right after
      * "indirect_dropped" — both 0 here, since the canned
@@ -4548,8 +4551,13 @@ int main(void) {
                            " seed_last_rejoin_age_ms=")
                != NULL);
         /* Next-due (1.54.0) right after the age: canned
-         * last attempt 1700000100000 plus the 20000 wait. */
-        CHECK(strstr(wbuf, " seed_rejoin_next_due_ms=1700000120000\n")
+         * last attempt 1700000100000 plus the 20000 wait,
+         * then the live countdown (1.58.0) after it: the
+         * canned deadline is in 2023, long past, so the
+         * pending retry's countdown clamps to exactly 0
+         * -- due now, not absent. */
+        CHECK(strstr(wbuf, " seed_rejoin_next_due_ms=1700000120000"
+                           " seed_rejoin_next_due_in_ms=0\n")
                != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17903 2 ALIVE ") != NULL);
         /* No phi history, so no phi= despite phi mode on; its
@@ -4570,16 +4578,18 @@ int main(void) {
               != NULL);
         /* Seed-rejoin failures (1.47.0), backoff (1.48.0),
          * last-rejoin time (1.49.0), last-rejoin age
-         * (1.52.0) and next-due time (1.54.0): exactly one
-         * snapshot line (the re-joined seed peer) carries
-         * the streak, the wait, the time, the live age and
-         * the due time, right after its count; self, the
+         * (1.52.0), next-due time (1.54.0) and countdown
+         * (1.58.0): exactly one snapshot line (the
+         * re-joined seed peer) carries the streak, the
+         * wait, the time, the live age, the due time and
+         * the countdown, right after its count; self, the
          * peer-file peer and the DEAD peer carry none of
-         * the six fields. The canned timestamp is in 2023,
-         * so the live age is large and positive, never a
-         * fabricated zero. */
+         * the seven fields. The canned timestamp is in
+         * 2023, so the live age is large and positive,
+         * never a fabricated zero. */
         {
-            int nfail = 0, nback = 0, nlast = 0, nage = 0, ndue = 0;
+            int nfail = 0, nback = 0, nlast = 0, nage = 0, ndue = 0,
+                nuntil = 0;
             const char *scan = wbuf;
             while ((scan = strstr(scan,
                                   " seed_rejoin_failures=")) != NULL) {
@@ -4612,11 +4622,19 @@ int main(void) {
                 ndue++;
                 scan++;
             }
+            scan = wbuf;
+            while ((scan = strstr(scan,
+                                  " seed_rejoin_next_due_in_ms="))
+                   != NULL) {
+                nuntil++;
+                scan++;
+            }
             CHECK(nfail == 1);
             CHECK(nback == 1);
             CHECK(nlast == 1);
             CHECK(nage == 1);
             CHECK(ndue == 1);
+            CHECK(nuntil == 1);
             {
                 const char *age_at =
                     strstr(wbuf, " seed_last_rejoin_age_ms=");
@@ -4640,12 +4658,14 @@ int main(void) {
             CHECK(nmeta == 2);
             CHECK(strstr(wbuf, " meta=role=api\n") != NULL);
         }
-        /* Per-member seed fields in JSON (1.55.0): mode 2's
-         * canned re-joined seed (17901) carries numbers on
-         * its member object -- count 3, streak 2, wait
-         * 20000, last attempt, a large live age, due
-         * 1700000120000 -- and the other three members
-         * (self, peer-file, DEAD) carry all six as null. */
+        /* Per-member seed fields in JSON (1.55.0, countdown
+         * 1.58.0): mode 2's canned re-joined seed (17901)
+         * carries numbers on its member object -- count 3,
+         * streak 2, wait 20000, last attempt, a large live
+         * age, due 1700000120000 and a countdown clamped
+         * to 0, the canned deadline long past -- and the
+         * other three members (self, peer-file, DEAD)
+         * carry all seven as null. */
         CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
         {
             const char *seed_at = strstr(reply,
@@ -4664,7 +4684,9 @@ int main(void) {
                       seed_age > 0);
                 CHECK(strstr(seed_at,
                     ",\"seed_rejoin_next_due_ms\":"
-                    "1700000120000}") != NULL);
+                    "1700000120000,"
+                    "\"seed_rejoin_next_due_in_ms\":0}")
+                      != NULL);
             }
             int nnull = 0;
             const char *scan = reply;

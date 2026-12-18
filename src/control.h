@@ -839,17 +839,22 @@
  *       always, whether or not --phi-accrual is on, so a JSON
  *       consumer can judge a rising per-member "phi" against
  *       the threshold that actually fires the suspicion. Each member
- *       also carries the seed-rejoin fields (1.55.0) after
- *       "phi_threshold_effective" -- "seed_rejoins",
- *       "seed_rejoin_failures", "seed_rejoin_backoff_ms",
- *       "seed_last_rejoin_ms", "seed_last_rejoin_age_ms" and
- *       "seed_rejoin_next_due_ms", the WATCH SNAPSHOT values on
- *       the member object itself, so no join against the metrics
- *       object's per-seed maps is needed; all six are null for
- *       self, a non-seed and a seed never re-joined, numbers
- *       for a re-joined seed still in the table (streak, wait
- *       and due 0 while ALIVE, timestamp kept, age ageing), and
- *       a GC'd seed rides only in the per-seed maps.
+ *       also carries the seed-rejoin fields (1.55.0,
+ *       countdown 1.58.0) after "phi_threshold_effective" --
+ *       "seed_rejoins", "seed_rejoin_failures",
+ *       "seed_rejoin_backoff_ms", "seed_last_rejoin_ms",
+ *       "seed_last_rejoin_age_ms", "seed_rejoin_next_due_ms"
+ *       and "seed_rejoin_next_due_in_ms", the WATCH SNAPSHOT
+ *       values on the member object itself, so no join
+ *       against the metrics object's per-seed maps is
+ *       needed; all seven are null for self, a non-seed and
+ *       a seed never re-joined, numbers for a re-joined seed
+ *       still in the table (streak, wait and due 0 while
+ *       ALIVE, timestamp kept, age ageing), except the
+ *       countdown, which is a number only while a retry is
+ *       pending (due minus now, clamped to 0 past the
+ *       deadline) and null once healed, and a GC'd seed
+ *       rides only in the per-seed maps.
  *   PROMETHEUS
  *       The same values METRICS and JSON report, as Prometheus text
  *       exposition format, then END. Each metric family carries a
@@ -1066,7 +1071,14 @@
  *       is due, 0 while ALIVE with no retry pending)
  *       right after seed_last_rejoin_age_ms, under the
  *       same gate, and the same field frozen on EVENT
- *       lines after seed_last_rejoin_age_ms,
+ *       lines after seed_last_rejoin_age_ms; 1.58.0 adds
+ *       seed_rejoin_next_due_in_ms (the live countdown
+ *       to that due time, clamped to 0 past the
+ *       deadline) right after seed_rejoin_next_due_ms
+ *       on SNAPSHOT only, and only while a retry is
+ *       pending -- a recovered seed carries no countdown
+ *       rather than a due-now 0, and EVENT lines do not
+ *       freeze it yet,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated

@@ -727,7 +727,8 @@ static void format_snapshot_line(char *line, size_t cap,
             metrics_seed_rejoin_entry(metrics, m->id);
         /* Seed-rejoin failures (1.47.0), backoff (1.48.0),
          * last-rejoin time (1.49.0), last-rejoin age
-         * (1.52.0) and next-due time (1.54.0): the live
+         * (1.52.0), next-due time (1.54.0) and next-due-in
+         * countdown (1.58.0): the live
          * consecutive unanswered streak, the jittered
          * delay before the next re-JOIN, the wall-clock
          * unix-ms time of the most recent re-JOIN, its age
@@ -740,9 +741,18 @@ static void format_snapshot_line(char *line, size_t cap,
          * a fabricated zero; a future timestamp after a
          * wall-clock step back clamps to age 0, like the
          * per-seed age breakdown (1.51.0), and the due time
-         * is the per-seed derivation (1.53.0). */
+         * is the per-seed derivation (1.53.0). The
+         * countdown after the due time is the one field
+         * with a narrower gate: only while a retry is
+         * pending, clamped to 0 past the deadline, so a
+         * recovered seed carries no countdown instead of
+         * a 0 claiming a retry is due now -- the per-seed
+         * breakdown's exclusion rule (1.57.0), live here
+         * so a watcher reads "fires in N ms" without
+         * counting the due time down itself. */
         if (e && e->count > 0) {
-            int64_t age = wall_now_unix_ms() -
+            int64_t now_unix_ms = wall_now_unix_ms();
+            int64_t age = now_unix_ms -
                           e->last_rejoin_unix_ms;
             if (age < 0) age = 0;
             APPEND_COUNTERS(" seed_rejoins=%lld"
@@ -758,6 +768,12 @@ static void format_snapshot_line(char *line, size_t cap,
                             (long long)age,
                             (long long)
                                 metrics_seed_rejoin_next_due_ms(e));
+            int64_t until = metrics_seed_rejoin_next_due_in_ms(
+                e, now_unix_ms);
+            if (until >= 0)
+                APPEND_COUNTERS(
+                    " seed_rejoin_next_due_in_ms=%lld",
+                    (long long)until);
         }
     }
 #undef APPEND_COUNTERS
@@ -2478,28 +2494,36 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         } else {
             snprintf(effthreshbuf, sizeof effthreshbuf, "null");
         }
-        /* Per-member seed-rejoin fields in JSON (1.55.0): the
-         * six values WATCH SNAPSHOT carries trailing for a
-         * re-joined seed (count, failure streak, scheduled
-         * wait, last attempt, its live age, next due) ride
+        /* Per-member seed-rejoin fields in JSON (1.55.0,
+         * countdown 1.58.0): the six values WATCH SNAPSHOT
+         * carries trailing for a re-joined seed (count,
+         * failure streak, scheduled wait, last attempt,
+         * its live age, next due) plus the live countdown
+         * to that due time ride
          * on the member object itself, after
          * "phi_threshold_effective", so a JSON consumer
          * reads a seed's retry state beside its state/RTT
          * without joining the metrics object's per-seed
          * maps by id. Same re-joined-seed gate, JSON style:
-         * all six are null for self, a non-seed, and a seed
-         * never re-joined -- never a fabricated zero --
-         * while a healed seed keeps numbers (streak, wait
-         * and due reset to 0, timestamp kept, age ageing).
-         * A GC'd seed has no member object, so it rides
-         * only in the per-seed maps, which keep every
-         * re-joined seed. Future timestamp clamps age 0. */
-        char seedbuf[6][32];
+         * all seven are null for self, a non-seed, and a
+         * seed never re-joined -- never a fabricated zero
+         * -- while a healed seed keeps numbers for the
+         * first six (streak, wait and due reset to 0,
+         * timestamp kept, age ageing) and a null countdown,
+         * since no retry is pending and 0 would claim one
+         * is due now (the 1.57.0 exclusion rule); a pending
+         * seed's countdown is due minus now, clamped to 0
+         * past the deadline. A GC'd seed has no member
+         * object, so it rides only in the per-seed maps,
+         * which keep every re-joined seed. Future
+         * timestamp clamps age 0. */
+        char seedbuf[7][32];
         {
             const pulse_seed_rejoin_entry_t *e =
                 metrics_seed_rejoin_entry(&m, mem->id);
             if (e && e->count > 0) {
-                int64_t seed_age = wall_now_unix_ms() -
+                int64_t seed_now = wall_now_unix_ms();
+                int64_t seed_age = seed_now -
                                    e->last_rejoin_unix_ms;
                 if (seed_age < 0) seed_age = 0;
                 snprintf(seedbuf[0], sizeof seedbuf[0], "%lld",
@@ -2515,8 +2539,17 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                 snprintf(seedbuf[5], sizeof seedbuf[5], "%lld",
                          (long long)
                              metrics_seed_rejoin_next_due_ms(e));
+                int64_t seed_until =
+                    metrics_seed_rejoin_next_due_in_ms(e,
+                                                       seed_now);
+                if (seed_until >= 0)
+                    snprintf(seedbuf[6], sizeof seedbuf[6],
+                             "%lld", (long long)seed_until);
+                else
+                    snprintf(seedbuf[6], sizeof seedbuf[6],
+                             "null");
             } else {
-                for (int k = 0; k < 6; k++)
+                for (int k = 0; k < 7; k++)
                     snprintf(seedbuf[k], sizeof seedbuf[k],
                              "null");
             }
@@ -2555,7 +2588,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"seed_rejoin_backoff_ms\":%s,"
                      "\"seed_last_rejoin_ms\":%s,"
                      "\"seed_last_rejoin_age_ms\":%s,"
-                     "\"seed_rejoin_next_due_ms\":%s}",
+                     "\"seed_rejoin_next_due_ms\":%s,"
+                     "\"seed_rejoin_next_due_in_ms\":%s}",
                      i == 0 ? "" : ",", mem->id, mem->incarnation,
                      member_state_name(mem->state), phibuf, histbuf, phibucketsbuf,
                      metajson,
@@ -2608,7 +2642,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)mem->refute_samples, refhistbuf,
                      effthreshbuf, seedbuf[0], seedbuf[1],
                      seedbuf[2], seedbuf[3], seedbuf[4],
-                     seedbuf[5]);
+                     seedbuf[5], seedbuf[6]);
         if (w < 0 || (size_t)w >= sizeof buf - used) return;
         used += (size_t)w;
     }
