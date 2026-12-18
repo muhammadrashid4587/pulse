@@ -1158,7 +1158,9 @@
  *       The connection
  *       stays open until the client closes it (or falls too far
  *       behind: the event log is a bounded ring, so a slow consumer
- *       gets "ERR gap: events lost, reconnect" and must re-read the
+ *       gets "ERR gap: events lost, reconnect
+ *       seed_rejoin_pending=N" (pending count 1.65.0, read fresh)
+ *       and must re-read the
  *       snapshot). Sequence numbers
  *       are 1-based and monotonic for the node's life; a jump in
  *       them means events were missed. The snapshot is taken after
@@ -1315,10 +1317,15 @@
  *       the ring still holds, in order; when the ring has
  *       scrolled past the resume point the same gap signal
  *       covers it — the stream ends with "ERR gap: events lost,
- *       reconnect" and the lost events count as dropped. Both
- *       commands are idempotent (pausing an already-paused
- *       stream answers "OK paused <session>" again) and answer
- *       "OK paused <session>" / "OK resumed <session>"; a
+ *       reconnect seed_rejoin_pending=N" (pending count 1.65.0,
+ *       read fresh — the GAP-line count, 1.64.0, on the final
+ *       line before reconnect) and the lost events count as
+ *       dropped. Both commands are idempotent (pausing an
+ *       already-paused stream answers OK again) and answer
+ *       "OK paused <session> seed_rejoin_pending=N" /
+ *       "OK resumed <session> seed_rejoin_pending=N" (pending
+ *       count 1.65.0, read fresh at reply time, always present,
+ *       0 a real nothing-pending reading); a
  *       session that is not a live stream answers "ERR unknown
  *       watch session <n>", a session that is not a number
  *       answers "ERR invalid watch session <arg>", and a missing

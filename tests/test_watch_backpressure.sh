@@ -10,14 +10,14 @@
 #     "paused":0 with an empty streams array.
 #  2. One WATCH opens on node 1 (session 1). METRICS reports
 #     watch_paused=0 and JSON shows session 1 with "paused":false.
-#  3. WATCH PAUSE 1 answers OK paused 1 (twice: pausing an
+#  3. WATCH PAUSE 1 answers OK paused 1 seed_rejoin_pending=0 (1.65.0; twice: pausing an
 #     already-paused stream answers OK again). METRICS reports
 #     watch_paused=1 and JSON shows session 1 with "paused":true.
 #     Node 2 is killed: its graceful leave marks it DEAD on node 1
 #     (STATUS shows alive=1 dead=1), but no DEAD event reaches the
 #     paused stream — the watcher output holds no EVENT line for
 #     node 2 after the pause.
-#  4. WATCH RESUME 1 answers OK resumed 1, and the held DEAD event
+#  4. WATCH RESUME 1 answers OK resumed 1 seed_rejoin_pending=0, and the held DEAD event
 #     arrives on the stream, replayed from the ring. METRICS
 #     reports watch_paused=0 again. Resuming a running stream
 #     answers OK again.
@@ -28,7 +28,8 @@
 #     force-left (DROPPED), restarts again (JOINED), and is killed
 #     again (DEAD) — five events against a ring that holds four,
 #     so the first of them has scrolled out. On resume the stream
-#     ends with ERR gap: events lost, reconnect, and METRICS
+#     ends with ERR gap: events lost, reconnect
+#     seed_rejoin_pending=0 (1.65.0), and METRICS
 #     reports watch_dropped>=1: the ring's gap signal covers the
 #     events missed while paused. The stream is closed, so
 #     subscribers falls to 0 while sessions stays at 1.
@@ -164,13 +165,13 @@ fi
 # paused. Node 2 is killed — node 1 marks it DEAD, confirmed via
 # STATUS so the absence on the watcher is meaningful — but no
 # DEAD event reaches the paused stream.
-if [ "$(ctl 18891 WATCH PAUSE 1)" = "OK paused 1" ]; then
-    note ok "WATCH PAUSE 1 answers OK paused 1"
+if [ "$(ctl 18891 WATCH PAUSE 1)" = "OK paused 1 seed_rejoin_pending=0" ]; then
+    note ok "WATCH PAUSE 1 answers OK paused 1 seed_rejoin_pending=0"
 else
-    note fail "WATCH PAUSE 1 answers OK paused 1"
+    note fail "WATCH PAUSE 1 answers OK paused 1 seed_rejoin_pending=0"
     ctl 18891 WATCH PAUSE 1
 fi
-if [ "$(ctl 18891 WATCH PAUSE 1)" = "OK paused 1" ]; then
+if [ "$(ctl 18891 WATCH PAUSE 1)" = "OK paused 1 seed_rejoin_pending=0" ]; then
     note ok "pausing an already-paused stream answers OK again"
 else
     note fail "pausing an already-paused stream answers OK again"
@@ -204,10 +205,10 @@ fi
 # 4. Resume it: the held DEAD event arrives, replayed from the
 # ring, and the stream is unpaused. Resuming a running stream
 # answers OK again.
-if [ "$(ctl 18891 WATCH RESUME 1)" = "OK resumed 1" ]; then
-    note ok "WATCH RESUME 1 answers OK resumed 1"
+if [ "$(ctl 18891 WATCH RESUME 1)" = "OK resumed 1 seed_rejoin_pending=0" ]; then
+    note ok "WATCH RESUME 1 answers OK resumed 1 seed_rejoin_pending=0"
 else
-    note fail "WATCH RESUME 1 answers OK resumed 1"
+    note fail "WATCH RESUME 1 answers OK resumed 1 seed_rejoin_pending=0"
     ctl 18891 WATCH RESUME 1
 fi
 if wait_for "$TMP/watch1.out" "EVENT.*DEAD 127.0.0.1:17892" 10; then
@@ -222,7 +223,7 @@ else
     note fail "METRICS reports 0 paused streams after the resume"
     ctl 18891 METRICS
 fi
-if [ "$(ctl 18891 WATCH RESUME 1)" = "OK resumed 1" ]; then
+if [ "$(ctl 18891 WATCH RESUME 1)" = "OK resumed 1 seed_rejoin_pending=0" ]; then
     note ok "resuming a running stream answers OK again"
 else
     note fail "resuming a running stream answers OK again"
@@ -296,15 +297,15 @@ if ! wait_status "alive=1 suspect=0 dead=1 total=2" 10; then
     note fail "node 2 killed a third time (DEAD)"
     ctl 18891 STATUS
 fi
-if [ "$(ctl 18891 WATCH RESUME 1)" = "OK resumed 1" ]; then
-    note ok "WATCH RESUME 1 answers OK resumed 1 after the churn"
+if [ "$(ctl 18891 WATCH RESUME 1)" = "OK resumed 1 seed_rejoin_pending=0" ]; then
+    note ok "WATCH RESUME 1 answers OK resumed 1 seed_rejoin_pending=0 after the churn"
 else
-    note fail "WATCH RESUME 1 answers OK resumed 1 after the churn"
+    note fail "WATCH RESUME 1 answers OK resumed 1 seed_rejoin_pending=0 after the churn"
 fi
-if wait_for "$TMP/watch1.out" "ERR gap: events lost, reconnect" 10; then
-    note ok "resumed WATCH ends with ERR gap: the ring scrolled past the resume point"
+if wait_for "$TMP/watch1.out" "^ERR gap: events lost, reconnect seed_rejoin_pending=0$" 10; then
+    note ok "resumed WATCH ends with ERR gap trailing seed_rejoin_pending=0 (1.65.0): the ring scrolled past the resume point"
 else
-    note fail "resumed WATCH ends with ERR gap: the ring scrolled past the resume point"
+    note fail "resumed WATCH ends with ERR gap trailing seed_rejoin_pending=0 (1.65.0): the ring scrolled past the resume point"
     cat "$TMP/watch1.out" 2>/dev/null
 fi
 if wait_metrics "watch_dropped=[1-9][0-9]*" 10; then

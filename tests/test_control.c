@@ -5268,12 +5268,21 @@ int main(void) {
         CHECK(strncmp(wpbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(metrics_wait_contains(
             18991, "watch_subscribers=1 watch_sessions=14", 5000));
+        /* Pending seed retries on the OK paused/resumed replies
+         * (1.65.0): canned metrics mode 2 has one seed backing
+         * off, so every pause/resume reply below (idempotent
+         * ones included) trails seed_rejoin_pending=1, read
+         * fresh at reply time. Mode 2 is set only around each
+         * pause/resume command, so the METRICS/JSON waits
+         * between them keep reading the mode-0 ledger. */
         /* Pause it: the one-shot command answers OK, and the
          * paused state shows in METRICS and in the per-stream
          * JSON entry. */
+        g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH PAUSE 14\n", reply,
                        sizeof reply) > 0);
-        CHECK(strcmp(reply, "OK paused 14\n") == 0);
+        CHECK(strcmp(reply, "OK paused 14 seed_rejoin_pending=1\n") == 0);
+        g_metrics_mode = 0;
         CHECK(metrics_wait_contains(18991, "watch_paused=1", 5000));
         CHECK(json_wait_contains(
             18991,
@@ -5281,9 +5290,11 @@ int main(void) {
             "\"dropped\":0,\"paused\":true",
             5000));
         /* Pausing again is idempotent: OK again, still paused. */
+        g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH PAUSE 14\n", reply,
                        sizeof reply) > 0);
-        CHECK(strcmp(reply, "OK paused 14\n") == 0);
+        CHECK(strcmp(reply, "OK paused 14 seed_rejoin_pending=1\n") == 0);
+        g_metrics_mode = 0;
         /* An event recorded while paused never reaches the
          * stream: a 1.5 s read for it times out, and the buffer
          * holds no EVENT line past the snapshot. The read
@@ -5297,9 +5308,11 @@ int main(void) {
         CHECK(strstr(wpbuf, "EVENT 146 ") == NULL);
         /* Resume it: the held event arrives, replayed from the
          * ring, and the stream is unpaused. */
+        g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH RESUME 14\n", reply,
                        sizeof reply) > 0);
-        CHECK(strcmp(reply, "OK resumed 14\n") == 0);
+        CHECK(strcmp(reply, "OK resumed 14 seed_rejoin_pending=1\n") == 0);
+        g_metrics_mode = 0;
         CHECK(watch_read_until(wpfd, wpbuf, sizeof wpbuf, &wplen,
                                "EVENT 146 JOINED 127.0.0.1:17901 1 1700000500\n",
                                3000));
@@ -5310,9 +5323,11 @@ int main(void) {
             "\"dropped\":0,\"paused\":false",
             5000));
         /* Resuming a running stream is idempotent too. */
+        g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH RESUME 14\n", reply,
                        sizeof reply) > 0);
-        CHECK(strcmp(reply, "OK resumed 14\n") == 0);
+        CHECK(strcmp(reply, "OK resumed 14 seed_rejoin_pending=1\n") == 0);
+        g_metrics_mode = 0;
         close(wpfd);
         CHECK(metrics_wait_contains(
             18991, "watch_subscribers=0 watch_sessions=14", 5000));

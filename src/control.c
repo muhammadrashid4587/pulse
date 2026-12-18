@@ -6245,6 +6245,21 @@ static int watch_filter_match_member(const watch_filter_t *f,
     return 1;
 }
 
+/* Pending seed retries on WATCH stream-control lines: the
+ * count the header trails at connect time (1.62.0), read fresh
+ * from the metrics ledger when a control line fires, so a
+ * watcher learns a seed became unreachable -- or healed --
+ * without reconnecting or polling STATUS. Same gate and
+ * reading as 1.59.0 (GC'd seeds included, healed and
+ * never-re-joined not counting, 0 always present); no metrics
+ * hook reads as the real nothing-pending 0, like the header. */
+static int watch_seed_rejoin_pending(const control_hooks_t *hooks) {
+    if (!hooks || !hooks->metrics) return 0;
+    pulse_metrics_t m;
+    hooks->metrics(hooks->ctx, &m);
+    return metrics_seed_rejoin_pending_count(&m);
+}
+
 /* WATCH PAUSE / WATCH RESUME (0.37.0): one-shot commands on a
  * separate connection that pause or resume an existing WATCH
  * stream by its session number (the number JSON reports per
@@ -6260,8 +6275,16 @@ static int watch_filter_match_member(const watch_filter_t *f,
  * not a live stream — never existed, or already closed — answers
  * ERR unknown watch session; a session that is not a number, or
  * 0 (sessions start at 1), answers ERR invalid watch session;
- * a missing session answers ERR usage. */
-static void handle_watch_pause(int fd, const char *arg) {
+ * a missing session answers ERR usage. Pending seed retries on
+ * the OK replies (1.65.0): "OK paused <session>
+ * seed_rejoin_pending=<n>" / "OK resumed <session>
+ * seed_rejoin_pending=<n>", read fresh at reply time -- the
+ * operator pausing or resuming a stream mid-incident is on a
+ * separate connection and may have no live heartbeat/GAP line
+ * in front of them, so the reply itself says whether any seed
+ * is still unreachable. Session field keeps its position. */
+static void handle_watch_pause(int fd, const control_hooks_t *hooks,
+                               const char *arg) {
     int pause = strncmp(arg, "PAUSE", 5) == 0;
     const char *rest = arg + (pause ? 5 : 6);
     while (*rest == ' ' || *rest == '\t') rest++;
@@ -6302,9 +6325,11 @@ static void handle_watch_pause(int fd, const char *arg) {
         send_all(fd, line);
         return;
     }
-    char line[64];
-    snprintf(line, sizeof line, "OK %s %llu\n",
-             pause ? "paused" : "resumed", v);
+    char line[96];
+    snprintf(line, sizeof line,
+             "OK %s %llu seed_rejoin_pending=%d\n",
+             pause ? "paused" : "resumed", v,
+             watch_seed_rejoin_pending(hooks));
     send_all(fd, line);
 }
 
@@ -6319,21 +6344,9 @@ static void handle_watch_pause(int fd, const char *arg) {
  * sends, so a paused consumer sees no EVENT lines at all.
  * Returns 0 when the stream resumed (or was never paused), -1
  * when the client went away or a heartbeat send failed. */
-/* Pending seed retries on the WATCH heartbeat (1.63.0): the
- * count the header trails at connect time (1.62.0), read fresh
- * from the metrics ledger at heartbeat time, so a watcher on a
- * quiet (or paused) stream learns a seed became unreachable --
- * or healed -- without reconnecting or polling STATUS. Same
- * gate and reading as 1.59.0 (GC'd seeds included, healed and
- * never-re-joined not counting, 0 always present); no metrics
- * hook reads as the real nothing-pending 0, like the header. */
-static int watch_seed_rejoin_pending(const control_hooks_t *hooks) {
-    if (!hooks || !hooks->metrics) return 0;
-    pulse_metrics_t m;
-    hooks->metrics(hooks->ctx, &m);
-    return metrics_seed_rejoin_pending_count(&m);
-}
-
+/* Pending seed retries on the WATCH heartbeat (1.63.0):
+ * format_watch_heartbeat trails the fresh count (helper above)
+ * on the idle line, paused streams included. */
 static void format_watch_heartbeat(char *line, size_t cap,
                                    const control_hooks_t *hooks) {
     snprintf(line, cap, "HEARTBEAT %lld seed_rejoin_pending=%d\n",
@@ -6361,6 +6374,23 @@ static void format_watch_gap(char *line, size_t cap,
              "GAP %llu %llu seed_rejoin_pending=%d\n",
              (unsigned long long)requested,
              (unsigned long long)oldest,
+             watch_seed_rejoin_pending(hooks));
+}
+
+/* Pending seed retries on the ERR gap line (1.65.0): the GAP
+ * line (1.64.0) covers a resume point evicted before the stream
+ * starts; a stream dropped mid-flight (or on resume past the
+ * ring) ends with ERR gap instead, and that final line is the
+ * last thing the consumer reads before reconnecting -- it now
+ * trails the same fresh count: "ERR gap: events lost, reconnect
+ * seed_rejoin_pending=<n>". The existing text keeps its prefix,
+ * so a parser matching it is unaffected. Both ERR gap sites
+ * share this formatter. */
+static void format_watch_err_gap(char *line, size_t cap,
+                                 const control_hooks_t *hooks) {
+    snprintf(line, cap,
+             "ERR gap: events lost, reconnect"
+             " seed_rejoin_pending=%d\n",
              watch_seed_rejoin_pending(hooks));
 }
 
@@ -6491,7 +6521,8 @@ static int watch_wait_paused(int fd, const control_hooks_t *hooks,
  * replaying what the ring still holds, in order, exactly as a
  * live stream does. When the ring has scrolled past the resume
  * point the same gap signal covers it: the stream ends with
- * "ERR gap: events lost, reconnect" and the lost events count as
+ * "ERR gap: events lost, reconnect seed_rejoin_pending=<n>"
+ * (pending count 1.65.0, read fresh) and the lost events count as
  * dropped, as with any mid-stream gap. A paused stream still
  * sends its HEARTBEAT when 5 s pass with nothing sent — the
  * stream is alive, it is just not consuming — and a paused stream
@@ -7270,7 +7301,8 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
             if (first_wait && filter.have_from) {
                 uint64_t new_oldest = watch_oldest_seq(hooks->ctx);
                 if (new_oldest == 0) {
-                    send_all(fd, "ERR gap: events lost, reconnect\n");
+                    format_watch_err_gap(line, sizeof line, hooks);
+                    send_all(fd, line);
                     break;
                 }
                 format_watch_gap(line, sizeof line, start,
@@ -7296,7 +7328,8 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                     watch_stream_add(slot, 0, 0,
                                      oldest_now - (seq + 1));
             }
-            send_all(fd, "ERR gap: events lost, reconnect\n");
+            format_watch_err_gap(line, sizeof line, hooks);
+            send_all(fd, line);
             break;
         } else {
             /* Timed out with nothing new: check the client is
@@ -7470,7 +7503,7 @@ static int handle_connection(int fd, const control_hooks_t *hooks) {
                     strncmp(arg, "PAUSE ", 6) == 0 ||
                     strcmp(arg, "RESUME") == 0 ||
                     strncmp(arg, "RESUME ", 7) == 0)) {
-            handle_watch_pause(fd, arg);
+            handle_watch_pause(fd, hooks, arg);
         } else {
             return start_watch(fd, hooks, arg);
         }
