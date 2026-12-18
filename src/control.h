@@ -999,7 +999,12 @@
  *       recent re-JOIN, kept ageing while ALIVE) right
  *       after seed_last_rejoin_ms, under the same gate,
  *       and the same field frozen on EVENT lines after
- *       seed_last_rejoin_ms,
+ *       seed_last_rejoin_ms; 1.54.0 adds
+ *       seed_rejoin_next_due_ms (when the next re-JOIN
+ *       is due, 0 while ALIVE with no retry pending)
+ *       right after seed_last_rejoin_age_ms, under the
+ *       same gate, and the same field frozen on EVENT
+ *       lines after seed_last_rejoin_age_ms,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated

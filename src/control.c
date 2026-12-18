@@ -726,18 +726,21 @@ static void format_snapshot_line(char *line, size_t cap,
         const pulse_seed_rejoin_entry_t *e =
             metrics_seed_rejoin_entry(metrics, m->id);
         /* Seed-rejoin failures (1.47.0), backoff (1.48.0),
-         * last-rejoin time (1.49.0) and last-rejoin age
-         * (1.52.0): the live consecutive unanswered streak,
-         * the jittered delay before the next re-JOIN, the
-         * wall-clock unix-ms time of the most recent re-JOIN
-         * and its age against wall-clock now ride right
-         * after the count, under the same re-joined-seed
-         * gate — 0 while ALIVE is the real reset streak and
-         * cancelled wait, the last-rejoin time stays the
-         * time of that last attempt and its age keeps
-         * ageing, never a fabricated zero; a future
-         * timestamp after a wall-clock step back clamps to
-         * age 0, like the per-seed age breakdown (1.51.0). */
+         * last-rejoin time (1.49.0), last-rejoin age
+         * (1.52.0) and next-due time (1.54.0): the live
+         * consecutive unanswered streak, the jittered
+         * delay before the next re-JOIN, the wall-clock
+         * unix-ms time of the most recent re-JOIN, its age
+         * against wall-clock now and when the next re-JOIN
+         * is due ride right after the count, under the
+         * same re-joined-seed gate — 0 while ALIVE is the
+         * real reset streak, cancelled wait and no retry
+         * pending, the last-rejoin time stays the time of
+         * that last attempt and its age keeps ageing, never
+         * a fabricated zero; a future timestamp after a
+         * wall-clock step back clamps to age 0, like the
+         * per-seed age breakdown (1.51.0), and the due time
+         * is the per-seed derivation (1.53.0). */
         if (e && e->count > 0) {
             int64_t age = wall_now_unix_ms() -
                           e->last_rejoin_unix_ms;
@@ -746,12 +749,15 @@ static void format_snapshot_line(char *line, size_t cap,
                             " seed_rejoin_failures=%lld"
                             " seed_rejoin_backoff_ms=%lld"
                             " seed_last_rejoin_ms=%lld"
-                            " seed_last_rejoin_age_ms=%lld",
+                            " seed_last_rejoin_age_ms=%lld"
+                            " seed_rejoin_next_due_ms=%lld",
                             (long long)e->count,
                             (long long)e->failures,
                             (long long)e->next_delay_ms,
                             (long long)e->last_rejoin_unix_ms,
-                            (long long)age);
+                            (long long)age,
+                            (long long)
+                                metrics_seed_rejoin_next_due_ms(e));
         }
     }
 #undef APPEND_COUNTERS
@@ -6562,7 +6568,13 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * seed_last_rejoin_ms, frozen at the event (kept
              * ageing across later events, not reset, once
              * the seed answered); same gate and absence
-             * rule. */
+             * rule. Seed-rejoin next-due time (1.54.0): the
+             * same event carries when the next re-JOIN was
+             * due as trailing
+             * " seed_rejoin_next_due_ms=<n>" after
+             * seed_last_rejoin_age_ms, frozen at the event
+             * (0 once the seed answered, no retry pending);
+             * same gate and absence rule. */
             size_t used = (size_t)snprintf(
                 line, sizeof line, "EVENT %llu %s %s %u %lld",
                 (unsigned long long)ev.seq,
@@ -6864,6 +6876,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " seed_last_rejoin_age_ms=%lld",
                          (long long)ev.seed_last_rejoin_age_ms);
+                used = strlen(line);
+            }
+            if (ev.seed_rejoin_next_due_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " seed_rejoin_next_due_ms=%lld",
+                         (long long)ev.seed_rejoin_next_due_ms);
                 used = strlen(line);
             }
             if (used < sizeof line - 1) {
