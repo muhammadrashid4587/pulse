@@ -1282,8 +1282,12 @@
  *       requested event has been evicted from the event ring
  *       (whose capacity is --event-log-cap, 128 by default)
  *       — replays from the oldest buffered event instead, after
- *       a "GAP <requested> <oldest>" line that says how much was
- *       lost. FROM composes with the type/id filters, in any
+ *       a "GAP <requested> <oldest> seed_rejoin_pending=N" line
+ *       (pending count 1.64.0: seeds with a re-JOIN retry pending
+ *       at GAP time, read fresh — the header/heartbeat count,
+ *       1.62.0/1.63.0 — same gate, always present, 0 a real
+ *       nothing-pending reading; the first-wait GAP carries it
+ *       too) that says how much was lost. FROM composes with the type/id filters, in any
  *       order ("WATCH FROM 5 JOINED,DEAD"); a bad FROM is refused
  *       up front: ERR invalid watch filter <reason>.
  *       Heartbeat (0.32.0): a stream that has sent nothing for 5 s

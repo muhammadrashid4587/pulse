@@ -4966,10 +4966,14 @@ int main(void) {
      * connection. FROM 0 replays from the oldest with no GAP
      * line, and a FROM past the latest (9999) starts live: the
      * next recorded event arrives as seq 141 and nothing is
-     * replayed. */
+     * replayed. Pending seed retries on the GAP line (1.64.0):
+     * canned metrics mode 2 has one seed backing off, so the
+     * header and the GAP line both trail seed_rejoin_pending=1,
+     * read fresh at GAP time. Mode restored after. */
     for (int i = 0; i < 130; i++)
         pulse_event_record(&g_watch_log, PULSE_EVENT_JOINED,
                            "127.0.0.1:17901", 1, 1700000200 + i);
+    g_metrics_mode = 2;
     int gfd = watch_connect(18991);
     CHECK(gfd >= 0);
     if (gfd >= 0) {
@@ -4980,9 +4984,11 @@ int main(void) {
         gbuf[0] = '\0';
         CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen, "END\n",
                                3000));
-        CHECK(strncmp(gbuf, "OK watching seed_rejoin_pending=", 32) == 0);
+        CHECK(strncmp(gbuf, "OK watching seed_rejoin_pending=1\n",
+                      34) == 0);
         CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen,
-                               "GAP 2 13\n", 3000));
+                               "GAP 2 13 seed_rejoin_pending=1\n",
+                               3000));
         CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen,
                                "EVENT 13 JOINED 127.0.0.1:17901 1 1700000202\n",
                                3000));
@@ -4990,6 +4996,7 @@ int main(void) {
         CHECK(strstr(gbuf, "EVENT 12 ") == NULL);
         close(gfd);
     }
+    g_metrics_mode = 0;
     int zfd = watch_connect(18991);
     CHECK(zfd >= 0);
     if (zfd >= 0) {
@@ -5216,7 +5223,8 @@ int main(void) {
         CHECK(metrics_wait_contains(
             18991, "watch_subscribers=1 watch_sessions=13", 5000));
         CHECK(watch_read_until(qfd, qbuf, sizeof qbuf, &qlen,
-                               "GAP 2 18\n", 3000));
+                               "GAP 2 18 seed_rejoin_pending=0\n",
+                               3000));
         CHECK(watch_read_until(qfd, qbuf, sizeof qbuf, &qlen,
                                "EVENT 145 SUSPECTED 127.0.0.1:17903 2 1700000403\n",
                                3000));

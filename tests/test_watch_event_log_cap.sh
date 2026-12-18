@@ -177,7 +177,7 @@ else
     tail -5 "$TMP/n1.log"
 fi
 (timeout 10 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18881" WATCH FROM 1 > "$TMP/watch.out" 2>&1 & echo $! > "$TMP/watch.pid")
-if wait_for "$TMP/watch.out" "^GAP 1 [0-9]+$" 10; then
+if wait_for "$TMP/watch.out" "^GAP 1 [0-9]+ seed_rejoin_pending=0$" 10; then
     note ok "WATCH FROM 1 on the 4-event ring answers with a GAP line"
 else
     note fail "WATCH FROM 1 on the 4-event ring answers with a GAP line"

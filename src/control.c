@@ -6341,6 +6341,29 @@ static void format_watch_heartbeat(char *line, size_t cap,
              watch_seed_rejoin_pending(hooks));
 }
 
+/* Pending seed retries on the WATCH GAP line (1.64.0): the GAP
+ * line is the other stream-control line beside the header
+ * (1.62.0) and the heartbeat (1.63.0), and a reconnecting watcher
+ * whose resume point was evicted is exactly the client catching
+ * up mid-incident -- it should learn whether any seed is still
+ * unreachable from the line that tells it how much it lost,
+ * without waiting for the next heartbeat or polling STATUS.
+ * Read fresh at GAP time (both GAP sites: the replay gap at
+ * stream start and the first-wait gap), same gate and reading
+ * as 1.59.0 (GC'd seeds included, healed and never-re-joined
+ * not counting, 0 always present). The two seq fields keep
+ * their positions, so a parser reading the first two numbers
+ * is unaffected. */
+static void format_watch_gap(char *line, size_t cap,
+                             uint64_t requested, uint64_t oldest,
+                             const control_hooks_t *hooks) {
+    snprintf(line, cap,
+             "GAP %llu %llu seed_rejoin_pending=%d\n",
+             (unsigned long long)requested,
+             (unsigned long long)oldest,
+             watch_seed_rejoin_pending(hooks));
+}
+
 static int watch_wait_paused(int fd, const control_hooks_t *hooks,
                              watch_pause_entry_t *pause_entry,
                              int64_t *last_sent_ms) {
@@ -6419,8 +6442,13 @@ static int watch_wait_paused(int fd, const control_hooks_t *hooks,
  * buffered event — the requested event has been evicted from the
  * event ring (whose capacity is --event-log-cap, 128 by default)
  * — replays from the oldest buffered event instead,
- * after a "GAP <requested> <oldest>" line that says how much was
- * lost; the stream stays open, unlike the mid-stream gap below.
+ * after a "GAP <requested> <oldest> seed_rejoin_pending=<n>"
+ * line (pending count 1.64.0, read fresh at GAP time, always
+ * present -- the header/heartbeat count, 1.62.0/1.63.0, on the
+ * line that tells a reconnecting watcher how much it lost)
+ * that says how much was lost; the stream stays open, unlike
+ * the mid-stream gap below. The first-wait GAP below carries
+ * the same trailing count.
  * FROM composes with the type/id filters, in any order, and the
  * filter applies to replayed events exactly as to live ones.
  *
@@ -6584,9 +6612,8 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * Every send below — EVENT, GAP, HEARTBEAT — refreshes it. */
     int64_t last_sent_ms = pulse_now_ms();
     if (gap) {
-        snprintf(line, sizeof line, "GAP %llu %llu\n",
-                 (unsigned long long)gap_from,
-                 (unsigned long long)oldest);
+        format_watch_gap(line, sizeof line, gap_from, oldest,
+                         hooks);
         if (send_all(fd, line) != 0) {
             close(fd);
             return;
@@ -7246,9 +7273,8 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                     send_all(fd, "ERR gap: events lost, reconnect\n");
                     break;
                 }
-                snprintf(line, sizeof line, "GAP %llu %llu\n",
-                         (unsigned long long)start,
-                         (unsigned long long)new_oldest);
+                format_watch_gap(line, sizeof line, start,
+                                 new_oldest, hooks);
                 if (send_all(fd, line) != 0) break;
                 /* Delivery / drop counts (0.34.0): the events
                  * between the replay point and the new oldest
