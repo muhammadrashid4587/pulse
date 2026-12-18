@@ -306,6 +306,32 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 6d. Per-seed last-rejoin age (1.51.0): node 2's seed is ALIVE
+# and its streak/backoff reset, but the age of its most recent
+# re-JOIN keeps counting up from the merging attempt -- a real
+# number on all three surfaces, naming the seed the cluster
+# age histogram (5e) only buckets. The exact value depends on
+# when the merge fired, so only its presence is pinned (the
+# unit tests pin exact ages at a fixed now).
+if echo "$metrics" | grep -qE "seed_last_rejoin_age_ms_by_seed=127\.0\.0\.1:17401=[0-9]+"; then
+    note ok "METRICS ages the healed seed's last rejoin"
+else
+    note fail "METRICS ages the healed seed's last rejoin"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -qE '"seed_last_rejoin_age_ms":\{"127\.0\.0\.1:17401":[0-9]+\}'; then
+    note ok "JSON ages the healed seed's last rejoin"
+else
+    note fail "JSON ages the healed seed's last rejoin"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -qE 'pulse_seed_last_rejoin_age_ms\{seed="127\.0\.0\.1:17401"\} [0-9]+'; then
+    note ok "PROMETHEUS ages the healed seed's last rejoin"
+else
+    note fail "PROMETHEUS ages the healed seed's last rejoin"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
 # re-JOIN still fires on the ~5 s tick, but the next waits 10 s
@@ -397,6 +423,25 @@ else
     note fail "PROMETHEUS gauges the dead seed's failure streak"
     echo "--- n3 prom"; echo "$n3prom"
 fi
+
+# Per-seed last-rejoin age (1.51.0): the dead seed's second
+# retry just fired, so its last-rejoin age is small -- well
+# under the ~20 s wait it just scheduled -- on all three
+# surfaces, the firing-now counterpart to the healed seed's
+# ageing history above.
+for surf in metrics json prom; do
+    case "$surf" in
+        metrics) age="$(echo "$n3metrics" | sed -n 's/.*seed_last_rejoin_age_ms_by_seed=127\.0\.0\.1:17409=\([0-9]*\).*/\1/p')" ;;
+        json) age="$(echo "$n3json" | sed -n 's/.*"seed_last_rejoin_age_ms":{"127\.0\.0\.1:17409":\([0-9]*\)}.*/\1/p')" ;;
+        prom) age="$(echo "$n3prom" | sed -n 's/.*pulse_seed_last_rejoin_age_ms{seed="127\.0\.0\.1:17409"} \([0-9]*\).*/\1/p')" ;;
+    esac
+    if [ -n "$age" ] && [ "$age" -lt 20000 ]; then
+        note ok "$(echo "$surf" | tr a-z A-Z) ages the dead seed's last rejoin (firing now)"
+    else
+        note fail "$(echo "$surf" | tr a-z A-Z) ages the dead seed's last rejoin (firing now)"
+        echo "--- $surf age: $age"
+    fi
+done
 
 echo "test_rejoin: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -790,7 +790,7 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
      * holds the whole line for any realistic path. snprintf
      * truncates safely. */
     char line[4096];
-    metrics_format(&m, line, sizeof line);
+    metrics_format(&m, wall_now_unix_ms(), line, sizeof line);
     /* Slow-peer warning (0.22.0): how many members currently count
      * as slow — mean probe RTT above the configured threshold. The
      * count is derived from the table, not a metrics counter, since
@@ -2979,7 +2979,19 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
      * reset), so a JSON consumer can pin the exact schedule
      * stage the jittered delay only approximates, and tell
      * which seed is gone from the cluster histogram (1.45.0)
-     * alone. */
+     * alone.
+     * Per-seed last-rejoin ages (1.51.0): the same shape
+     * again, but each seed's most recent re-JOIN aged
+     * against wall-clock now -- {"127.0.0.1:17101":3000} --
+     * or {} when no seed has been re-joined yet, so a JSON
+     * consumer reads "retried 3 s ago" without ageing the
+     * raw timestamp itself, and can name the seed the
+     * cluster age histogram (1.50.0) only buckets. A
+     * recovered seed keeps ageing (timestamp kept while
+     * streak and wait reset), so a small age beside
+     * failures 0 is a retry that just merged and a large
+     * one is history; every re-joined seed rides, even one
+     * GC'd out of the table the histogram samples. */
     char srjson[1408];
     metrics_seed_rejoins_json(&m, srjson, sizeof srjson);
     char srljson[1408];
@@ -2988,6 +3000,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     metrics_seed_rejoin_backoff_json(&m, srbjson, sizeof srbjson);
     char srfjson[1408];
     metrics_seed_rejoin_failures_json(&m, srfjson, sizeof srfjson);
+    char srajson[1408];
+    metrics_seed_last_rejoin_age_json(&m, wall_now_unix_ms(),
+                                      srajson, sizeof srajson);
     /* WATCH subscribers (0.33.0): the same counts METRICS reports,
      * as a top-level "watch" object — how many WATCH streams are
      * connected right now, and how many sessions since startup —
@@ -3037,6 +3052,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"joins\":%lld,\"seed_rejoins\":%lld,\"seed_rejoins_by_seed\":%s,"
         "\"seed_last_rejoin_ms\":%s,\"seed_rejoin_backoff_ms\":%s,"
         "\"seed_rejoin_failures\":%s,"
+        "\"seed_last_rejoin_age_ms\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
         "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
@@ -3082,7 +3098,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"gossip_digest_size\":%d,\"phi_threshold\":%.2f}\nEND\n",
         (long long)m.suspected, (long long)m.dead, (long long)m.refutes,
         (long long)m.joins, (long long)m.seed_rejoins, srjson, srljson,
-        srbjson, srfjson,
+        srbjson, srfjson, srajson,
         (long long)m.adaptive_fast_cycles,
         (long long)m.indirect_expired,
         (long long)m.indirect_dropped,
@@ -3397,6 +3413,41 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_seed_rejoin_failures{seed=\"%s\"} %lld\n",
             m.seed_rejoins_by_seed[i].id,
             (long long)m.seed_rejoins_by_seed[i].failures) == 0;
+    }
+    /* Per-seed last-rejoin ages (1.51.0): each seed's most
+     * recent re-JOIN aged against wall-clock now, one
+     * labelled gauge sample per re-joined seed -- so a
+     * scraper can alert on a seed retried within the last
+     * interval (the retry is firing now) versus one whose
+     * last attempt is minutes old (recovered, the
+     * timestamp is history) without ageing the raw
+     * pulse_seed_last_rejoin_ms timestamp itself, and name
+     * the seed the cluster age histogram (1.50.0) only
+     * buckets. A seed never re-joined has no line, never a
+     * fabricated zero, and a node that re-joined nothing
+     * emits the HELP/TYPE pair with no samples, like the
+     * gauges above. A recovered seed keeps ageing; a
+     * future timestamp after a wall-clock step back clamps
+     * to 0. The plain name is free: the cluster histogram
+     * is pulse_seed_last_rejoin_age_ms_hist. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_seed_last_rejoin_age_ms Age in ms of "
+        "the most recent re-JOIN sent to each seed, by "
+        "seed.\n"
+        "# TYPE pulse_seed_last_rejoin_age_ms gauge\n") == 0;
+    {
+        int64_t wall_now = wall_now_unix_ms();
+        for (int i = 0; i < m.seed_rejoin_seed_count; i++) {
+            int64_t last =
+                m.seed_rejoins_by_seed[i].last_rejoin_unix_ms;
+            if (last <= 0) continue;
+            int64_t age = wall_now - last;
+            if (age < 0) age = 0;
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_seed_last_rejoin_age_ms{seed=\"%s\"} %lld\n",
+                m.seed_rejoins_by_seed[i].id,
+                (long long)age) == 0;
+        }
     }
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_adaptive_fast_cycles_total Probe cycles that "

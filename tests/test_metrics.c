@@ -24,7 +24,7 @@ int main(void) {
      * past 512), and a truncated line drops the latency groups at
      * the end. */
     char buf[1024];
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(m.suspected == 0 && m.dead == 0 && m.refutes == 0 && m.joins == 0);
     CHECK(m.seed_rejoins == 0);
     CHECK(strstr(buf, "suspected=0 dead=0 refutes=0 joins=0") != NULL);
@@ -56,7 +56,7 @@ int main(void) {
     CHECK(m.detect_samples == 2);
     CHECK(m.detect_sum_ms == 300);
     CHECK(m.detect_max_ms == 200);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "detect_latency_ms mean=150 max=200 samples=2") != NULL);
 
     /* The histogram buckets each sample: 50 -> <100, 100 -> 100-249,
@@ -76,7 +76,7 @@ int main(void) {
     CHECK(m.detect_hist[4] == 2); /* 1000, 5000 */
     CHECK(m.detect_hist[0] + m.detect_hist[1] + m.detect_hist[2] +
           m.detect_hist[3] + m.detect_hist[4] == m.detect_samples);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "hist=[1,3,1,1,2]") != NULL);
     metrics_detect_hist_json(&m, hbuf, sizeof hbuf);
     CHECK(strcmp(hbuf, "1,3,1,1,2") == 0);
@@ -104,7 +104,7 @@ int main(void) {
     CHECK(m.rtt_hist[4] == 2); /* 50, 500 */
     CHECK(m.rtt_hist[0] + m.rtt_hist[1] + m.rtt_hist[2] +
           m.rtt_hist[3] + m.rtt_hist[4] == m.rtt_samples);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "probe_rtt_ms mean=69 max=500 samples=9 "
                       "hist=[1,2,2,2,2]") != NULL);
     metrics_rtt_hist_json(&m, hbuf, sizeof hbuf);
@@ -122,7 +122,7 @@ int main(void) {
     CHECK(m.detect_samples == 8);
     CHECK(m.detect_hist[0] + m.detect_hist[1] + m.detect_hist[2] +
           m.detect_hist[3] + m.detect_hist[4] == m.detect_samples);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "suspected=9") != NULL);
     CHECK(strstr(buf, "hist=[1,3,1,1,2]") != NULL);
 
@@ -135,7 +135,7 @@ int main(void) {
     metrics_note_dead(&m, -1);
     CHECK(m.dead == 2);
     CHECK(m.suspect_dead_samples == 1);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "suspect_to_dead_ms mean=300 max=300 samples=1 "
                       "hist=[0,0,1,0,0]") != NULL);
     /* SUSPECT -> DEAD histogram (1.25.0): same buckets and
@@ -158,7 +158,7 @@ int main(void) {
           m.suspect_dead_hist[4] == m.suspect_dead_samples);
     metrics_suspect_dead_hist_json(&m, hbuf, sizeof hbuf);
     CHECK(strcmp(hbuf, "1,1,2,1,1") == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "suspect_to_dead_ms mean=366 max=1000 samples=6 "
                       "hist=[1,1,2,1,1]") != NULL);
 
@@ -168,7 +168,7 @@ int main(void) {
     metrics_note_join(&m);
     CHECK(m.refutes == 2);
     CHECK(m.joins == 1);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "refutes=2 joins=1") != NULL);
 
     /* Seed rejoins (0.53.0) are a plain counter too: one per re-JOIN
@@ -181,11 +181,12 @@ int main(void) {
      * no entry in either. */
     CHECK(m.seed_rejoins == 0);
     CHECK(m.seed_rejoin_seed_count == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "seed_rejoins_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_last_rejoin_ms_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_rejoin_failures_by_seed=-") != NULL);
+    CHECK(strstr(buf, "seed_last_rejoin_age_ms_by_seed=-") != NULL);
     CHECK(metrics_seed_rejoin_entry(&m, "127.0.0.1:17101") == NULL);
     {
         char sbuf[128];
@@ -200,6 +201,12 @@ int main(void) {
         metrics_seed_rejoin_failures_json(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "{}") == 0);
         metrics_seed_rejoin_failures_text(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "-") == 0);
+        metrics_seed_last_rejoin_age_json(&m, 1700000260000LL,
+                                          sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{}") == 0);
+        metrics_seed_last_rejoin_age_text(&m, 1700000260000LL,
+                                          sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "-") == 0);
     }
     /* The delay/due args are the backoff (0.56.0) the caller
@@ -236,7 +243,7 @@ int main(void) {
     CHECK(metrics_seed_rejoin_entry(&m, "127.0.0.1:17109") == NULL);
     CHECK(metrics_seed_rejoin_entry(&m, NULL) == NULL);
     CHECK(m.seed_rejoin_seed_count == 2);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "joins=1 seed_rejoins=3") != NULL);
     CHECK(strstr(buf, "seed_rejoins_by_seed=127.0.0.1:17101=2,"
                       "127.0.0.1:17103=1") != NULL);
@@ -248,6 +255,12 @@ int main(void) {
      * delays above -- 17101 missed twice, 17103 once. */
     CHECK(strstr(buf, "seed_rejoin_failures_by_seed=127.0.0.1:17101=2,"
                       "127.0.0.1:17103=1") != NULL);
+    /* Per-seed last-rejoin ages (1.51.0): aged against the
+     * fixed now metrics_format was handed (1700000260000) --
+     * 17101 last retried 60000 ms ago, 17103 110000 ms ago,
+     * first-rejoin order like the other per-seed fields. */
+    CHECK(strstr(buf, "seed_last_rejoin_age_ms_by_seed=127.0.0.1:17101="
+                      "60000,127.0.0.1:17103=110000") != NULL);
     {
         char sbuf[128];
         metrics_seed_rejoins_json(&m, sbuf, sizeof sbuf);
@@ -271,6 +284,23 @@ int main(void) {
                            "\"127.0.0.1:17103\":1}") == 0);
         metrics_seed_rejoin_failures_text(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "127.0.0.1:17101=2,127.0.0.1:17103=1") == 0);
+        metrics_seed_last_rejoin_age_json(&m, 1700000260000LL,
+                                          sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":60000,"
+                           "\"127.0.0.1:17103\":110000}") == 0);
+        metrics_seed_last_rejoin_age_text(&m, 1700000260000LL,
+                                          sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "127.0.0.1:17101=60000,"
+                           "127.0.0.1:17103=110000") == 0);
+        /* A now before both timestamps (wall clock stepped
+         * back) clamps every age to 0, never negative. */
+        metrics_seed_last_rejoin_age_text(&m, 1700000000000LL,
+                                          sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "127.0.0.1:17101=0,127.0.0.1:17103=0") == 0);
+        metrics_seed_last_rejoin_age_json(&m, 1700000000000LL,
+                                          sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":0,"
+                           "\"127.0.0.1:17103\":0}") == 0);
     }
     /* A NULL seed id counts only the total: the breakdown keeps
      * agreeing with it (the total can run ahead if a caller ever
@@ -587,7 +617,7 @@ int main(void) {
                   &hm, NULL, NULL, now, raw, &sum) == 0);
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0);
     }
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=127.0.0.1:17101=0,"
                       "127.0.0.1:17103=10000") != NULL);
     /* After the reset above, 17101's streak reads 0 (healthy,
@@ -600,7 +630,7 @@ int main(void) {
      * a refutation learned from gossip counts but adds no sample. */
     CHECK(m.suspect_refuted == 0);
     CHECK(m.refute_samples == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "suspect_refuted=0") != NULL);
     CHECK(strstr(buf, "refute_latency_ms mean=- max=- samples=0 "
                       "hist=[0,0,0,0,0]") != NULL);
@@ -613,7 +643,7 @@ int main(void) {
     metrics_note_suspect_refuted(&m, -1);
     CHECK(m.suspect_refuted == 3);
     CHECK(m.refute_samples == 2);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "suspect_refuted=3") != NULL);
     CHECK(strstr(buf, "refute_latency_ms mean=210 max=300 samples=2 "
                       "hist=[0,1,1,0,0]") != NULL);
@@ -636,7 +666,7 @@ int main(void) {
           m.refute_hist[3] + m.refute_hist[4] == m.refute_samples);
     metrics_refute_hist_json(&m, hbuf, sizeof hbuf);
     CHECK(strcmp(hbuf, "1,2,2,1,1") == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "refute_latency_ms mean=331 max=1000 samples=7 "
                       "hist=[1,2,2,1,1]") != NULL);
 
@@ -645,12 +675,12 @@ int main(void) {
      * 2 x the ack timeout. The counter starts at 0 and rides the
      * METRICS line next to suspect_refuted. */
     CHECK(m.indirect_expired == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_expired=0") != NULL);
     metrics_note_indirect_expired(&m);
     metrics_note_indirect_expired(&m);
     CHECK(m.indirect_expired == 2);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_expired=2") != NULL);
 
     /* Dropped indirect probes (1.4.0): a PING_REQ that arrived
@@ -658,13 +688,13 @@ int main(void) {
      * not take it on and dropped it. The counter starts at 0 and
      * rides the METRICS line next to indirect_expired. */
     CHECK(m.indirect_dropped == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_dropped=0") != NULL);
     metrics_note_indirect_dropped(&m);
     metrics_note_indirect_dropped(&m);
     metrics_note_indirect_dropped(&m);
     CHECK(m.indirect_dropped == 3);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_dropped=3") != NULL);
 
     /* Forwarded indirect probes (1.5.0): a PING_REQ this node
@@ -672,12 +702,12 @@ int main(void) {
      * forwarded back to the requester. The counter starts at 0
      * and rides the METRICS line next to indirect_dropped. */
     CHECK(m.indirect_forwarded == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_forwarded=0") != NULL);
     metrics_note_indirect_forwarded(&m);
     metrics_note_indirect_forwarded(&m);
     CHECK(m.indirect_forwarded == 2);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_forwarded=2") != NULL);
 
     /* Requested indirect probes (1.6.0): a PING_REQ this node
@@ -686,13 +716,13 @@ int main(void) {
      * line next to indirect_forwarded, one count per PING_REQ
      * datagram — an escalation to two relays counts two. */
     CHECK(m.indirect_requested == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_requested=0") != NULL);
     metrics_note_indirect_requested(&m);
     metrics_note_indirect_requested(&m);
     metrics_note_indirect_requested(&m);
     CHECK(m.indirect_requested == 3);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_requested=3") != NULL);
 
     /* Answered indirect probes (1.7.0): a direct probe this node
@@ -701,12 +731,12 @@ int main(void) {
      * counter starts at 0 and rides the METRICS line next to
      * indirect_requested, one count per answered escalation. */
     CHECK(m.indirect_answered == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_answered=0") != NULL);
     metrics_note_indirect_answered(&m);
     metrics_note_indirect_answered(&m);
     CHECK(m.indirect_answered == 2);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_answered=2") != NULL);
 
     /* Unanswered indirect probes (1.8.0): a direct probe this node
@@ -715,13 +745,13 @@ int main(void) {
      * starts at 0 and rides the METRICS line next to
      * indirect_answered, one count per unanswered escalation. */
     CHECK(m.indirect_unanswered == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_unanswered=0") != NULL);
     metrics_note_indirect_unanswered(&m);
     metrics_note_indirect_unanswered(&m);
     metrics_note_indirect_unanswered(&m);
     CHECK(m.indirect_unanswered == 3);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_unanswered=3") != NULL);
 
     /* Relay-less indirect probes (1.9.0): a direct probe this
@@ -730,14 +760,14 @@ int main(void) {
      * counter starts at 0 and rides the METRICS line next to
      * indirect_unanswered, one count per relay-less escalation. */
     CHECK(m.indirect_relayless == 0);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_relayless=0") != NULL);
     metrics_note_indirect_relayless(&m);
     metrics_note_indirect_relayless(&m);
     metrics_note_indirect_relayless(&m);
     metrics_note_indirect_relayless(&m);
     CHECK(m.indirect_relayless == 4);
-    metrics_format(&m, buf, sizeof buf);
+    metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(strstr(buf, "indirect_relayless=4") != NULL);
 
     printf("test_metrics: %d checks, %d failures\n", checks, failures);

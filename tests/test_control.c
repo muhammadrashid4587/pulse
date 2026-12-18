@@ -2228,6 +2228,7 @@ int main(void) {
             "seed_last_rejoin_ms_by_seed=- "
             "seed_rejoin_backoff_ms_by_seed=- "
             "seed_rejoin_failures_by_seed=- "
+            "seed_last_rejoin_age_ms_by_seed=- "
             "adaptive_fast_cycles=0 suspect_refuted=0 "
             "indirect_expired=0 indirect_dropped=0 "
             "indirect_forwarded=0 indirect_requested=0 "
@@ -2612,6 +2613,10 @@ int main(void) {
     /* Per-seed rejoin failures (1.46.0): same shape, the exact
      * streak -- {} here, canned metrics all zeros. */
     CHECK(strstr(reply, "\"seed_rejoin_failures\":{}") != NULL);
+    /* Per-seed last-rejoin ages (1.51.0): same shape, each
+     * seed's most recent re-JOIN aged against now -- {}
+     * here, canned metrics all zeros. */
+    CHECK(strstr(reply, "\"seed_last_rejoin_age_ms\":{}") != NULL);
     /* Forwarded indirect probes (1.5.0): the metrics object
      * carries "indirect_forwarded" right after
      * "indirect_dropped" — both 0 here, since the canned
@@ -3216,6 +3221,25 @@ int main(void) {
     CHECK(strstr(reply,
                  "\"seed_rejoin_failures\":{\"127.0.0.1:17101\":1,"
                  "\"127.0.0.1:17103\":0}") != NULL);
+    /* Per-seed last-rejoin ages in JSON (1.51.0): canned
+     * timestamps aged against wall-clock now, right after
+     * the failures object -- the values move with the
+     * clock, but both ages share one now, so 17101's age
+     * exceeds 17103's by exactly the 100000 ms between
+     * their canned timestamps. */
+    {
+        long long age1 = -1, age3 = -1;
+        const char *ages = strstr(reply, "\"seed_last_rejoin_age_ms\":{");
+        CHECK(ages != NULL);
+        if (ages) {
+            CHECK(sscanf(ages,
+                         "\"seed_last_rejoin_age_ms\":"
+                         "{\"127.0.0.1:17101\":%lld,"
+                         "\"127.0.0.1:17103\":%lld}",
+                         &age1, &age3) == 2);
+        }
+        CHECK(age1 > 0 && age3 > 0 && age1 - age3 == 100000LL);
+    }
     {
         /* 64 KB, not 32 KB: the reply grows a family at a time
          * (0.55.0's pulse_seed_last_rejoin_ms pushed it past 8 KB
@@ -3272,6 +3296,25 @@ int main(void) {
         CHECK(strstr(preply,
                      "pulse_seed_rejoin_failures{seed=\"127.0.0.1:17103\"} "
                      "0\n") != NULL);
+        /* Per-seed last-rejoin ages (1.51.0): canned
+         * timestamps aged against wall-clock now as a
+         * labelled gauge, right after the failures gauge --
+         * one shared now, so the ages differ by exactly the
+         * 100000 ms between the canned timestamps.
+         * HELP/TYPE pair too. */
+        CHECK(strstr(preply, "# HELP pulse_seed_last_rejoin_age_ms ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_seed_last_rejoin_age_ms gauge\n") != NULL);
+        {
+            long long age1 = -1, age3 = -1;
+            const char *a1 = strstr(preply,
+                "pulse_seed_last_rejoin_age_ms{seed=\"127.0.0.1:17101\"} ");
+            const char *a3 = strstr(preply,
+                "pulse_seed_last_rejoin_age_ms{seed=\"127.0.0.1:17103\"} ");
+            CHECK(a1 != NULL && a3 != NULL && a3 > a1);
+            if (a1) CHECK(sscanf(a1, "%*[^}]%*c %lld", &age1) == 1);
+            if (a3) CHECK(sscanf(a3, "%*[^}]%*c %lld", &age3) == 1);
+            CHECK(age1 > 0 && age3 > 0 && age1 - age3 == 100000LL);
+        }
         CHECK(strstr(preply, "pulse_adaptive_fast_cycles_total 5\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_refuted_total 1\n") != NULL);
         /* Relayed indirect probes expired (1.3.0): the canned 3

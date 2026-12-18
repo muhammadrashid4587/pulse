@@ -250,6 +250,15 @@
  *       exact policy state behind the jittered delay, "-" under
  *       the same rule; 0 while the seed is ALIVE (streak
  *       reset), climbing by one per unanswered attempt.
+ *       Per-seed last-rejoin ages (1.51.0):
+ *       "seed_last_rejoin_age_ms_by_seed=<id>=N,<id>=N"
+ *       rides right after the failure streaks -- each
+ *       seed's most recent re-JOIN aged against wall-clock
+ *       now, in ms, "-" under the same rule; a recovered
+ *       seed keeps ageing (its timestamp is kept while
+ *       streak and wait reset), and every re-joined seed
+ *       rides even after GC, unlike the cluster age
+ *       histogram (1.50.0), which samples the table.
  *       Per-member phi (0.44.0): after the METRICS line, one
  *       "PHI <id> <value>" line per member that has a phi — phi
  *       mode on, not self, heartbeat history with at least
@@ -729,7 +738,16 @@
  *       shape, but the delay in ms the node will wait before the
  *       next re-JOIN to each seed — {"127.0.0.1:17101":10000} —
  *       or {} when no seed has been re-joined yet; 0 while the
- *       seed is ALIVE, the scheduled delay while it is down. A top-level "peer_file" object carries the --peer-file
+ *       seed is ALIVE, the scheduled delay while it is down.
+ *       The metrics object also carries
+ *       "seed_last_rejoin_age_ms" (1.51.0): the same shape,
+ *       but each seed's most recent re-JOIN aged against
+ *       wall-clock now, in ms —
+ *       {"127.0.0.1:17101":3000} — or {} when no seed has
+ *       been re-joined yet, right after
+ *       "seed_rejoin_failures"; a recovered seed keeps
+ *       ageing, and every re-joined seed rides even after
+ *       GC, unlike the cluster age histogram (1.50.0). A top-level "peer_file" object carries the --peer-file
  *       state (path, last_reload / last_mtime as unix seconds, and
  *       the counts from the last load), or null when the node runs
  *       without --peer-file. A top-level "watch" object (0.33.0)
@@ -783,7 +801,15 @@
  *       labelled gauge sample per re-joined seed, in ms — 0
  *       while the seed is ALIVE, the scheduled delay while it is
  *       down — so a scraper can tell a seed still at the 5 s base
- *       from one backed off to the 30 s cap; the event ring capacity (pulse_watch_event_log_cap, 0.36.0)
+ *       from one backed off to the 30 s cap; the age of
+ *       each seed's most recent re-JOIN rides as
+ *       "pulse_seed_last_rejoin_age_ms" (1.51.0), one
+ *       labelled gauge sample per re-joined seed, in ms —
+ *       a seed never re-joined has no line, never a
+ *       fabricated zero, and a recovered seed keeps
+ *       ageing — so a scraper can tell a retry firing now
+ *       from a timestamp that is history without ageing
+ *       the raw timestamp itself; the event ring capacity (pulse_watch_event_log_cap, 0.36.0)
  *       as a gauge; the paused-stream count (pulse_watch_paused,
  *       0.37.0) as a gauge; the gossip digest size
  *       (pulse_gossip_digest_size, 0.41.0) as a gauge; the phi

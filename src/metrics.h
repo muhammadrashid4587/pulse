@@ -581,6 +581,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           seed_last_rejoin_ms_by_seed=<id>=N,<id>=N|->
  *           seed_rejoin_backoff_ms_by_seed=<id>=N,<id>=N|->
  *           seed_rejoin_failures_by_seed=<id>=N,<id>=N|->
+ *           seed_last_rejoin_age_ms_by_seed=<id>=N,<id>=N|->
  *           adaptive_fast_cycles=N suspect_refuted=N
  *           indirect_expired=N indirect_dropped=N indirect_forwarded=N
  *           indirect_requested=N indirect_answered=N
@@ -593,8 +594,12 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  * always present (all zeros before any sample). The per-seed
  * breakdown is "-" when no seed has been re-joined yet, and the
  * per-seed last-rejoin timestamps are "-" under the same rule —
- * a seed that was never re-joined has no entry in either. */
-void metrics_format(const pulse_metrics_t *m, char *buf, size_t len);
+ * a seed that was never re-joined has no entry in either.
+ * now_unix_ms is the wall-clock now the per-seed
+ * last-rejoin ages (1.51.0) are measured against, on the
+ * same clock as the stored timestamps. */
+void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
+                    char *buf, size_t len);
 
 /* Format the per-seed seed-rejoin breakdown as a bare comma list
  * "id=N,id=N" (no spaces) for the METRICS line, or "-" when no
@@ -656,6 +661,34 @@ void metrics_seed_rejoin_failures_text(const pulse_metrics_t *m, char *buf,
  * the same streak as the text form. */
 void metrics_seed_rejoin_failures_json(const pulse_metrics_t *m, char *buf,
                                        size_t len);
+
+/* Format the per-seed last-rejoin ages (1.51.0) as a bare
+ * comma list "id=N,id=N" (no spaces) for the METRICS line,
+ * or "-" when no seed has been re-joined yet. N is the
+ * current age in ms of the seed's most recent re-JOIN --
+ * now_unix_ms minus its last_rejoin_unix_ms, clamped to 0
+ * when a wall-clock step back puts the timestamp in the
+ * future -- so a consumer reads "retried 3 s ago" directly
+ * instead of ageing the raw timestamp (0.55.0) itself, and
+ * can name the seed the cluster age histogram (1.50.0)
+ * only buckets. Every re-joined seed rides, even one GC'd
+ * out of the member table (unlike the histogram, which
+ * samples the table), and a recovered seed keeps ageing:
+ * its timestamp is kept while streak and wait reset. An
+ * entry with no timestamp (impossible via
+ * metrics_note_seed_rejoin, which stamps the entry it
+ * creates) is skipped, never aged from 0. */
+void metrics_seed_last_rejoin_age_text(const pulse_metrics_t *m,
+                                       int64_t now_unix_ms,
+                                       char *buf, size_t len);
+
+/* Format the per-seed last-rejoin ages (1.51.0) as a JSON
+ * object "{\"id\":N,...}" for embedding in the JSON metrics
+ * object, or "{}" when no seed has been re-joined yet. N
+ * is the same age in ms as the text form. */
+void metrics_seed_last_rejoin_age_json(const pulse_metrics_t *m,
+                                       int64_t now_unix_ms,
+                                       char *buf, size_t len);
 
 /* Format the detection-latency histogram as a bare comma list
  * "a,b,c,d,e" (no brackets) for embedding in a JSON array. */
