@@ -6319,7 +6319,30 @@ static void handle_watch_pause(int fd, const char *arg) {
  * sends, so a paused consumer sees no EVENT lines at all.
  * Returns 0 when the stream resumed (or was never paused), -1
  * when the client went away or a heartbeat send failed. */
-static int watch_wait_paused(int fd, watch_pause_entry_t *pause_entry,
+/* Pending seed retries on the WATCH heartbeat (1.63.0): the
+ * count the header trails at connect time (1.62.0), read fresh
+ * from the metrics ledger at heartbeat time, so a watcher on a
+ * quiet (or paused) stream learns a seed became unreachable --
+ * or healed -- without reconnecting or polling STATUS. Same
+ * gate and reading as 1.59.0 (GC'd seeds included, healed and
+ * never-re-joined not counting, 0 always present); no metrics
+ * hook reads as the real nothing-pending 0, like the header. */
+static int watch_seed_rejoin_pending(const control_hooks_t *hooks) {
+    if (!hooks || !hooks->metrics) return 0;
+    pulse_metrics_t m;
+    hooks->metrics(hooks->ctx, &m);
+    return metrics_seed_rejoin_pending_count(&m);
+}
+
+static void format_watch_heartbeat(char *line, size_t cap,
+                                   const control_hooks_t *hooks) {
+    snprintf(line, cap, "HEARTBEAT %lld seed_rejoin_pending=%d\n",
+             (long long)time(NULL),
+             watch_seed_rejoin_pending(hooks));
+}
+
+static int watch_wait_paused(int fd, const control_hooks_t *hooks,
+                             watch_pause_entry_t *pause_entry,
                              int64_t *last_sent_ms) {
     char line[256];
     while (watch_pause_is_paused(pause_entry)) {
@@ -6334,8 +6357,7 @@ static int watch_wait_paused(int fd, watch_pause_entry_t *pause_entry,
             return -1;
         int64_t now_ms = pulse_now_ms();
         if (now_ms - *last_sent_ms >= WATCH_HEARTBEAT_IDLE_MS) {
-            snprintf(line, sizeof line, "HEARTBEAT %lld\n",
-                     (long long)time(NULL));
+            format_watch_heartbeat(line, sizeof line, hooks);
             if (send_all(fd, line) != 0) return -1;
             *last_sent_ms = now_ms;
         }
@@ -6403,16 +6425,20 @@ static int watch_wait_paused(int fd, watch_pause_entry_t *pause_entry,
  * filter applies to replayed events exactly as to live ones.
  *
  * Heartbeat (0.32.0): a stream that has sent nothing for 5 s sends
- * "HEARTBEAT <unix-seconds>", so a client on a quiet cluster can
- * tell "nothing happened" from "the connection died silently" —
- * a half-open TCP connection otherwise looks exactly like a quiet
- * cluster. The heartbeat carries no sequence number (it is not an
- * event) and is sent regardless of the filter: it is a property of
- * the stream, not of the membership. Any line sent — EVENT, GAP,
- * or HEARTBEAT — resets the 5 s clock, so a busy cluster never
- * sees one. A client that only understands EVENT lines ignores
- * anything else, so the heartbeat is safe to add to an existing
- * watcher.
+ * "HEARTBEAT <unix-seconds> seed_rejoin_pending=<n>" (pending
+ * count 1.63.0, read fresh at heartbeat time — unlike the
+ * connect-time header count, 1.62.0 — so a watcher on a quiet
+ * stream learns a seed became unreachable or healed without
+ * reconnecting; same gate, 0 always present), so a client on a
+ * quiet cluster can tell "nothing happened" from "the connection
+ * died silently" — a half-open TCP connection otherwise looks
+ * exactly like a quiet cluster. The heartbeat carries no sequence
+ * number (it is not an event) and is sent regardless of the
+ * filter: it is a property of the stream, not of the membership.
+ * Any line sent — EVENT, GAP, or HEARTBEAT — resets the 5 s
+ * clock, so a busy cluster never sees one. A client that only
+ * understands EVENT lines ignores anything else, so the heartbeat
+ * is safe to add to an existing watcher.
  *
  * Delivery / drop counts (0.34.0): the stream counts what it does
  * with every event it consumes — delivered when an EVENT line is
@@ -6586,7 +6612,7 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
          * the resume replays from the ring (or ends with ERR gap
          * when the ring has scrolled past it). A client that went
          * away while paused ends the stream here. */
-        if (watch_wait_paused(fd, pause_entry, &last_sent_ms) != 0)
+        if (watch_wait_paused(fd, hooks, pause_entry, &last_sent_ms) != 0)
             break;
         pulse_event_t ev;
         int r = watch_next(hooks->ctx, seq, &ev, 1000);
@@ -7271,9 +7297,10 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
             if (now_ms - last_sent_ms >= WATCH_HEARTBEAT_IDLE_MS) {
                 /* Wall-clock unix seconds, like the EVENT
                  * timestamps — not pulse_now_ms, which is
-                 * CLOCK_MONOTONIC and means nothing to a client. */
-                snprintf(line, sizeof line, "HEARTBEAT %lld\n",
-                         (long long)time(NULL));
+                 * CLOCK_MONOTONIC and means nothing to a client —
+                 * trailing the live pending seed-retry count
+                 * (1.63.0). */
+                format_watch_heartbeat(line, sizeof line, hooks);
                 if (send_all(fd, line) != 0) break;
                 last_sent_ms = now_ms;
             }

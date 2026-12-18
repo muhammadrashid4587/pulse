@@ -1287,12 +1287,17 @@
  *       order ("WATCH FROM 5 JOINED,DEAD"); a bad FROM is refused
  *       up front: ERR invalid watch filter <reason>.
  *       Heartbeat (0.32.0): a stream that has sent nothing for 5 s
- *       sends "HEARTBEAT <unix-seconds>", so a client on a quiet
- *       cluster can tell "nothing happened" from "the connection
- *       died silently". The heartbeat carries no sequence number
- *       and is sent regardless of the filter; any line sent —
- *       EVENT, GAP, or HEARTBEAT — resets the 5 s clock, so a
- *       busy cluster never sees one.
+ *       sends "HEARTBEAT <unix-seconds> seed_rejoin_pending=N"
+ *       (pending count 1.63.0: seeds with a re-JOIN retry pending
+ *       at heartbeat time, read fresh — the header count, 1.62.0,
+ *       is connect time — same gate, always present, 0 a real
+ *       nothing-pending reading), so a client on a quiet cluster
+ *       can tell "nothing happened" from "the connection died
+ *       silently" and whether any seed is still unreachable. The
+ *       heartbeat carries no sequence number and is sent
+ *       regardless of the filter; any line sent — EVENT, GAP, or
+ *       HEARTBEAT — resets the 5 s clock, so a busy cluster never
+ *       sees one.
  *       Backpressure / pause (0.37.0): a slow consumer can stop
  *       the flow without closing the connection — "WATCH PAUSE
  *       <session>" on a separate connection pauses the stream

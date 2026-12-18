@@ -106,10 +106,10 @@ fi
 # 5 s pass with nothing sent: the first one lands within ~10 s
 # of the open (the 5 s idle mark, plus scheduling slack), and a
 # second follows about 5 s after the first.
-if wait_for "$TMP/watch.out" '^HEARTBEAT [0-9]+$' 12; then
-    note ok "idle WATCH sends a HEARTBEAT line"
+if wait_for "$TMP/watch.out" '^HEARTBEAT [0-9]+ seed_rejoin_pending=0$' 12; then
+    note ok "idle WATCH sends a HEARTBEAT line trailing seed_rejoin_pending=0 (1.63.0)"
 else
-    note fail "idle WATCH sends a HEARTBEAT line"
+    note fail "idle WATCH sends a HEARTBEAT line trailing seed_rejoin_pending=0 (1.63.0)"
     cat "$TMP/watch.out"
 fi
 HB="$(grep '^HEARTBEAT ' "$TMP/watch.out" | head -n 1 | awk '{print $2}')"

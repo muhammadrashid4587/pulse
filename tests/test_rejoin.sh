@@ -688,5 +688,17 @@ else
     echo "--- watch header: $n3watch_head"
 fi
 
+# Pending count on the WATCH heartbeat (1.63.0): the dead
+# seed is still backing off, so the first idle heartbeat on
+# a fresh stream trails the same live 1 after its timestamp
+# -- a watcher need not reconnect or poll to learn it.
+n3heartbeat="$(timeout 15 stdbuf -o0 -e0 "$CTL" 127.0.0.1:18403 WATCH 2>/dev/null | grep -m 1 '^HEARTBEAT ')"
+if echo "$n3heartbeat" | grep -qE '^HEARTBEAT [0-9]+ seed_rejoin_pending=1$'; then
+    note ok "WATCH heartbeat counts the dead seed's pending retry"
+else
+    note fail "WATCH heartbeat counts the dead seed's pending retry"
+    echo "--- heartbeat: $n3heartbeat"
+fi
+
 echo "test_rejoin: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

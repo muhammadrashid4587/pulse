@@ -5037,7 +5037,12 @@ int main(void) {
      * about 5 s later, proving it repeats instead of firing once.
      * (The 8 s read timeouts give the 5 s interval a wide margin
      * for a slow scheduler; the heartbeat lands within a second
-     * of the mark because the wait times out every second.) */
+     * of the mark because the wait times out every second.)
+     * Pending seed retries on the heartbeat (1.63.0): canned
+     * metrics mode 2 has one seed backing off, so the header
+     * and both heartbeats trail seed_rejoin_pending=1, read
+     * fresh at heartbeat time. Mode restored after. */
+    g_metrics_mode = 2;
     int hfd = watch_connect(18991);
     CHECK(hfd >= 0);
     if (hfd >= 0) {
@@ -5048,7 +5053,8 @@ int main(void) {
         hbuf[0] = '\0';
         CHECK(watch_read_until(hfd, hbuf, sizeof hbuf, &hlen, "END\n",
                                3000));
-        CHECK(strncmp(hbuf, "OK watching seed_rejoin_pending=", 32) == 0);
+        CHECK(strncmp(hbuf, "OK watching seed_rejoin_pending=1\n",
+                      34) == 0);
         /* The read waits for the whole HEARTBEAT line, not just
          * its prefix: a partial line would parse as a truncated
          * timestamp. */
@@ -5062,10 +5068,14 @@ int main(void) {
         CHECK(hb != NULL);
         if (hb != NULL) {
             long long ts = 0;
+            int pending = -1;
             int n = 0;
-            CHECK(sscanf(hb, "HEARTBEAT %lld%n", &ts, &n) == 1);
+            CHECK(sscanf(hb,
+                         "HEARTBEAT %lld seed_rejoin_pending=%d%n",
+                         &ts, &pending, &n) == 2);
             CHECK(ts > 1700000000LL);
             CHECK(ts <= (long long)time(NULL) + 60);
+            CHECK(pending == 1);
             CHECK(hb[n] == '\n');
         }
         /* A second heartbeat follows about 5 s later: the buffer
@@ -5077,8 +5087,10 @@ int main(void) {
                                           "HEARTBEAT ", 8000));
         CHECK(strstr(hbuf, "EVENT ") == NULL);
         CHECK(strstr(hbuf, "HEARTBEAT ") != NULL);
+        CHECK(strstr(hbuf, " seed_rejoin_pending=1\n") != NULL);
         close(hfd);
     }
+    g_metrics_mode = 0;
 
     /* WATCH delivery / drop counts (0.34.0): each stream counts
      * the EVENT lines it sent (delivered), the events it consumed
