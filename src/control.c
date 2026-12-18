@@ -3000,7 +3000,19 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
      * streak and wait reset), so a small age beside
      * failures 0 is a retry that just merged and a large
      * one is history; every re-joined seed rides, even one
-     * GC'd out of the table the histogram samples. */
+     * GC'd out of the table the histogram samples.
+     * Per-seed next-rejoin due times (1.53.0): the same
+     * shape again, but when each seed's next re-JOIN is
+     * due as wall-clock unix ms -- last attempt plus the
+     * scheduled wait, derived in metrics since the
+     * monotonic deadline itself is never printed --
+     * {"127.0.0.1:17101":1700000110000} -- or {} when no
+     * seed has been re-joined yet; 0 while the seed is
+     * ALIVE and no retry is pending, so a JSON consumer
+     * reads the deadline directly instead of adding the
+     * wait to the last attempt itself. The stored last
+     * attempt is truncated to whole seconds, so the due
+     * time can read up to a second early. */
     char srjson[1408];
     metrics_seed_rejoins_json(&m, srjson, sizeof srjson);
     char srljson[1408];
@@ -3012,6 +3024,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     char srajson[1408];
     metrics_seed_last_rejoin_age_json(&m, wall_now_unix_ms(),
                                       srajson, sizeof srajson);
+    char srdjson[1408];
+    metrics_seed_rejoin_next_due_json(&m, srdjson, sizeof srdjson);
     /* WATCH subscribers (0.33.0): the same counts METRICS reports,
      * as a top-level "watch" object — how many WATCH streams are
      * connected right now, and how many sessions since startup —
@@ -3062,6 +3076,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_last_rejoin_ms\":%s,\"seed_rejoin_backoff_ms\":%s,"
         "\"seed_rejoin_failures\":%s,"
         "\"seed_last_rejoin_age_ms\":%s,"
+        "\"seed_rejoin_next_due_ms\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
         "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
@@ -3107,7 +3122,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"gossip_digest_size\":%d,\"phi_threshold\":%.2f}\nEND\n",
         (long long)m.suspected, (long long)m.dead, (long long)m.refutes,
         (long long)m.joins, (long long)m.seed_rejoins, srjson, srljson,
-        srbjson, srfjson, srajson,
+        srbjson, srfjson, srajson, srdjson,
         (long long)m.adaptive_fast_cycles,
         (long long)m.indirect_expired,
         (long long)m.indirect_dropped,
@@ -3457,6 +3472,33 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 m.seed_rejoins_by_seed[i].id,
                 (long long)age) == 0;
         }
+    }
+    /* Per-seed next-rejoin due times (1.53.0): when each
+     * seed's next re-JOIN is due, as wall-clock unix ms --
+     * last attempt plus the scheduled wait, derived in
+     * metrics since the monotonic deadline is never
+     * printed -- one labelled gauge sample per re-joined
+     * seed, so a scraper can alert on a deadline already
+     * past (the retry should have fired) without adding
+     * the wait to the last attempt itself. 0 while the
+     * seed is ALIVE and no retry is pending; a seed never
+     * re-joined has no line, never a fabricated zero, and
+     * a node that re-joined nothing emits the HELP/TYPE
+     * pair with no samples, like the gauges above. The
+     * stored last attempt is truncated to whole seconds,
+     * so the due time can read up to a second early. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_seed_rejoin_next_due_ms Wall-clock time "
+        "the next re-JOIN to each seed is due, as unix "
+        "milliseconds, by seed (0 when no retry is "
+        "pending).\n"
+        "# TYPE pulse_seed_rejoin_next_due_ms gauge\n") == 0;
+    for (int i = 0; i < m.seed_rejoin_seed_count; i++) {
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_seed_rejoin_next_due_ms{seed=\"%s\"} %lld\n",
+            m.seed_rejoins_by_seed[i].id,
+            (long long)metrics_seed_rejoin_next_due_ms(
+                &m.seed_rejoins_by_seed[i])) == 0;
     }
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_adaptive_fast_cycles_total Probe cycles that "

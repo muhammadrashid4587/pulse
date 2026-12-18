@@ -188,7 +188,9 @@ typedef struct {
      * backoff is reset, not pending); next_due_ms is 0 then too.
      * next_due_ms is scheduling state only — it is never
      * printed, since a monotonic timestamp means nothing
-     * outside this process. */
+     * outside this process; the wall-clock due time
+     * operators see (1.53.0) is derived instead, see
+     * metrics_seed_rejoin_next_due_ms. */
     int64_t failures;
     int64_t next_delay_ms;
     int64_t next_due_ms;
@@ -582,6 +584,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           seed_rejoin_backoff_ms_by_seed=<id>=N,<id>=N|->
  *           seed_rejoin_failures_by_seed=<id>=N,<id>=N|->
  *           seed_last_rejoin_age_ms_by_seed=<id>=N,<id>=N|->
+ *           seed_rejoin_next_due_ms_by_seed=<id>=N,<id>=N|->
  *           adaptive_fast_cycles=N suspect_refuted=N
  *           indirect_expired=N indirect_dropped=N indirect_forwarded=N
  *           indirect_requested=N indirect_answered=N
@@ -688,6 +691,39 @@ void metrics_seed_last_rejoin_age_text(const pulse_metrics_t *m,
  * is the same age in ms as the text form. */
 void metrics_seed_last_rejoin_age_json(const pulse_metrics_t *m,
                                        int64_t now_unix_ms,
+                                       char *buf, size_t len);
+
+/* Wall-clock unix-ms time the next re-JOIN to one seed is due
+ * (1.53.0): last_rejoin_unix_ms + next_delay_ms while a retry
+ * is pending, 0 when none is (seed ALIVE again, streak/wait
+ * reset) or the entry carries no timestamp. Derived, never
+ * stored: the monotonic next_due_ms is scheduling state that
+ * means nothing outside this process, so the due time is
+ * rebuilt on the wall clock from the two fields that already
+ * ride every surface. The stored timestamp is truncated to
+ * whole seconds at record time, so the result can read up
+ * to a second before the monotonic deadline actually fires. */
+int64_t metrics_seed_rejoin_next_due_ms(
+    const pulse_seed_rejoin_entry_t *e);
+
+/* Format the per-seed next-rejoin due times (1.53.0) as a
+ * bare comma list "id=N,id=N" (no spaces) for the METRICS
+ * line, or "-" when no seed has been re-joined yet. N is
+ * metrics_seed_rejoin_next_due_ms above: a future unix-ms
+ * deadline while the seed is down and backing off, 0 once
+ * it is ALIVE and no retry is pending -- so a consumer
+ * reads when the next attempt fires directly instead of
+ * adding the wait (0.56.0) to the last attempt (0.55.0)
+ * itself. Every re-joined seed rides, even one GC'd out of
+ * the member table; a seed never re-joined has no entry. */
+void metrics_seed_rejoin_next_due_text(const pulse_metrics_t *m,
+                                       char *buf, size_t len);
+
+/* Format the per-seed next-rejoin due times (1.53.0) as a
+ * JSON object "{\"id\":N,...}" for embedding in the JSON
+ * metrics object, or "{}" when no seed has been re-joined
+ * yet. N is the same due time as the text form. */
+void metrics_seed_rejoin_next_due_json(const pulse_metrics_t *m,
                                        char *buf, size_t len);
 
 /* Format the detection-latency histogram as a bare comma list

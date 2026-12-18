@@ -23,7 +23,7 @@ int main(void) {
      * time (0.56.0's backoff breakdown pushed the two-seed line
      * past 512), and a truncated line drops the latency groups at
      * the end. */
-    char buf[1024];
+    char buf[2048];
     metrics_format(&m, 1700000260000LL, buf, sizeof buf);
     CHECK(m.suspected == 0 && m.dead == 0 && m.refutes == 0 && m.joins == 0);
     CHECK(m.seed_rejoins == 0);
@@ -187,6 +187,7 @@ int main(void) {
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_rejoin_failures_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_last_rejoin_age_ms_by_seed=-") != NULL);
+    CHECK(strstr(buf, "seed_rejoin_next_due_ms_by_seed=-") != NULL);
     CHECK(metrics_seed_rejoin_entry(&m, "127.0.0.1:17101") == NULL);
     {
         char sbuf[128];
@@ -208,6 +209,11 @@ int main(void) {
         metrics_seed_last_rejoin_age_text(&m, 1700000260000LL,
                                           sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "-") == 0);
+        metrics_seed_rejoin_next_due_json(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{}") == 0);
+        metrics_seed_rejoin_next_due_text(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "-") == 0);
+        CHECK(metrics_seed_rejoin_next_due_ms(NULL) == 0);
     }
     /* The delay/due args are the backoff (0.56.0) the caller
      * scheduled for the next retry: the first attempt leaves one
@@ -261,6 +267,15 @@ int main(void) {
      * first-rejoin order like the other per-seed fields. */
     CHECK(strstr(buf, "seed_last_rejoin_age_ms_by_seed=127.0.0.1:17101="
                       "60000,127.0.0.1:17103=110000") != NULL);
+    /* Per-seed next-rejoin due times (1.53.0): last attempt
+     * plus the scheduled wait -- 17101 due 20000 after
+     * 1700000200000, 17103 due 10000 after 1700000150000. */
+    CHECK(strstr(buf, "seed_rejoin_next_due_ms_by_seed=127.0.0.1:17101="
+                      "1700000220000,127.0.0.1:17103=1700000160000") != NULL);
+    CHECK(metrics_seed_rejoin_next_due_ms(&m.seed_rejoins_by_seed[0]) ==
+          1700000220000LL);
+    CHECK(metrics_seed_rejoin_next_due_ms(&m.seed_rejoins_by_seed[1]) ==
+          1700000160000LL);
     {
         char sbuf[128];
         metrics_seed_rejoins_json(&m, sbuf, sizeof sbuf);
@@ -301,6 +316,12 @@ int main(void) {
                                           sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":0,"
                            "\"127.0.0.1:17103\":0}") == 0);
+        metrics_seed_rejoin_next_due_json(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":1700000220000,"
+                           "\"127.0.0.1:17103\":1700000160000}") == 0);
+        metrics_seed_rejoin_next_due_text(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "127.0.0.1:17101=1700000220000,"
+                           "127.0.0.1:17103=1700000160000") == 0);
     }
     /* A NULL seed id counts only the total: the breakdown keeps
      * agreeing with it (the total can run ahead if a caller ever
@@ -326,6 +347,21 @@ int main(void) {
     CHECK(m.seed_rejoin_seed_count == 2);
     metrics_reset_seed_backoff(&m, NULL);
     CHECK(m.seed_rejoin_seed_count == 2);
+    /* Next-due (1.53.0) follows the reset: 17101 ALIVE again
+     * reads due 0 (no retry pending, entry intact), 17103
+     * still backing off keeps its deadline. */
+    CHECK(metrics_seed_rejoin_next_due_ms(&m.seed_rejoins_by_seed[0]) == 0);
+    CHECK(metrics_seed_rejoin_next_due_ms(&m.seed_rejoins_by_seed[1]) ==
+          1700000160000LL);
+    {
+        char sbuf[128];
+        metrics_seed_rejoin_next_due_text(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "127.0.0.1:17101=0,"
+                           "127.0.0.1:17103=1700000160000") == 0);
+        metrics_seed_rejoin_next_due_json(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":0,"
+                           "\"127.0.0.1:17103\":1700000160000}") == 0);
+    }
     /* Cluster seed-rejoin-count histogram (1.43.0): lifetime
      * per-seed counts read against the member table, bucketed
      * on the decade 0/10/100/1000/10000 scale. Members with

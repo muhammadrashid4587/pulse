@@ -332,6 +332,28 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 6e. Per-seed next-rejoin due time (1.53.0): the healed seed
+# has no retry pending, so its due time reads 0 on all three
+# surfaces (entry intact, like the streak/backoff reset).
+if echo "$metrics" | grep -q "seed_rejoin_next_due_ms_by_seed=127.0.0.1:17401=0"; then
+    note ok "METRICS clears the healed seed's next-rejoin due time"
+else
+    note fail "METRICS clears the healed seed's next-rejoin due time"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -q '"seed_rejoin_next_due_ms":{"127.0.0.1:17401":0}'; then
+    note ok "JSON clears the healed seed's next-rejoin due time"
+else
+    note fail "JSON clears the healed seed's next-rejoin due time"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q 'pulse_seed_rejoin_next_due_ms{seed="127.0.0.1:17401"} 0'; then
+    note ok "PROMETHEUS clears the healed seed's next-rejoin due time"
+else
+    note fail "PROMETHEUS clears the healed seed's next-rejoin due time"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
 # re-JOIN still fires on the ~5 s tick, but the next waits 10 s
@@ -440,6 +462,26 @@ for surf in metrics json prom; do
     else
         note fail "$(echo "$surf" | tr a-z A-Z) ages the dead seed's last rejoin (firing now)"
         echo "--- $surf age: $age"
+    fi
+done
+
+# Per-seed next-rejoin due time (1.53.0): the dead seed's
+# next attempt is due one scheduled wait (~20 s) after its
+# last, so the deadline sits in the near future -- after
+# now minus the 1 s whole-second truncation slack, and
+# within the wait plus slack -- on all three surfaces.
+now_ms=$(( $(date +%s) * 1000 ))
+for surf in metrics json prom; do
+    case "$surf" in
+        metrics) due="$(echo "$n3metrics" | sed -n 's/.*seed_rejoin_next_due_ms_by_seed=127\.0\.0\.1:17409=\([0-9]*\).*/\1/p')" ;;
+        json) due="$(echo "$n3json" | sed -n 's/.*"seed_rejoin_next_due_ms":{"127\.0\.0\.1:17409":\([0-9]*\)}.*/\1/p')" ;;
+        prom) due="$(echo "$n3prom" | sed -n 's/.*pulse_seed_rejoin_next_due_ms{seed="127\.0\.0\.1:17409"} \([0-9]*\).*/\1/p')" ;;
+    esac
+    if [ -n "$due" ] && [ "$due" -gt $((now_ms - 2000)) ] && [ "$due" -lt $((now_ms + 23000)) ]; then
+        note ok "$(echo "$surf" | tr a-z A-Z) puts the dead seed's next rejoin in the near future"
+    else
+        note fail "$(echo "$surf" | tr a-z A-Z) puts the dead seed's next rejoin in the near future"
+        echo "--- $surf due: $due now_ms: $now_ms"
     fi
 done
 

@@ -543,6 +543,49 @@ void metrics_seed_last_rejoin_age_json(const pulse_metrics_t *m,
     snprintf(buf + used, len - used, "}");
 }
 
+int64_t metrics_seed_rejoin_next_due_ms(
+    const pulse_seed_rejoin_entry_t *e) {
+    if (!e || e->last_rejoin_unix_ms <= 0 || e->next_delay_ms <= 0)
+        return 0;
+    return e->last_rejoin_unix_ms + e->next_delay_ms;
+}
+
+void metrics_seed_rejoin_next_due_text(const pulse_metrics_t *m,
+                                       char *buf, size_t len) {
+    size_t used = 0;
+    if (m->seed_rejoin_seed_count <= 0) {
+        snprintf(buf, len, "-");
+        return;
+    }
+    for (int i = 0; i < m->seed_rejoin_seed_count; i++) {
+        int w = snprintf(buf + used, len - used, "%s%s=%lld",
+                         i == 0 ? "" : ",",
+                         m->seed_rejoins_by_seed[i].id,
+                         (long long)metrics_seed_rejoin_next_due_ms(
+                             &m->seed_rejoins_by_seed[i]));
+        if (w < 0 || (size_t)w >= len - used) return;
+        used += (size_t)w;
+    }
+}
+
+void metrics_seed_rejoin_next_due_json(const pulse_metrics_t *m,
+                                       char *buf, size_t len) {
+    size_t used = 0;
+    int w = snprintf(buf, len, "{");
+    if (w < 0 || (size_t)w >= len) return;
+    used += (size_t)w;
+    for (int i = 0; i < m->seed_rejoin_seed_count; i++) {
+        w = snprintf(buf + used, len - used, "%s\"%s\":%lld",
+                     i == 0 ? "" : ",",
+                     m->seed_rejoins_by_seed[i].id,
+                     (long long)metrics_seed_rejoin_next_due_ms(
+                         &m->seed_rejoins_by_seed[i]));
+        if (w < 0 || (size_t)w >= len - used) return;
+        used += (size_t)w;
+    }
+    snprintf(buf + used, len - used, "}");
+}
+
 void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
                     char *buf, size_t len) {
     char detect[96], suspect_dead[96], refute[96], rtt[96];
@@ -562,6 +605,8 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
     char failures[1408];
     /* Per-seed last-rejoin ages (1.51.0): same shape/bound. */
     char last_rejoin_age[1408];
+    /* Per-seed next-rejoin due times (1.53.0): same shape/bound. */
+    char next_due[1408];
     format_group(detect, sizeof detect, m->detect_samples, m->detect_sum_ms,
                  m->detect_max_ms);
     format_group(suspect_dead, sizeof suspect_dead, m->suspect_dead_samples,
@@ -581,6 +626,7 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
     metrics_seed_last_rejoin_age_text(m, now_unix_ms,
                                       last_rejoin_age,
                                       sizeof last_rejoin_age);
+    metrics_seed_rejoin_next_due_text(m, next_due, sizeof next_due);
     snprintf(buf, len,
              "METRICS suspected=%lld dead=%lld refutes=%lld joins=%lld "
              "seed_rejoins=%lld seed_rejoins_by_seed=%s "
@@ -588,6 +634,7 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
              "seed_rejoin_backoff_ms_by_seed=%s "
              "seed_rejoin_failures_by_seed=%s "
              "seed_last_rejoin_age_ms_by_seed=%s "
+             "seed_rejoin_next_due_ms_by_seed=%s "
              "adaptive_fast_cycles=%lld suspect_refuted=%lld "
              "indirect_expired=%lld indirect_dropped=%lld "
              "indirect_forwarded=%lld indirect_requested=%lld "
@@ -599,7 +646,7 @@ void metrics_format(const pulse_metrics_t *m, int64_t now_unix_ms,
              (long long)m->suspected, (long long)m->dead,
              (long long)m->refutes, (long long)m->joins,
              (long long)m->seed_rejoins, by_seed, last_rejoin, backoff,
-             failures, last_rejoin_age,
+             failures, last_rejoin_age, next_due,
              (long long)m->adaptive_fast_cycles,
              (long long)m->suspect_refuted,
              (long long)m->indirect_expired,

@@ -2238,6 +2238,7 @@ int main(void) {
             "seed_rejoin_backoff_ms_by_seed=- "
             "seed_rejoin_failures_by_seed=- "
             "seed_last_rejoin_age_ms_by_seed=- "
+            "seed_rejoin_next_due_ms_by_seed=- "
             "adaptive_fast_cycles=0 suspect_refuted=0 "
             "indirect_expired=0 indirect_dropped=0 "
             "indirect_forwarded=0 indirect_requested=0 "
@@ -2626,6 +2627,10 @@ int main(void) {
      * seed's most recent re-JOIN aged against now -- {}
      * here, canned metrics all zeros. */
     CHECK(strstr(reply, "\"seed_last_rejoin_age_ms\":{}") != NULL);
+    /* Per-seed next-rejoin due times (1.53.0): same shape,
+     * when the next re-JOIN is due -- {} here, canned
+     * metrics all zeros. */
+    CHECK(strstr(reply, "\"seed_rejoin_next_due_ms\":{}") != NULL);
     /* Forwarded indirect probes (1.5.0): the metrics object
      * carries "indirect_forwarded" right after
      * "indirect_dropped" — both 0 here, since the canned
@@ -3249,6 +3254,13 @@ int main(void) {
         }
         CHECK(age1 > 0 && age3 > 0 && age1 - age3 == 100000LL);
     }
+    /* Per-seed next-rejoin due times in JSON (1.53.0):
+     * canned last attempt plus scheduled wait, right after
+     * the ages object -- 17101 due 10000 after
+     * 1700000100000, 17103 reset to 0 when it came back. */
+    CHECK(strstr(reply,
+                 "\"seed_rejoin_next_due_ms\":{\"127.0.0.1:17101\":"
+                 "1700000110000,\"127.0.0.1:17103\":0}") != NULL);
     {
         /* 64 KB, not 32 KB: the reply grows a family at a time
          * (0.55.0's pulse_seed_last_rejoin_ms pushed it past 8 KB
@@ -3324,6 +3336,18 @@ int main(void) {
             if (a3) CHECK(sscanf(a3, "%*[^}]%*c %lld", &age3) == 1);
             CHECK(age1 > 0 && age3 > 0 && age1 - age3 == 100000LL);
         }
+        /* Per-seed next-rejoin due times (1.53.0): canned
+         * deadlines as a labelled gauge, right after the
+         * age gauge -- 17101 due 1700000110000, 17103
+         * reset to 0. HELP/TYPE pair too. */
+        CHECK(strstr(preply, "# HELP pulse_seed_rejoin_next_due_ms ") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_seed_rejoin_next_due_ms gauge\n") != NULL);
+        CHECK(strstr(preply,
+                     "pulse_seed_rejoin_next_due_ms{seed=\"127.0.0.1:17101\"} "
+                     "1700000110000\n") != NULL);
+        CHECK(strstr(preply,
+                     "pulse_seed_rejoin_next_due_ms{seed=\"127.0.0.1:17103\"} "
+                     "0\n") != NULL);
         CHECK(strstr(preply, "pulse_adaptive_fast_cycles_total 5\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_refuted_total 1\n") != NULL);
         /* Relayed indirect probes expired (1.3.0): the canned 3
