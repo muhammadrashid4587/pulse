@@ -2869,13 +2869,23 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
      * ALIVE (no backoff pending), the scheduled delay while it
      * is down and being backed off, so a JSON consumer can tell
      * a seed that is merely quiet from one whose retry has
-     * backed off to the 30 s cap. */
+     * backed off to the 30 s cap.
+     * Per-seed rejoin failures (1.46.0): the same shape again,
+     * but each seed's current consecutive unanswered re-JOIN
+     * streak -- {"127.0.0.1:17101":1} -- or {} when no seed has
+     * been re-joined yet; 0 while the seed is ALIVE (streak
+     * reset), so a JSON consumer can pin the exact schedule
+     * stage the jittered delay only approximates, and tell
+     * which seed is gone from the cluster histogram (1.45.0)
+     * alone. */
     char srjson[1408];
     metrics_seed_rejoins_json(&m, srjson, sizeof srjson);
     char srljson[1408];
     metrics_seed_last_rejoin_json(&m, srljson, sizeof srljson);
     char srbjson[1408];
     metrics_seed_rejoin_backoff_json(&m, srbjson, sizeof srbjson);
+    char srfjson[1408];
+    metrics_seed_rejoin_failures_json(&m, srfjson, sizeof srfjson);
     /* WATCH subscribers (0.33.0): the same counts METRICS reports,
      * as a top-level "watch" object — how many WATCH streams are
      * connected right now, and how many sessions since startup —
@@ -2924,6 +2934,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "],\"metrics\":{\"suspected\":%lld,\"dead\":%lld,\"refutes\":%lld,"
         "\"joins\":%lld,\"seed_rejoins\":%lld,\"seed_rejoins_by_seed\":%s,"
         "\"seed_last_rejoin_ms\":%s,\"seed_rejoin_backoff_ms\":%s,"
+        "\"seed_rejoin_failures\":%s,"
         "\"adaptive_fast_cycles\":%lld,"
         "\"indirect_expired\":%lld,\"indirect_dropped\":%lld,"
         "\"indirect_forwarded\":%lld,\"indirect_requested\":%lld,"
@@ -2968,7 +2979,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"gossip_digest_size\":%d,\"phi_threshold\":%.2f}\nEND\n",
         (long long)m.suspected, (long long)m.dead, (long long)m.refutes,
         (long long)m.joins, (long long)m.seed_rejoins, srjson, srljson,
-        srbjson,
+        srbjson, srfjson,
         (long long)m.adaptive_fast_cycles,
         (long long)m.indirect_expired,
         (long long)m.indirect_dropped,
@@ -3258,6 +3269,30 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_seed_rejoin_backoff_ms{seed=\"%s\"} %lld\n",
             m.seed_rejoins_by_seed[i].id,
             (long long)m.seed_rejoins_by_seed[i].next_delay_ms) == 0;
+    }
+    /* Per-seed rejoin failures (1.46.0): each seed's current
+     * consecutive unanswered re-JOIN streak, one labelled gauge
+     * sample per re-joined seed -- the exact policy state behind
+     * the jittered backoff delay above, so a scraper can alert
+     * on a streak past 10 (a seed gone for a long stretch)
+     * without inferring the stage from a jittered delay, and
+     * name the seed the cluster failures histogram (1.45.0)
+     * only buckets. A seed never re-joined has no line, never a
+     * fabricated zero, and a node that re-joined nothing emits
+     * the HELP/TYPE pair with no samples, like the gauges above.
+     * 0 while the seed is ALIVE (streak reset). The plain name
+     * is free: the cluster histogram is
+     * pulse_seed_rejoin_failures_hist. */
+    ok &= prom_add(&buf, &cap, &used,
+        "# HELP pulse_seed_rejoin_failures Consecutive unanswered "
+        "re-JOINs to each seed: the current failure streak behind "
+        "the backoff, 0 while the seed is ALIVE, by seed.\n"
+        "# TYPE pulse_seed_rejoin_failures gauge\n") == 0;
+    for (int i = 0; i < m.seed_rejoin_seed_count; i++) {
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_seed_rejoin_failures{seed=\"%s\"} %lld\n",
+            m.seed_rejoins_by_seed[i].id,
+            (long long)m.seed_rejoins_by_seed[i].failures) == 0;
     }
     ok &= prom_add(&buf, &cap, &used,
         "# HELP pulse_adaptive_fast_cycles_total Probe cycles that "

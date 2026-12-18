@@ -513,6 +513,7 @@ void metrics_note_rtt(pulse_metrics_t *m, int64_t rtt_ms);
  *           seed_rejoins_by_seed=<id>=N,<id>=N|->
  *           seed_last_rejoin_ms_by_seed=<id>=N,<id>=N|->
  *           seed_rejoin_backoff_ms_by_seed=<id>=N,<id>=N|->
+ *           seed_rejoin_failures_by_seed=<id>=N,<id>=N|->
  *           adaptive_fast_cycles=N suspect_refuted=N
  *           indirect_expired=N indirect_dropped=N indirect_forwarded=N
  *           indirect_requested=N indirect_answered=N
@@ -571,6 +572,23 @@ void metrics_seed_rejoin_backoff_text(const pulse_metrics_t *m, char *buf,
  * in ms as the text form. */
 void metrics_seed_rejoin_backoff_json(const pulse_metrics_t *m, char *buf,
                                       size_t len);
+
+/* Format the per-seed seed-rejoin failures (1.46.0) as a bare
+ * comma list "id=N,id=N" (no spaces) for the METRICS line, or
+ * "-" when no seed has been re-joined yet. N is the seed's
+ * current consecutive unanswered re-JOIN streak -- the exact
+ * policy state behind the jittered backoff delay: 0 while the
+ * seed is ALIVE (streak reset), climbing by one per unanswered
+ * attempt while it is down. */
+void metrics_seed_rejoin_failures_text(const pulse_metrics_t *m, char *buf,
+                                       size_t len);
+
+/* Format the per-seed seed-rejoin failures (1.46.0) as a JSON
+ * object "{\"id\":N,...}" for embedding in the JSON metrics
+ * object, or "{}" when no seed has been re-joined yet. N is
+ * the same streak as the text form. */
+void metrics_seed_rejoin_failures_json(const pulse_metrics_t *m, char *buf,
+                                       size_t len);
 
 /* Format the detection-latency histogram as a bare comma list
  * "a,b,c,d,e" (no brackets) for embedding in a JSON array. */

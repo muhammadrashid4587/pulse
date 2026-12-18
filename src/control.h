@@ -243,7 +243,13 @@
  *       the node will wait before the next re-JOIN to each seed,
  *       "-" under the same rule; 0 while the seed is ALIVE (no
  *       backoff pending), the scheduled delay while it is down
- *       and being backed off.
+ *       and being backed off. Per-seed rejoin failures
+ *       (1.46.0): "seed_rejoin_failures_by_seed=<id>=N,<id>=N"
+ *       rides right after the backoff delays -- each seed's
+ *       current consecutive unanswered re-JOIN streak, the
+ *       exact policy state behind the jittered delay, "-" under
+ *       the same rule; 0 while the seed is ALIVE (streak
+ *       reset), climbing by one per unanswered attempt.
  *       Per-member phi (0.44.0): after the METRICS line, one
  *       "PHI <id> <value>" line per member that has a phi — phi
  *       mode on, not self, heartbeat history with at least

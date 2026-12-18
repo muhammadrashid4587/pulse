@@ -257,6 +257,28 @@ else
     echo "--- prom"; echo "$prom"
 fi
 
+# 6c. Per-seed failures reset (1.46.0): node 2's seed is ALIVE, so
+# its consecutive-failure streak reset to 0 on all three surfaces
+# (entry intact, like the backoff above).
+if echo "$metrics" | grep -q "seed_rejoin_failures_by_seed=127.0.0.1:17401=0"; then
+    note ok "METRICS resets the failure streak to 0 once the seed is ALIVE"
+else
+    note fail "METRICS resets the failure streak to 0 once the seed is ALIVE"
+    echo "--- metrics"; echo "$metrics"
+fi
+if echo "$json" | grep -q '"seed_rejoin_failures":{"127.0.0.1:17401":0}'; then
+    note ok "JSON resets the failure streak to 0 once the seed is ALIVE"
+else
+    note fail "JSON resets the failure streak to 0 once the seed is ALIVE"
+    echo "--- json"; echo "$json"
+fi
+if echo "$prom" | grep -q 'pulse_seed_rejoin_failures{seed="127.0.0.1:17401"} 0'; then
+    note ok "PROMETHEUS resets the failure streak to 0 once the seed is ALIVE"
+else
+    note fail "PROMETHEUS resets the failure streak to 0 once the seed is ALIVE"
+    echo "--- prom"; echo "$prom"
+fi
+
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
 # re-JOIN still fires on the ~5 s tick, but the next waits 10 s
@@ -324,6 +346,28 @@ if [ -n "$n3pb" ] && [ "$n3pb" -ge 18000 ] && [ "$n3pb" -le 22000 ]; then
     note ok "PROMETHEUS gauges the dead seed's backoff delay"
 else
     note fail "PROMETHEUS gauges the dead seed's backoff delay"
+    echo "--- n3 prom"; echo "$n3prom"
+fi
+
+# Per-seed failures (1.46.0): the dead seed missed twice by the
+# second observation, so its exact streak reads 2 on all three
+# surfaces (the jitter-free stage behind the ~20 s delay).
+if echo "$n3metrics" | grep -q "seed_rejoin_failures_by_seed=127.0.0.1:17409=2"; then
+    note ok "METRICS reports the dead seed's failure streak"
+else
+    note fail "METRICS reports the dead seed's failure streak"
+    echo "--- n3 metrics"; echo "$n3metrics"
+fi
+if echo "$n3json" | grep -q '"seed_rejoin_failures":{"127.0.0.1:17409":2}'; then
+    note ok "JSON reports the dead seed's failure streak"
+else
+    note fail "JSON reports the dead seed's failure streak"
+    echo "--- n3 json"; echo "$n3json"
+fi
+if echo "$n3prom" | grep -q 'pulse_seed_rejoin_failures{seed="127.0.0.1:17409"} 2'; then
+    note ok "PROMETHEUS gauges the dead seed's failure streak"
+else
+    note fail "PROMETHEUS gauges the dead seed's failure streak"
     echo "--- n3 prom"; echo "$n3prom"
 fi
 

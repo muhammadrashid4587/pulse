@@ -185,6 +185,7 @@ int main(void) {
     CHECK(strstr(buf, "seed_rejoins_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_last_rejoin_ms_by_seed=-") != NULL);
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=-") != NULL);
+    CHECK(strstr(buf, "seed_rejoin_failures_by_seed=-") != NULL);
     CHECK(metrics_seed_rejoin_entry(&m, "127.0.0.1:17101") == NULL);
     {
         char sbuf[128];
@@ -195,6 +196,10 @@ int main(void) {
         metrics_seed_rejoin_backoff_json(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "{}") == 0);
         metrics_seed_rejoin_backoff_text(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "-") == 0);
+        metrics_seed_rejoin_failures_json(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{}") == 0);
+        metrics_seed_rejoin_failures_text(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "-") == 0);
     }
     /* The delay/due args are the backoff (0.56.0) the caller
@@ -239,6 +244,10 @@ int main(void) {
                       "1700000200000,127.0.0.1:17103=1700000150000") != NULL);
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=127.0.0.1:17101="
                       "20000,127.0.0.1:17103=10000") != NULL);
+    /* Per-seed failures (1.46.0): the exact streaks behind the
+     * delays above -- 17101 missed twice, 17103 once. */
+    CHECK(strstr(buf, "seed_rejoin_failures_by_seed=127.0.0.1:17101=2,"
+                      "127.0.0.1:17103=1") != NULL);
     {
         char sbuf[128];
         metrics_seed_rejoins_json(&m, sbuf, sizeof sbuf);
@@ -257,6 +266,11 @@ int main(void) {
                            "\"127.0.0.1:17103\":10000}") == 0);
         metrics_seed_rejoin_backoff_text(&m, sbuf, sizeof sbuf);
         CHECK(strcmp(sbuf, "127.0.0.1:17101=20000,127.0.0.1:17103=10000") == 0);
+        metrics_seed_rejoin_failures_json(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "{\"127.0.0.1:17101\":2,"
+                           "\"127.0.0.1:17103\":1}") == 0);
+        metrics_seed_rejoin_failures_text(&m, sbuf, sizeof sbuf);
+        CHECK(strcmp(sbuf, "127.0.0.1:17101=2,127.0.0.1:17103=1") == 0);
     }
     /* A NULL seed id counts only the total: the breakdown keeps
      * agreeing with it (the total can run ahead if a caller ever
@@ -487,6 +501,10 @@ int main(void) {
     metrics_format(&m, buf, sizeof buf);
     CHECK(strstr(buf, "seed_rejoin_backoff_ms_by_seed=127.0.0.1:17101=0,"
                       "127.0.0.1:17103=10000") != NULL);
+    /* After the reset above, 17101's streak reads 0 (healthy,
+     * entry intact) while 17103 still carries its 1. */
+    CHECK(strstr(buf, "seed_rejoin_failures_by_seed=127.0.0.1:17101=0,"
+                      "127.0.0.1:17103=1") != NULL);
 
     /* A refuted suspicion: a peer that sat SUSPECT came back ALIVE.
      * Locally revived peers record how long the suspicion lasted;
