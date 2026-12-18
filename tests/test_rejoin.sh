@@ -447,6 +447,15 @@ else
     note fail "PROMETHEUS counts no pending seed retry after healing"
     echo "--- prom"; echo "$prom"
 fi
+# 6h. Pending count on STATUS (1.60.0): the one-line health
+# check trails the same real 0 after total=.
+status="$("$CTL" 127.0.0.1:18402 STATUS 2>/dev/null)"
+if echo "$status" | grep -qE " total=[0-9]+ seed_rejoin_pending=0$"; then
+    note ok "STATUS counts no pending seed retry after healing"
+else
+    note fail "STATUS counts no pending seed retry after healing"
+    echo "--- status"; echo "$status"
+fi
 
 # 7. Seed-rejoin backoff (0.56.0): node 3's seed (127.0.0.1:17409)
 # never comes up at all — nothing ever listens there. Its first
@@ -619,6 +628,21 @@ if echo "$n3prom" | grep -q '^pulse_seed_rejoin_pending 1$'; then
 else
     note fail "PROMETHEUS counts the dead seed's pending retry"
     echo "--- prom"; echo "$n3prom"
+fi
+# Pending count on STATUS (1.60.0): node 3's STATUS trails
+# the same 1, and its periodic STATUS log line carries it too.
+n3status="$("$CTL" 127.0.0.1:18403 STATUS 2>/dev/null)"
+if echo "$n3status" | grep -qE " total=[0-9]+ seed_rejoin_pending=1$"; then
+    note ok "STATUS counts the dead seed's pending retry"
+else
+    note fail "STATUS counts the dead seed's pending retry"
+    echo "--- status"; echo "$n3status"
+fi
+if grep -qE "STATUS alive=[0-9]+ suspect=[0-9]+ dead=[0-9]+ total=[0-9]+ seed_rejoin_pending=1$" "$TMP/n3.log"; then
+    note ok "periodic STATUS log counts the dead seed's pending retry"
+else
+    note fail "periodic STATUS log counts the dead seed's pending retry"
+    echo "--- n3 log tail"; tail -n 5 "$TMP/n3.log"
 fi
 
 echo "test_rejoin: $PASS passed, $FAIL failed"

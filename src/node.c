@@ -3323,10 +3323,16 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
     }
     /* 5. Periodic STATUS line. */
     int st_alive = 0, st_suspect = 0, st_dead = 0;
+    int st_seed_pending = 0;
     if (cycle % 10 == 0) {
         st_alive = member_count_state(&g_table, MEMBER_ALIVE);
         st_suspect = member_count_state(&g_table, MEMBER_SUSPECT);
         st_dead = member_count_state(&g_table, MEMBER_DEAD);
+        /* Pending seed retries (1.60.0): same trailing count
+         * the control STATUS carries, so the periodic log line
+         * shows a seed still unreachable without a control
+         * poll. Read under g_lock with the table counts. */
+        st_seed_pending = metrics_seed_rejoin_pending_count(&g_metrics);
     }
     /* 6. Periodic membership save (see PERSIST_EVERY_CYCLES). */
     member_table_t persist_copy;
@@ -3581,8 +3587,10 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
         log_line("SYNC %s", sync_id);
     }
     if (cycle % 10 == 0) {
-        log_line("STATUS alive=%d suspect=%d dead=%d total=%d", st_alive,
-                 st_suspect, st_dead, st_alive + st_suspect + st_dead);
+        log_line("STATUS alive=%d suspect=%d dead=%d total=%d"
+                 " seed_rejoin_pending=%d", st_alive,
+                 st_suspect, st_dead, st_alive + st_suspect + st_dead,
+                 st_seed_pending);
     }
     if (do_persist) {
         pulse_members_save(g_cfg.data_dir, &persist_copy, g_self_id,

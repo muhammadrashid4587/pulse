@@ -903,6 +903,17 @@ building block, not a production service mesh.
   seeds do not count), unlike the countdown map, which
   drops a healed seed entirely. See "Per-seed
   seed-rejoin next-due-in breakdown" below.
+- Pending seed-retry count on STATUS (1.60.0): the same
+  count now trails both one-line health checks as
+  `seed_rejoin_pending=<n>` — after `total=` on the
+  control-plane `STATUS` reply and on the periodic
+  `STATUS alive=... total=...` log line — so the check an
+  operator already polls or greps also answers "is any
+  seed still unreachable" without a second `METRICS`
+  poll. Same gate and reading as 1.59.0 (GC'd seeds
+  included, healed/never-re-joined not counting, 0 a
+  real nothing-pending reading, always present). See
+  "Per-seed seed-rejoin next-due-in breakdown" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -1677,8 +1688,8 @@ episode — see "Flap-rate alert"), `FLAPOK <id> flaps=2 threshold=3` (the same 
 recent flap count fell back below the threshold as flaps aged out of the window, once per episode — the mirror of `FLAPRATE`, 0.76.0), `SYNC <id>` (a periodic full-table exchange was sent to that
 peer), `ADAPTIVE fast probe=Nms suspects=N` when the probe interval
 shortens while a peer is SUSPECT and `ADAPTIVE probe=Nms stable`
-when it returns to base, and a `STATUS alive=N suspect=N dead=N total=N` line
-every second.
+when it returns to base, and a `STATUS alive=N suspect=N dead=N total=N seed_rejoin_pending=N`
+line every second (pending count 1.60.0).
 
 Note on sending: `pulse-node` sends on a dedicated socket that is
 `connect()`ed once at startup. Some sandboxed environments refuse
@@ -1707,7 +1718,7 @@ the port beyond localhost.
 # OK version=1.2.3
 
 ./pulse-ctl 127.0.0.1:18401 STATUS
-# STATUS id=127.0.0.1:17101 uptime=42 alive=2 suspect=0 dead=0 total=2
+# STATUS id=127.0.0.1:17101 uptime=42 alive=2 suspect=0 dead=0 total=2 seed_rejoin_pending=0
 # END
 
 ./pulse-ctl 127.0.0.1:18401 LEAVE 127.0.0.1:17102
@@ -1750,7 +1761,7 @@ Commands:
 | ------- | ----- |
 | `MEMBERS` | One `MEMBER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <phi\|-> <annotations\|->` line per member, then `END`. Phi is the peer's current phi (two decimals) when phi-accrual is on and the peer has heartbeat history; `-` otherwise, including self. Annotations are the member's comma-separated `key=value` list, `-` when it carries none. |
 | `PEERS` | One `PEER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <last-seen-ms\|-> <seed\|peer-file\|discovered\|self>` line per member, then `END`. Last-seen is the ms since this node last heard directly from the peer (`-` for self and for a peer never heard from, e.g. a seed that never answered); the source says where the peer came from — a `--seed` flag, the `--peer-file` roster (or a peer removed from it but kept because it was still ALIVE), or gossip/a JOIN from a peer the node was never told about. A peer named with both `--seed` and `--peer-file` reports as `seed`: the flag outranks the file. See "Peer provenance" below. |
-| `STATUS` | One `STATUS id=<self> uptime=<seconds> alive=N suspect=N dead=N total=N` line, then `END`. |
+| `STATUS` | One `STATUS id=<self> uptime=<seconds> alive=N suspect=N dead=N total=N seed_rejoin_pending=N` line (pending count 1.60.0), then `END`. |
 | `META <key=value>` | Set one annotation on this node itself: `OK <key=value>`. The change is gossiped with the next digest and persisted to the data dir, so it survives a restart. Bad syntax: `ERR invalid meta <arg>`; a ninth distinct key: `ERR meta full (max 8)`; missing argument: `ERR usage: META <key=value>`. |
 | `LEAVE <member-id>` | `OK <id>`: the member is dropped from the table and a tombstone is recorded, which is gossiped as DEAD so peers mark it DEAD and GC it on their own retention. A live member comes back — direct contact is proof of life, and gossip refutation bumps its incarnation — so `LEAVE` cannot declare a healthy node dead. Unknown member: `ERR unknown member <id>`; self: `ERR cannot leave self`; missing id: `ERR usage: LEAVE <member-id>`. |
 | `RELOAD` | Re-read `--peer-file` and merge it into the seed list — the same reload SIGHUP triggers, for an operator who cannot send the node a signal: `OK peers=N added=A dropped=D kept=K bad=B`. `peers` is how many peers the file lists; `added`/`dropped`/`kept` are the merge outcome (a still-ALIVE peer removed from the file is kept, never dropped on a file edit alone); `bad` is how many lines were skipped as malformed. No `--peer-file`: `ERR no peer file`. Unreadable file: `ERR cannot read peer file <path>: <reason>`, and the old list is kept. |
@@ -5445,6 +5456,21 @@ anchored exact-`METRICS` line widened) and
 integration in `tests/test_rejoin.sh` (healed seed 0
 and dead seed 1 on all three surfaces).
 
+Since 1.60.0 the same count also trails both one-line
+health checks as `seed_rejoin_pending=<n>`: after
+`total=` on the control-plane `STATUS` reply and on
+the periodic `STATUS alive=... total=...` log line,
+so the check an operator already polls or greps
+answers "is any seed still unreachable" without a
+second `METRICS` poll. Same reading as above — GC'd
+seeds included, a healed or never-re-joined seed not
+counting, 0 emitted as a real nothing-pending
+reading, always present. Covered by unit tests in
+`tests/test_control.c` (canned 0 and canned 1 trailing
+`STATUS`) and integration in `tests/test_rejoin.sh`
+(healed seed 0 on `STATUS`, dead seed 1 on `STATUS`
+and in the periodic log line).
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -7533,7 +7559,9 @@ make test
   (1.58.0) is checked on the healed seed's member object
   (`null`, no retry pending) and self (all `null`). The
   pending count (1.59.0) reads 0 for the healed seed and
-  1 for the dead seed in all three views.
+  1 for the dead seed in all three views, and on
+  `STATUS` (1.60.0) the same 0 / 1, the dead seed's 1
+  also in its periodic `STATUS` log line.
 - `tests/test_sync.sh`: integration test for anti-entropy — a 2-node
   cluster with `--sync-interval-ms 2000` converges, both nodes log a
   periodic `SYNC` line to each other within a few seconds, and both
@@ -8195,3 +8223,4 @@ Done in 0.50.0.
 - ~~Per-seed seed-rejoin next-due-in breakdown: the cluster next-due-in histogram (1.56.0) bucketed the remaining waits but could not name which seed sits in which bucket, and naming it needed client-side countdown of every per-seed due time (1.53.0); the time still remaining until each pending seed's next re-JOIN (due minus now, clamped to 0 past the deadline -- due now/overdue or the second-truncated timestamp reading it early; only seeds with a retry pending, a recovered seed dropping out instead of reading a due-now 0, the histogram's exclusion rule, never-re-joined no entry, every pending seed riding even after GC unlike the histogram's table sample, first-rejoin order) now rides as `seed_rejoin_next_due_in_ms_by_seed=<id>=N,<id>=N` in `METRICS` (after the due times, `-` when nothing pending), `"seed_rejoin_next_due_in_ms":{"id":N}` in `JSON` (after `seed_rejoin_next_due_ms`, `{}` when nothing pending), and labelled `pulse_seed_rejoin_next_due_in_ms{seed="<id>"}` gauge in `PROMETHEUS` (HELP/TYPE, no samples when nothing pending), a snapshot walking left with the clock; covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`; 1.57.0.~~ Done in 1.57.0.
 - ~~Per-member / SNAPSHOT seed-rejoin countdown: the remaining wait rode only the per-seed maps (1.57.0) and bucketed cluster-wide (1.56.0), so a JSON consumer filtering members[] had to join the maps by id and a watcher saw only the due time (1.54.0) to count down itself; the countdown now rides as `"seed_rejoin_next_due_in_ms"` on the JSON member object after `"seed_rejoin_next_due_ms"` (seventh per-member seed field) and live as trailing `seed_rejoin_next_due_in_ms=<n>` after `seed_rejoin_next_due_ms` on WATCH SNAPSHOT, pending-only (due minus now, clamped to 0 past the deadline; healed seed null/absent instead of a due-now 0 while its other six fields keep reset numbers, self/non-seed/never-re-joined null/absent, GC'd seed only in the per-seed maps), EVENT/persisted lines not freezing it yet since a frozen countdown goes stale at record time; covered by unit tests in `tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-JSON checks widened; 1.58.0.~~ Done in 1.58.0.
 - ~~Pending seed-retry count: the countdown maps (1.57.0) named each pending seed and the histogram (1.56.0) bucketed the waits, but "is any seed still unreachable" took counting map entries or labelled series client-side, and no surface carried the plain count the slow/quiet peer warnings have; how many seeds have a re-JOIN retry pending (the countdown maps' own pending gate, GC'd seeds included unlike the histogram's table sample, healed and never-re-joined seeds not counting, 0 emitted as a real nothing-pending reading) now rides as `seed_rejoin_pending=<n>` in `METRICS` (after the countdown map), `"seed_rejoin_pending":<n>` in the `JSON` metrics object (after the countdown object), and unlabelled `pulse_seed_rejoin_pending` gauge in `PROMETHEUS` (HELP/TYPE, always emitted); covered by unit tests in `tests/test_metrics.c`/`tests/test_control.c` and integration in `tests/test_rejoin.sh`, anchored exact-METRICS check widened; 1.59.0.~~ Done in 1.59.0.
+- ~~Pending seed-retry count on STATUS: the count (1.59.0) rode METRICS/JSON/PROMETHEUS, but the one-line health checks an operator already polls (control `STATUS`) and greps (the periodic `STATUS` log line) still could not say a seed was unreachable without a second METRICS poll; the same count now trails both as `seed_rejoin_pending=<n>` after `total=` (same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always emitted as a real nothing-pending reading); covered by unit tests in `tests/test_control.c` (canned 0 and 1) and integration in `tests/test_rejoin.sh` (healed 0 on STATUS, dead 1 on STATUS and in the periodic log line); 1.60.0.~~ Done in 1.60.0.

@@ -2664,6 +2664,15 @@ int main(void) {
     CHECK(strstr(reply,
                  "\"seed_rejoin_next_due_in_ms\":{},"
                  "\"seed_rejoin_pending\":0,") != NULL);
+    /* Pending seed retries on STATUS (1.60.0): trailing the
+     * member counts, 0 here with canned metrics all zero --
+     * a real nothing-pending reading, not dropped. */
+    {
+        char sreply[512];
+        CHECK(send_cmd(18991, "STATUS\n", sreply, sizeof sreply) > 0);
+        CHECK(strstr(sreply, " total=") != NULL);
+        CHECK(strstr(sreply, " seed_rejoin_pending=0\nEND\n") != NULL);
+    }
     /* Per-member seed fields in JSON (1.55.0, countdown
      * 1.58.0): with canned metrics all zero, every member
      * object carries all seven as null after
@@ -3426,6 +3435,16 @@ int main(void) {
         CHECK(strstr(preply, "# HELP pulse_seed_rejoin_pending ") != NULL);
         CHECK(strstr(preply, "# TYPE pulse_seed_rejoin_pending gauge\n") != NULL);
         CHECK(strstr(preply, "pulse_seed_rejoin_pending 1\n") != NULL);
+        /* Pending seed retries on STATUS (1.60.0): the same
+         * canned 1 trails the member counts, so the one-line
+         * health check agrees with the gauge above. */
+        {
+            char sreply[512];
+            CHECK(send_cmd(18991, "STATUS\n", sreply,
+                           sizeof sreply) > 0);
+            CHECK(strstr(sreply,
+                         " seed_rejoin_pending=1\nEND\n") != NULL);
+        }
         CHECK(strstr(preply, "pulse_adaptive_fast_cycles_total 5\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_refuted_total 1\n") != NULL);
         /* Relayed indirect probes expired (1.3.0): the canned 3

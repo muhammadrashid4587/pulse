@@ -53,7 +53,10 @@
  *       is kept. See "Live peer-file reload".
  *   STATUS
  *       STATUS id=<self-id> uptime=<seconds> alive=N suspect=N dead=N
- *       total=N, then END.
+ *       total=N seed_rejoin_pending=N, then END. The trailing
+ *       pending count (1.60.0) is the 1.59.0 seed-retry count:
+ *       seeds with a re-JOIN retry pending, GC'd included, 0 a
+ *       real nothing-pending reading.
  *   LEAVE <member-id>
  *       Force-remove a member from the table: OK <id>. The removal is
  *       recorded as a tombstone and gossiped as DEAD, so peers mark the

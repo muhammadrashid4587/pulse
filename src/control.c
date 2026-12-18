@@ -797,15 +797,25 @@ static void handle_peers(int fd, const control_hooks_t *hooks) {
 static void handle_status(int fd, const control_hooks_t *hooks) {
     member_table_t t;
     hooks->snapshot(hooks->ctx, &t);
+    /* Pending seed retries (1.60.0): the same count METRICS /
+     * JSON / PROMETHEUS carry (1.59.0), trailing STATUS so the
+     * one-line health check an operator already polls also
+     * answers "is any seed still unreachable" without a second
+     * METRICS poll. Always present; 0 is a real
+     * nothing-pending reading. */
+    pulse_metrics_t m;
+    hooks->metrics(hooks->ctx, &m);
     int64_t uptime = (pulse_now_ms() - hooks->start_ms) / 1000;
     char line[256];
     snprintf(line, sizeof line,
-             "STATUS id=%s uptime=%lld alive=%d suspect=%d dead=%d total=%d\n"
+             "STATUS id=%s uptime=%lld alive=%d suspect=%d dead=%d total=%d"
+             " seed_rejoin_pending=%d\n"
              "END\n",
              hooks->self_id, (long long)uptime,
              member_count_state(&t, MEMBER_ALIVE),
              member_count_state(&t, MEMBER_SUSPECT),
-             member_count_state(&t, MEMBER_DEAD), t.count);
+             member_count_state(&t, MEMBER_DEAD), t.count,
+             metrics_seed_rejoin_pending_count(&m));
     send_all(fd, line);
 }
 
