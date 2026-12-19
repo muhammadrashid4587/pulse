@@ -1284,7 +1284,9 @@ static void test_event_log(void) {
         /* Buckets for sampled bars 9.10/10.10: one in
          * (8,10], one >10. */
         int64_t pteh_buckets[6] = {0, 0, 0, 0, 1, 1};
-        pulse_event_record_phi_threshold_effective_hist(
+        int64_t pteh_list_ms[2] = {3000, 4000};
+        double pteh_list_bar[2] = {9.10, 10.10};
+        pulse_event_record_phi_threshold_effective_hist_list(
                                        &saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
@@ -1303,7 +1305,9 @@ static void test_event_log(void) {
                                        1700000200000LL, 113000,
                                        1700000220000LL, 7000,
                                        10.10, 10.10, 10.10, 2,
-                                       pteh_buckets, 2);
+                                       pteh_buckets,
+                                       pteh_list_ms, pteh_list_bar,
+                                       2, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1349,6 +1353,9 @@ static void test_event_log(void) {
     /* Likewise no threshold-history summary (1.80.0). */
     CHECK(ev.phi_threshold_effective_hist_samples == -1);
     CHECK(ev.phi_threshold_effective_hist_buckets[0] == -1);
+    /* Likewise no threshold-history list (1.81.0). */
+    CHECK(ev.phi_threshold_effective_hist_list_count == -1);
+    CHECK(ev.phi_threshold_effective_hist_list_ms[0] == -1);
     CHECK(ev.rtt_ms == -1);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.rtt_max_ms == -1);
@@ -1710,6 +1717,15 @@ static void test_event_log(void) {
     CHECK(ev.phi_threshold_effective_hist_buckets[0] == 0 &&
           ev.phi_threshold_effective_hist_buckets[4] == 1 &&
           ev.phi_threshold_effective_hist_buckets[5] == 1);
+    /* The threshold-history list recorded with it comes
+     * back too (1.81.0): [[3000,9.10],[4000,10.10]]. */
+    CHECK(ev.phi_threshold_effective_hist_list_count == 2);
+    CHECK(ev.phi_threshold_effective_hist_list_ms[0] == 3000 &&
+          ev.phi_threshold_effective_hist_list_ms[1] == 4000);
+    CHECK(ev.phi_threshold_effective_hist_list_bar[0] > 9.09 &&
+          ev.phi_threshold_effective_hist_list_bar[0] < 9.11 &&
+          ev.phi_threshold_effective_hist_list_bar[1] > 10.09 &&
+          ev.phi_threshold_effective_hist_list_bar[1] < 10.11);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -5053,13 +5069,32 @@ int main(void) {
          * buckets [0,0,1,1,0,0]; exactly one snapshot
          * line carries it (peer-file/DEAD unsampled,
          * self none). */
-        CHECK(strstr(wbuf, " seed_rejoin_next_due_ms=1700000120000"
-                           " seed_rejoin_next_due_in_ms=0"
-                           " phi_threshold_effective=5.50"
-                           " phi_threshold_effective_hist=7.50 7.50 2"
-                           " phi_threshold_effective_hist_buckets="
-                           "[0,0,1,1,0,0]\n")
-               != NULL);
+        {
+            const char *snap_hist = strstr(
+                wbuf, " seed_rejoin_next_due_ms=1700000120000"
+                      " seed_rejoin_next_due_in_ms=0"
+                      " phi_threshold_effective=5.50"
+                      " phi_threshold_effective_hist=7.50 7.50 2"
+                      " phi_threshold_effective_hist_buckets="
+                      "[0,0,1,1,0,0]"
+                      " phi_threshold_effective_hist_list=[[");
+            CHECK(snap_hist != NULL);
+            /* Pairs oldest first (1.81.0): 5.50 then 7.50,
+             * closing the line; ages are start-relative. */
+            CHECK(snap_hist &&
+                  strstr(snap_hist, ",5.50],[") != NULL &&
+                  strstr(snap_hist, ",7.50]]\n") != NULL);
+            int nlist = 0;
+            const char *scan = wbuf;
+            while ((scan = strstr(
+                        scan,
+                        " phi_threshold_effective_hist_list=["))
+                   != NULL) {
+                nlist++;
+                scan++;
+            }
+            CHECK(nlist == 1);
+        }
         {
             int nhist = 0;
             const char *scan = wbuf;
@@ -5227,7 +5262,7 @@ int main(void) {
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
         /* Events recorded after the snapshot stream live. */
-        pulse_event_record_phi_threshold_effective_hist(
+        pulse_event_record_phi_threshold_effective_hist_list(
             &g_watch_log, PULSE_EVENT_JOINED, "127.0.0.1:17901",
             1, 1700000000, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, NULL, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -5237,7 +5272,9 @@ int main(void) {
             NULL, NULL, NULL, NULL, 2, 15000,
             1700000300000LL, 40000, 1700000315000LL, 5000,
             7.25, 7.25, 7.25, 2,
-            (int64_t[]){0, 0, 1, 1, 0, 0}, 1);
+            (int64_t[]){0, 0, 1, 1, 0, 0},
+            (int64_t[]){1000, 2000}, (double[]){5.50, 7.25},
+            2, 1);
         pulse_event_record(&g_watch_log, PULSE_EVENT_SUSPECTED,
                            "127.0.0.1:17903", 2, 1700000001);
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -5253,6 +5290,8 @@ int main(void) {
                                " phi_threshold_effective_hist=7.25 7.25 2"
                                " phi_threshold_effective_hist_buckets="
                                "[0,0,1,1,0,0]"
+                               " phi_threshold_effective_hist_list="
+                               "[[1000,5.50],[2000,7.25]]"
                                " seed_rejoin_pending=1\n",
                                3000));
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,

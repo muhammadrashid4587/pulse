@@ -915,6 +915,21 @@ static void format_snapshot_line(char *line, size_t cap,
                             (long long)raw[0], (long long)raw[1],
                             (long long)raw[2], (long long)raw[3],
                             (long long)raw[4], (long long)raw[5]);
+            /* Threshold-history list (1.81.0): the sampled
+             * pairs themselves, oldest first, trailing the
+             * summary like phi_hist_list trails phi_hist,
+             * so a watcher sees when each lift landed. */
+            int64_t ages[PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+            double bars[PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+            int ln = member_phi_threshold_effective_history_copy(
+                m, hooks->start_ms, ages, bars);
+            APPEND_COUNTERS(
+                " phi_threshold_effective_hist_list=[");
+            for (int i = 0; i < ln; i++)
+                APPEND_COUNTERS("%s[%lld,%.2f]",
+                                i == 0 ? "" : ",",
+                                (long long)ages[i], bars[i]);
+            APPEND_COUNTERS("]");
         }
     }
 #undef APPEND_COUNTERS
@@ -7185,10 +7200,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * 1900 now that the source and metadata (0.99.0) add at most
      * ~530 bytes — eight annotations at their widest — and the
      * indirect counters (1.11.0) ~110 more, so 4096 covers it
-     * with room instead of truncating mid-field. The
-     * SNAPSHOT lines above share this buffer; they are far
-     * shorter. */
-    char line[4096];
+     * with room instead of truncating mid-field. 8192
+     * since 1.81.0, matching the persisted-line buffer:
+     * the 16-pair threshold-history list trails the
+     * summary. The SNAPSHOT lines above share this
+     * buffer; they are far shorter. */
+    char line[8192];
     for (int i = 0; i < t.count; i++) {
         if (!watch_filter_match_member(&filter, &t.members[i])) continue;
         format_snapshot_line(line, sizeof line, &t.members[i],
@@ -7912,6 +7929,23 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                              ev.phi_threshold_effective_hist_buckets[4],
                          (long long)
                              ev.phi_threshold_effective_hist_buckets[5]);
+                used = strlen(line);
+            }
+            if (ev.phi_threshold_effective_hist_list_count >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_threshold_effective_hist_list=[");
+                used = strlen(line);
+                for (int s = 0;
+                     s < ev.phi_threshold_effective_hist_list_count;
+                     s++) {
+                    snprintf(line + used, sizeof line - used,
+                             "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                             (long long)ev
+                                 .phi_threshold_effective_hist_list_ms[s],
+                             ev.phi_threshold_effective_hist_list_bar[s]);
+                    used = strlen(line);
+                }
+                snprintf(line + used, sizeof line - used, "]");
                 used = strlen(line);
             }
             if (ev.seed_rejoin_pending >= 0) {

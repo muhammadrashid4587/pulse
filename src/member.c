@@ -902,6 +902,24 @@ int member_phi_threshold_effective_history_buckets(const member_t *m,
     return m->phi_threshold_effective_hist_count;
 }
 
+int member_phi_threshold_effective_history_copy(const member_t *m,
+                                                int64_t start_ms,
+                                                int64_t *ages_ms,
+                                                double *bars) {
+    if (!m) return 0;
+    int start = m->phi_threshold_effective_hist_head -
+                m->phi_threshold_effective_hist_count;
+    if (start < 0) start += PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+    for (int k = 0; k < m->phi_threshold_effective_hist_count; k++) {
+        int idx = (start + k) %
+                  PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+        ages_ms[k] = m->phi_threshold_effective_hist_ms[idx] -
+                     start_ms;
+        bars[k] = m->phi_threshold_effective_hist[idx];
+    }
+    return m->phi_threshold_effective_hist_count;
+}
+
 int member_probe_rate_history_copy(const member_t *m, int64_t start_ms,
                                    int64_t *ages_ms, double *rates) {
     if (!m) return 0;

@@ -1661,6 +1661,19 @@ int main(void) {
         CHECK(ecount == 0 && esum == 0.0 && ecounts[5] == 0);
         CHECK(member_phi_threshold_effective_history_buckets(
                   NULL, eraw) == 0);
+        /* History copy (1.81.0): m9i's pairs oldest first
+         * for the WATCH freeze; NULL copies none. */
+        int64_t eages[PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+        double ebars[PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+        CHECK(member_phi_threshold_effective_history_copy(
+                  m9i, now, eages, ebars) == 3);
+        CHECK(eages[0] == 100 && eages[1] == 200 &&
+              eages[2] == 300);
+        CHECK(fabs(ebars[0] - 5.5) < 1e-9 &&
+              fabs(ebars[1] - 7.5) < 1e-9 &&
+              fabs(ebars[2] - 8.0) < 1e-9);
+        CHECK(member_phi_threshold_effective_history_copy(
+                  NULL, now, eages, ebars) == 0);
     }
 
     /* Probe-rate history stats and histogram (0.74.0): the

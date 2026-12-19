@@ -834,6 +834,31 @@ typedef struct {
     int64_t phi_threshold_effective_hist_samples;
     int64_t phi_threshold_effective_hist_buckets
         [PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+    /* Effective-threshold history list at record time
+     * (1.81.0): the member's whole sampled adaptive-bar
+     * ring, oldest first, as [age_ms, bar] pairs -- the
+     * pairs JSON reports as
+     * "phi_threshold_effective_history" (1.78.0), frozen
+     * at the event like phi_hist_list (0.97.0) so a
+     * replayed SUSPECTED shows when each lift landed and
+     * how fast the bar decayed, not just the summary
+     * above. Same gate as the summary: --phi-adaptive,
+     * non-self, still in the table, at least one sample.
+     * Count -1, every slot -1, when not adapting,
+     * unsampled, self, gone, recorded through an older
+     * entry point, or on a persisted line written before
+     * 1.81.0: absent, never a fabricated empty list. A
+     * WATCH consumer reads it as trailing
+     * " phi_threshold_effective_hist_list=[[age,bar],...]"
+     * on the EVENT line, after
+     * phi_threshold_effective_hist_buckets and before
+     * seed_rejoin_pending, and the persisted log carries
+     * the same trailing field. */
+    int64_t phi_threshold_effective_hist_list_ms
+        [PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+    double phi_threshold_effective_hist_list_bar
+        [PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+    int64_t phi_threshold_effective_hist_list_count;
     /* Pending seed-retry count at record time (1.71.0): how
      * many seeds had a re-JOIN retry pending cluster-wide
      * when the event was recorded -- the same count
@@ -2642,6 +2667,88 @@ uint64_t pulse_event_record_phi_threshold_effective_hist(pulse_event_log_t *log,
                                   double phi_threshold_effective_hist_max,
                                   int64_t phi_threshold_effective_hist_samples,
                                   const int64_t *phi_threshold_effective_hist_buckets,
+                                  int64_t seed_rejoin_pending);
+
+/* Same plus the effective-threshold history list
+ * (1.81.0): the sampled [age_ms, bar] pairs oldest
+ * first, or NULL/NULL/-1 when not adapting / unsampled /
+ * self / gone; the pending count (1.71.0) still rides
+ * last. */
+uint64_t pulse_event_record_phi_threshold_effective_hist_list(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins,
+                                  const int64_t *probe_rate_hist_list_ms,
+                                  const double *probe_rate_hist_list_rate,
+                                  int64_t probe_rate_hist_list_count,
+                                  int64_t refute_ms,
+                                  int64_t refute_mean_ms,
+                                  int64_t refute_max_ms,
+                                  int64_t refute_samples,
+                                  const int64_t *refute_hist,
+                                  const int64_t *detect_hist,
+                                  const int64_t *suspect_dead_hist,
+                                  const int64_t *phi_hist_buckets,
+                                  const int64_t *probe_rate_hist_buckets,
+                                  int64_t seed_rejoin_failures,
+                                  int64_t seed_rejoin_backoff_ms,
+                                  int64_t seed_last_rejoin_ms,
+                                  int64_t seed_last_rejoin_age_ms,
+                                  int64_t seed_rejoin_next_due_ms,
+                                  int64_t seed_rejoin_next_due_in_ms,
+                                  double phi_threshold_effective,
+                                  double phi_threshold_effective_hist_latest,
+                                  double phi_threshold_effective_hist_max,
+                                  int64_t phi_threshold_effective_hist_samples,
+                                  const int64_t *phi_threshold_effective_hist_buckets,
+                                  const int64_t *phi_threshold_effective_hist_list_ms,
+                                  const double *phi_threshold_effective_hist_list_bar,
+                                  int64_t phi_threshold_effective_hist_list_count,
                                   int64_t seed_rejoin_pending);
 
 

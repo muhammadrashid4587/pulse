@@ -982,6 +982,17 @@ void member_phi_threshold_effective_history_hist(const member_t *m,
  * counts. 0 and all-zero raw for a NULL/unsampled member. */
 int member_phi_threshold_effective_history_buckets(const member_t *m,
                                                    int64_t *raw);
+/* Copy the effective-threshold history pairs (1.81.0)
+ * oldest first into caller arrays of
+ * PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY entries: ages in ms
+ * since start_ms and sampled bars. Returns sample count
+ * (0 for NULL / unsampled), mirroring
+ * member_probe_rate_history_copy for WATCH SNAPSHOT/EVENT
+ * freeze. */
+int member_phi_threshold_effective_history_copy(const member_t *m,
+                                                int64_t start_ms,
+                                                int64_t *ages_ms,
+                                                double *bars);
 /* Copy the probe-rate history pairs (1.24.0) oldest first into
  * caller arrays of PULSE_PROBE_RATE_HISTORY entries: ages in ms
  * since start_ms and sampled rates. Returns sample count (0 for

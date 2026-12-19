@@ -234,6 +234,29 @@ building block, not a production service mesh.
   (snapshot/event/persisted round-trip) and integration
   in `tests/test_phi_adaptive.sh`. See
   "Per-member effective-threshold history" below.
+- Per-member effective-threshold history list on
+  `WATCH` (1.81.0): the summary rode `SNAPSHOT`/`EVENT`
+  (1.80.0) but the sampled pairs themselves rode only in
+  `JSON` (1.78.0), so a watcher could not see when each
+  lift landed or how fast the bar decayed, the way
+  `phi_hist_list` (0.97.0) shows for phi. It now trails
+  `SNAPSHOT` live as
+  `phi_threshold_effective_hist_list=[[age_ms,bar],...]`
+  (oldest first, after the summary buckets) and freezes
+  on `EVENT` lines and the persisted events file (after
+  the summary buckets, before `seed_rejoin_pending`),
+  same gate as the summary: `--phi-adaptive` only,
+  non-self, at least one sample, frozen for
+  `SUSPECT`/`DEAD` until GC, absent (never a fabricated
+  empty list) when not adapting, unsampled, or on
+  pre-1.81.0 persisted lines; a malformed persisted list
+  is dropped whole. The `WATCH`/persisted line buffers
+  grow to 8192 bytes for the 16-pair list. Covered by
+  unit tests in `tests/test_member.c` (history copy) and
+  `tests/test_control.c`
+  (snapshot/event/persisted round-trip) and integration
+  in `tests/test_phi_adaptive.sh`. See
+  "Per-member effective-threshold history" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -4932,6 +4955,29 @@ pre-suspicion climb; absent, never a fabricated zero,
 when not adapting, unsampled, or on a persisted line
 written before 1.80.0.
 
+Since 1.81.0 the sampled pairs themselves also ride the
+`WATCH` stream, so a watcher sees when each lift landed
+and how fast the bar decayed, not only the summary:
+`SNAPSHOT` lines trail
+`phi_threshold_effective_hist_list=[[age_ms,bar],...]`
+live (oldest first, `age_ms` the ms since the node
+started, bars to two decimals, after the summary
+buckets — the `phi_hist_list` treatment), and `EVENT`
+lines (and the persisted events file, so replay after a
+restart restores it) freeze it after the summary
+buckets and before `seed_rejoin_pending` — a replayed
+`SUSPECTED` shows the whole pre-suspicion climb sample
+by sample. Same gate as the summary: `--phi-adaptive`
+and phi mode on, non-self, at least one sample, floor
+samples included; sampling stops at suspicion, so the
+frozen ring still holds that climb; absent, never a
+fabricated empty list, when not adapting, unsampled,
+or on a persisted line written before 1.81.0, and a
+malformed persisted list is dropped whole rather than
+partially kept. The `WATCH` and persisted-line buffers
+grow from 4096 to 8192 bytes so the 16-pair list cannot
+truncate a fully frozen line mid-field.
+
 ## Cluster RTT-mean histogram
 
 Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
@@ -9049,4 +9095,5 @@ Done in 0.50.0.
 - ~~Per-member effective-threshold history: the bar rode live per member on every surface and froze on EVENT lines, but how a peer's bar climbed and decayed over the last probe cycles (the sampled-history treatment phi 0.47.0 and probe rate 0.71.0 already have) was not kept, so a bar that only just lifted read the same as one lifted for a minute; the prober now samples the bar once per cycle while ALIVE under the adaptive gate into the same 16-sample ring shape and `JSON` rides it as `phi_threshold_effective_history` [[age_ms, bar], ...] after `phi_threshold_effective` (null not adapting/self, [] unsampled, frozen SUSPECT/DEAD until GC); covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.78.0.~~ Done in 1.78.0.
 - ~~Per-member effective-threshold history summary: the sampled bars ride as a list in `JSON` (1.78.0) but no summary (latest/max/samples, the phi_history treatment in METRICS/PROMETHEUS) or raw buckets ride anywhere, so a text/scraper consumer cannot alert on a bar that lifted without parsing the list; the summary now rides beside the other history summaries under the adaptive gate as `PHITHRESHOLDEFFECTIVEHISTORY <id> <latest> <max> <samples> [raw]` in `METRICS` (after `PHIHIST`, cluster bounds) and `pulse_member_phi_threshold_effective_history_latest`/`_max`/`_samples` plus the cumulative `pulse_member_phi_threshold_effective_history` histogram in `PROMETHEUS` (after `pulse_member_phi_history`), sampled-only, frozen SUSPECT/DEAD until GC, absent HELP/TYPE included when not adapting; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.79.0.~~ Done in 1.79.0.
 - ~~Per-member effective-threshold history on WATCH: the sampled bars ride in `JSON` (1.78.0) and summarised in `METRICS`/`PROMETHEUS` (1.79.0), but a watcher sees only the live/frozen bar on `SNAPSHOT`/`EVENT` lines, so how the bar climbed before a suspicion is invisible on the stream; the summary now trails `SNAPSHOT` live as `phi_threshold_effective_hist=<latest> <max> <samples>` plus `phi_threshold_effective_hist_buckets=[raw]` after the live bar and freezes on `EVENT`/persisted lines after `phi_threshold_effective`, before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.80.0 lines, like `phi_hist`; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.80.0.~~ Done in 1.80.0.
-- Per-member effective-threshold history list on WATCH: the summary rides `SNAPSHOT`/`EVENT` (1.80.0) but the sampled pairs themselves ride only in `JSON` (1.78.0), so a watcher cannot see when each lift landed or how fast the bar decayed, the way `phi_hist_list` (0.97.0) shows for phi; trail `phi_threshold_effective_hist_list=[[age_ms,bar],...]` on `SNAPSHOT` and freeze it on `EVENT`/persisted lines under the adaptive gate, sampled-only, like `phi_hist_list`.
+- ~~Per-member effective-threshold history list on WATCH: the summary rides `SNAPSHOT`/`EVENT` (1.80.0) but the sampled pairs themselves ride only in `JSON` (1.78.0), so a watcher cannot see when each lift landed or how fast the bar decayed, the way `phi_hist_list` (0.97.0) shows for phi; the list now trails `SNAPSHOT` live as `phi_threshold_effective_hist_list=[[age_ms,bar],...]` after the summary buckets and freezes on `EVENT`/persisted lines after the buckets, before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.81.0 lines, malformed persisted lists dropped whole, WATCH/persisted buffers 8192, like `phi_hist_list`; covered by unit tests in tests/test_member.c/tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.81.0.~~ Done in 1.81.0.
+- Per-member envelope-headroom history in JSON: headroom rides only as a cluster histogram (1.77.0) and the sampled bar history (1.78.0-1.81.0) cannot show how much spare each sample was judged with, since the envelope itself is on no surface; sample headroom beside the bar in the prober and ride it per member in `JSON` under the adaptive gate, frozen SUSPECT/DEAD until GC, like `phi_threshold_effective_history`.

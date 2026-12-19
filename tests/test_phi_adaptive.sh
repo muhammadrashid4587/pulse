@@ -356,7 +356,8 @@ else
     ctl 18331 PROMETHEUS | grep -i phi || true
 fi
 
-# 3h. Threshold-history summary on WATCH (1.80.0): A1's
+# 3h. Threshold-history summary and list on WATCH
+# (1.80.0/1.81.0): A1's
 # SNAPSHOT for C1 trails phi_threshold_effective_hist
 # (latest above the 0.3 floor, max >= latest, buckets
 # summing to samples) after the live bar, while B1's
@@ -369,17 +370,26 @@ b = open(sys.argv[2]).read()
 m = re.search(r"SNAPSHOT 127\.0\.0\.1:17332 .*"
               r"phi_threshold_effective=([0-9.]+) "
               r"phi_threshold_effective_hist=([0-9.]+) ([0-9.]+) (\d+) "
-              r"phi_threshold_effective_hist_buckets=\[([0-9,]+)\]", a)
+              r"phi_threshold_effective_hist_buckets=\[([0-9,]+)\] "
+              r"phi_threshold_effective_hist_list=\["
+              r"((?:\[\d+,[0-9.]+\],?)+)\]", a)
 assert m, a
 latest, mx, n = float(m.group(2)), float(m.group(3)), int(m.group(4))
 assert latest > 0.5 and mx >= latest and 1 <= n <= 16, m.groups()
 assert sum(int(x) for x in m.group(5).split(",")) == n, m.groups()
+pairs = [(int(x), float(y)) for x, y in
+         re.findall(r"\[(\d+),([0-9.]+)\]", m.group(6))]
+assert len(pairs) == n, pairs
+assert pairs[-1][1] == latest and max(y for _, y in pairs) == mx, pairs
+assert all(pairs[i][0] < pairs[i + 1][0]
+           for i in range(len(pairs) - 1)), pairs
 assert "phi_threshold_effective_hist=" not in b, b
+assert "phi_threshold_effective_hist_list=" not in b, b
 WATCHEOF
 then
-    note ok "adaptive SNAPSHOT trails C1's threshold-history summary, plain carries none"
+    note ok "adaptive SNAPSHOT trails C1's threshold-history summary and list, plain carries none"
 else
-    note fail "adaptive SNAPSHOT trails C1's threshold-history summary"
+    note fail "adaptive SNAPSHOT trails C1's threshold-history summary and list"
     cat "$TMP/watch-a.out"
 fi
 
@@ -409,7 +419,8 @@ else
 fi
 
 # 5c. The persisted SUSPECTED event freezes the
-# threshold-history summary too (1.80.0): latest above
+# threshold-history summary and list too
+# (1.80.0/1.81.0): latest above
 # the 0.3 floor, buckets summing to samples, after the
 # firing threshold -- sampling froze at suspicion, so
 # the climb that led to it is still in the ring.
@@ -420,17 +431,24 @@ sus = [l for l in lines if "SUSPECTED 127.0.0.1:17332" in l]
 assert sus, lines
 m = re.search(r"phi_threshold_effective=([0-9.]+) "
               r"phi_threshold_effective_hist=([0-9.]+) ([0-9.]+) (\d+) "
-              r"phi_threshold_effective_hist_buckets=\[([0-9,]+)\]",
+              r"phi_threshold_effective_hist_buckets=\[([0-9,]+)\] "
+              r"phi_threshold_effective_hist_list=\["
+              r"((?:\[\d+,[0-9.]+\],?)+)\] "
+              r"seed_rejoin_pending=\d+",
               sus[0])
 assert m, sus[0]
 latest, mx, n = float(m.group(2)), float(m.group(3)), int(m.group(4))
 assert latest > 0.5 and mx >= latest and 1 <= n <= 16, m.groups()
 assert sum(int(x) for x in m.group(5).split(",")) == n, m.groups()
+pairs = [(int(x), float(y)) for x, y in
+         re.findall(r"\[(\d+),([0-9.]+)\]", m.group(6))]
+assert len(pairs) == n, pairs
+assert pairs[-1][1] == latest and max(y for _, y in pairs) == mx, pairs
 EVEOF
 then
-    note ok "persisted SUSPECTED freezes the threshold-history summary"
+    note ok "persisted SUSPECTED freezes the threshold-history summary and list"
 else
-    note fail "persisted SUSPECTED freezes the threshold-history summary"
+    note fail "persisted SUSPECTED freezes the threshold-history summary and list"
     grep "SUSPECTED" "$TMP/a1/events" 2>/dev/null | tail -3
 fi
 

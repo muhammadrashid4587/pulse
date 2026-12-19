@@ -1248,7 +1248,13 @@
  *       frozen after it on EVENT lines before
  *       seed_rejoin_pending, --phi-adaptive only and
  *       sampled-only, absent when not adapting/unsampled
- *       or on pre-1.80.0 persisted lines,
+ *       or on pre-1.80.0 persisted lines; 1.81.0 adds
+ *       phi_threshold_effective_hist_list=[[age_ms,bar],
+ *       ...] (the sampled pairs JSON carries, 1.78.0,
+ *       oldest first) trailing the summary on SNAPSHOT
+ *       and frozen after it on EVENT lines before
+ *       seed_rejoin_pending, same gate, absent on
+ *       pre-1.81.0 persisted lines,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated
