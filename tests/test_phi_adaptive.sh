@@ -410,7 +410,8 @@ m = re.search(r"^PHIENVELOPEHEADROOMMARGIN 127\.0\.0\.1:17332 "
 assert m, "no margin line"
 assert 0 <= int(m.group(1)) <= 16 and 0 <= float(m.group(2)) <= 1, \
     m.groups()
-assert "PHIENVELOPEHEADROOMMARGIN" not in run(18333, "METRICS")
+assert not re.search(r"^PHIENVELOPEHEADROOMMARGIN ",
+                     run(18333, "METRICS"), re.M)
 msamp = int(re.search(
     r'^pulse_member_phi_envelope_headroom_margin_samples'
     r'\{member="127\.0\.0\.1:17332"\} (\d+)$', p, re.M).group(1))
@@ -421,6 +422,47 @@ assert 0 <= msamp <= samples, (msamp, samples)
 assert abs(mshare - msamp / samples) < 0.0001, (mshare, msamp, samples)
 assert "pulse_member_phi_envelope_headroom_margin" not in \
     run(18333, "PROMETHEUS")
+# Cluster time at margin (1.89.0): A1's one sampled
+# window aggregated on all three surfaces (members 1,
+# share == margin / samples within each read); B1
+# carries the always-present all-zero shape.
+m = re.search(r"^PHIENVELOPEHEADROOMMARGINHIST (\d+) (\d+) "
+              r"(\d+) ([0-9.]+)$", run(18331, "METRICS"), re.M)
+assert m, "no cluster margin line"
+cmem, cmargin, csamp, cshare = (int(m.group(1)), int(m.group(2)),
+                                int(m.group(3)), float(m.group(4)))
+assert cmem == 1 and 1 <= csamp <= 16 and cmargin <= csamp, m.groups()
+assert abs(cshare - cmargin / csamp) < 0.0001, m.groups()
+m = re.search(r"^PHIENVELOPEHEADROOMMARGINHIST (\d+) (\d+) "
+              r"(\d+) ([0-9.]+)$", run(18333, "METRICS"), re.M)
+assert m and m.groups() == ("0", "0", "0", "0.0000"), m
+import json
+agg = json.loads(run(18331, "JSON").splitlines()[0])["metrics"][
+    "phi_envelope_headroom_margin"]
+assert agg["members"] == 1 and 1 <= agg["samples"] <= 16, agg
+assert agg["margin_samples"] <= agg["samples"], agg
+assert abs(agg["share"] - agg["margin_samples"] / agg["samples"]) < 0.0001, agg
+agg = json.loads(run(18333, "JSON").splitlines()[0])["metrics"][
+    "phi_envelope_headroom_margin"]
+assert agg == {"members": 0, "margin_samples": 0,
+               "samples": 0, "share": 0.0}, agg
+cmem = int(re.search(r"^pulse_phi_envelope_headroom_margin_members "
+                     r"(\d+)$", p, re.M).group(1))
+cmargin = int(re.search(r"^pulse_phi_envelope_headroom_margin_samples "
+                        r"(\d+)$", p, re.M).group(1))
+csamp = int(re.search(
+    r"^pulse_phi_envelope_headroom_margin_total_samples "
+    r"(\d+)$", p, re.M).group(1))
+cshare = float(re.search(r"^pulse_phi_envelope_headroom_margin_share "
+                         r"([0-9.]+)$", p, re.M).group(1))
+assert cmem == 1 and csamp == samples and cmargin == msamp, \
+    (cmem, cmargin, csamp, msamp, samples)
+assert abs(cshare - cmargin / csamp) < 0.0001, (cshare, cmargin, csamp)
+plain_p = run(18333, "PROMETHEUS")
+assert "pulse_phi_envelope_headroom_margin_members 0\n" in plain_p
+assert "pulse_phi_envelope_headroom_margin_samples 0\n" in plain_p
+assert "pulse_phi_envelope_headroom_margin_total_samples 0\n" in plain_p
+assert "pulse_phi_envelope_headroom_margin_share 0.0000\n" in plain_p
 SUMEOF
 then
     note ok "adaptive METRICS/PROMETHEUS summarise C1's threshold/headroom histories, plain carries none"

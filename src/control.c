@@ -1462,6 +1462,41 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, histline) != 0) return;
         }
     }
+    /* Cluster time at margin (1.89.0): the per-member
+     * sampled windows above aggregated cluster-wide as one
+     * "PHIENVELOPEHEADROOMMARGINHIST <members>
+     * <margin_samples> <samples> <share>" line after the
+     * PHIENVELOPEHEADROOMMARGIN lines -- members the sampled
+     * non-self members, margin_samples the exact-margin
+     * samples summed over their windows, samples every
+     * sampled headroom summed, share their ratio to four
+     * decimals, so a text-protocol consumer can alert on
+     * how much of the cluster is judged at its 2.0 margin
+     * without summing every member line. Sampled members
+     * only; SUSPECT/DEAD keep their frozen window until
+     * GC; self excluded. Always present like the cluster
+     * histograms, all zeros when not adapting (the
+     * per-member lines above are absent then). Same values
+     * JSON reports as metrics.phi_envelope_headroom_margin
+     * and PROMETHEUS as pulse_phi_envelope_headroom_margin_*
+     * gauges. Cluster-level, so no per-member SNAPSHOT/
+     * EVENT field. */
+    {
+        int adapting = hooks->phi_adaptive &&
+            hooks->phi_adaptive(hooks->ctx) &&
+            hooks->phi_enabled && hooks->phi_enabled(hooks->ctx);
+        int margin_samples = 0, samples = 0, members = 0;
+        double share = 0.0;
+        if (adapting)
+            members = member_phi_envelope_headroom_margin_cluster(
+                &t, hooks->self_id, &margin_samples, &samples,
+                &share);
+        char marginhistline[192];
+        snprintf(marginhistline, sizeof marginhistline,
+                 "\nPHIENVELOPEHEADROOMMARGINHIST %d %d %d %.4f",
+                 members, margin_samples, samples, share);
+        if (send_all(fd, marginhistline) != 0) return;
+    }
     /* Suspicion age per member (0.58.0): how long each SUSPECT
      * member has been suspected, in ms, as one "SUSPECT <id> <ms>"
      * line per SUSPECT member, under the same rule as JSON's
@@ -3640,6 +3675,25 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)chead_raw[0], (long long)chead_raw[1],
              (long long)chead_raw[2], (long long)chead_raw[3],
              (long long)chead_raw[4], (long long)chead_raw[5]);
+    /* Cluster time at margin (1.89.0): the per-member
+     * sampled windows aggregated cluster-wide in the
+     * metrics object -- sampled members, exact-margin
+     * samples and every sampled headroom summed over their
+     * windows, and the margin share to four decimals
+     * (SUSPECT/DEAD frozen until GC, self/unsampled
+     * excluded). Always present, all zeros when not
+     * adapting, like phi_envelope_headroom above. Same
+     * values METRICS reports as
+     * PHIENVELOPEHEADROOMMARGINHIST and PROMETHEUS as
+     * pulse_phi_envelope_headroom_margin_* gauges. */
+    int cmargin_members = 0, cmargin_samples = 0, cmargin_total = 0;
+    double cmargin_share = 0.0;
+    if (phi_on && hooks->phi_adaptive &&
+        hooks->phi_adaptive(hooks->ctx))
+        cmargin_members =
+            member_phi_envelope_headroom_margin_cluster(
+                &t, hooks->self_id, &cmargin_samples,
+                &cmargin_total, &cmargin_share);
     /* Cluster probe-rate histogram (1.34.0): the per-member
      * live windowed "probe_rate" values as one distribution in
      * the metrics object -- raw six-bucket counts (<=0.5,
@@ -3886,6 +3940,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi_threshold_effective\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi_envelope_headroom\":{\"members\":%d,\"hist\":[%s]},"
+        "\"phi_envelope_headroom_margin\":{\"members\":%d,"
+        "\"margin_samples\":%d,\"samples\":%d,\"share\":%.4f},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
         "\"suspect_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_seen_age_ms\":{\"members\":%d,\"hist\":[%s]},"
@@ -3940,6 +3996,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         cphi_members, cphihist,
         ceff_members, ceffhist,
         chead_members, cheadhist,
+        cmargin_members, cmargin_samples, cmargin_total,
+        cmargin_share,
         prate_members, pratehist, sa_members, sahist,
         ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
@@ -6040,6 +6098,58 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 "{member=\"%s\"} %.4f\n",
                 t.members[i].id, share) == 0;
         }
+    }
+    /* Cluster time at margin (1.89.0): the per-member
+     * sampled windows above aggregated cluster-wide as
+     * pulse_phi_envelope_headroom_margin_members /
+     * _margin_samples / _total_samples / _share gauges
+     * after the
+     * per-member margin gauges -- sampled non-self members,
+     * exact-margin samples and every sampled headroom summed
+     * over their windows, share to four decimals like JSON,
+     * so a scraper can alert on how much of the cluster is
+     * judged at its 2.0 margin without aggregating every
+     * member series. Sampled members only; SUSPECT/DEAD
+     * frozen until GC; self excluded. Always emitted like
+     * the cluster histograms, all zeros when not adapting
+     * (the per-member gauges above are absent then). Same
+     * values JSON reports as
+     * metrics.phi_envelope_headroom_margin and METRICS as
+     * PHIENVELOPEHEADROOMMARGINHIST. */
+    {
+        int members = 0, margin_samples = 0, samples = 0;
+        double share = 0.0;
+        if (phi_on && hooks->phi_adaptive &&
+            hooks->phi_adaptive(hooks->ctx))
+            members = member_phi_envelope_headroom_margin_cluster(
+                &t, hooks->self_id, &margin_samples, &samples,
+                &share);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_phi_envelope_headroom_margin_members "
+            "Sampled members in the cluster time-at-margin "
+            "aggregate.\n"
+            "# TYPE pulse_phi_envelope_headroom_margin_members "
+            "gauge\n"
+            "pulse_phi_envelope_headroom_margin_members %d\n"
+            "# HELP pulse_phi_envelope_headroom_margin_samples "
+            "Sampled envelope headrooms at the 2.0 adaptive "
+            "margin, summed across sampled members.\n"
+            "# TYPE pulse_phi_envelope_headroom_margin_samples "
+            "gauge\n"
+            "pulse_phi_envelope_headroom_margin_samples %d\n"
+            "# HELP pulse_phi_envelope_headroom_margin_total_samples "
+            "Sampled envelope headrooms summed across sampled "
+            "members.\n"
+            "# TYPE pulse_phi_envelope_headroom_margin_total_samples "
+            "gauge\n"
+            "pulse_phi_envelope_headroom_margin_total_samples %d\n"
+            "# HELP pulse_phi_envelope_headroom_margin_share "
+            "Share of sampled envelope headrooms at the 2.0 "
+            "adaptive margin, across sampled members.\n"
+            "# TYPE pulse_phi_envelope_headroom_margin_share "
+            "gauge\n"
+            "pulse_phi_envelope_headroom_margin_share %.4f\n",
+            members, margin_samples, samples, share) == 0;
     }
     /* Probe-rate history per member (0.74.0): the last 16 sampled
      * windowed probe success rates JSON reports as

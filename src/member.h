@@ -1104,6 +1104,20 @@ int member_phi_envelope_headroom_history_copy(const member_t *m,
 void member_phi_envelope_headroom_time_at_margin(
     const member_t *m, int *margin_samples, int *count,
     double *share);
+/* Cluster time at margin (1.89.0): the per-member sampled
+ * windows above aggregated cluster-wide -- returns how many
+ * non-self members have at least one sampled headroom,
+ * *margin_samples the exact-margin samples summed over
+ * those windows, *samples every sampled headroom summed,
+ * and *share margin_samples / samples (0.0 when no member
+ * is sampled). Sampled members only (an unsampled peer has
+ * no window to weigh), SUSPECT/DEAD keep their frozen
+ * window until GC, self excluded. The adaptive/phi-mode
+ * gate is the caller's, like the cluster histograms. All
+ * zero for a NULL table. */
+int member_phi_envelope_headroom_margin_cluster(
+    const member_table_t *t, const char *self_id,
+    int *margin_samples, int *samples, double *share);
 /* Copy the probe-rate history pairs (1.24.0) oldest first into
  * caller arrays of PULSE_PROBE_RATE_HISTORY entries: ages in ms
  * since start_ms and sampled rates. Returns sample count (0 for

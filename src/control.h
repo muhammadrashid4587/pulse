@@ -404,6 +404,26 @@
  *       mode on, non-self, at least one sample;
  *       SUSPECT/DEAD frozen until GC; absent entirely
  *       (HELP/TYPE included) when not adapting.
+ *       Cluster time at margin (1.89.0): the per-member
+ *       sampled windows aggregated cluster-wide -- sampled
+ *       non-self members, exact-margin samples and every
+ *       sampled headroom summed over their windows, and the
+ *       margin share to four decimals (SUSPECT/DEAD frozen
+ *       until GC, self/unsampled excluded) -- as a
+ *       "PHIENVELOPEHEADROOMMARGINHIST <members>
+ *       <margin_samples> <samples> <share>" line after the
+ *       PHIENVELOPEHEADROOMMARGIN lines in METRICS,
+ *       "phi_envelope_headroom_margin":{"members":N,
+ *       "margin_samples":M,"samples":S,"share":X} in the
+ *       JSON metrics object (after phi_envelope_headroom,
+ *       before probe_rate), and
+ *       pulse_phi_envelope_headroom_margin_members /
+ *       _margin_samples / _total_samples / _share gauges in
+ *       PROMETHEUS after the per-member margin gauges.
+ *       Always present, all zeros when not adapting (the
+ *       per-member lines/gauges are absent then), like the
+ *       cluster histograms. Cluster-level, so no per-member
+ *       SNAPSHOT/EVENT field.
  *       Suspicion age per member (0.58.0): after the PHIHIST lines,
  *       one "SUSPECT <id> <ms>" line per SUSPECT member — how
  *       long the member has been suspected, in ms, the same

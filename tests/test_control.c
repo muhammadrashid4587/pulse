@@ -2598,7 +2598,7 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int neffhist = 0, nheadhist = 0, ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
+        int neffhist = 0, nheadhist = 0, ncphihist = 0, nmarginhist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nseedhist = 0, nseedbackoffhist = 0, nseedfailureshist = 0, nseedagehist = 0, nseeddueinhist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
@@ -2635,6 +2635,16 @@ int main(void) {
                 CHECK(strcmp(line,
                              "CLUSTERPHIHIST [0,0,0,0,0,0] 0") == 0);
                 ncphihist++;
+            } else if (nmarginhist < 1) {
+                /* Cluster time at margin (1.89.0): one
+                 * PHIENVELOPEHEADROOMMARGINHIST line after
+                 * the (absent, not adapting) per-member
+                 * margin lines, all zeros -- always present
+                 * like the other cluster aggregates. */
+                CHECK(strcmp(line,
+                             "PHIENVELOPEHEADROOMMARGINHIST "
+                             "0 0 0 0.0000") == 0);
+                nmarginhist++;
             } else if (nsushist < 1) {
                 /* Cluster suspect-age histogram (1.33.0): one
                  * SUSPECTHIST line after the (absent) SUSPECT
@@ -4504,6 +4514,13 @@ int main(void) {
         /* Time-at-margin gauges (1.87.0): absent -- HELP/TYPE
          * included -- while not adapting. */
         CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin") == NULL);
+        /* Cluster time-at-margin gauges (1.89.0): always
+         * present, all zeros while not adapting. */
+        CHECK(strstr(preply, "# TYPE pulse_phi_envelope_headroom_margin_members gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_members 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_samples 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_total_samples 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_share 0.0000\n") != NULL);
         /* Cluster effective-threshold histogram (1.76.0):
          * always present like pulse_phi, all zeros / count 0
          * while not adapting. */
@@ -4636,6 +4653,19 @@ int main(void) {
             const char *mg = strstr(preply, "# TYPE pulse_member_phi_envelope_headroom_margin_samples gauge\n");
             CHECK(hh != NULL && mg != NULL && mg > hh);
         }
+        /* Cluster time-at-margin gauges (1.89.0): the one
+         * sampled window [5.50, 2.00] aggregated -- 1
+         * member, 1 margin sample of 2, share 0.5000 --
+         * after the per-member margin gauges. */
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_members 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_samples 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_total_samples 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_share 0.5000\n") != NULL);
+        {
+            const char *mg = strstr(preply, "# TYPE pulse_member_phi_envelope_headroom_margin_samples gauge\n");
+            const char *cm = strstr(preply, "# TYPE pulse_phi_envelope_headroom_margin_members gauge\n");
+            CHECK(mg != NULL && cm != NULL && cm > mg);
+        }
         g_phi_mode = 0;
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
@@ -4644,6 +4674,8 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin") == NULL);
         CHECK(strstr(preply, "pulse_phi_threshold_effective_count 0\n") != NULL);
         CHECK(strstr(preply, "pulse_phi_envelope_headroom_count 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_members 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_margin_share 0.0000\n") != NULL);
         g_phi_mode = 1;
         g_phi_adaptive = 0;
     }
@@ -4716,6 +4748,9 @@ int main(void) {
     /* Time-at-margin line (1.87.0): absent while not
      * adapting (reply above). */
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN ") == NULL);
+    /* Cluster time-at-margin line (1.89.0): always
+     * present, all zeros while not adapting. */
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGINHIST 0 0 0 0.0000\n") != NULL);
     /* Cluster effective-threshold histogram (1.76.0): always
      * present, all zeros / 0 members while not adapting. */
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
@@ -4799,8 +4834,18 @@ int main(void) {
         const char *mg = strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN ");
         CHECK(hh != NULL && mg != NULL && mg > hh);
     }
+    /* Cluster time-at-margin line (1.89.0): the one
+     * sampled window [5.50, 2.00] aggregated -- 1 member,
+     * 1 margin sample of 2, share 0.5000 -- after the
+     * per-member margin lines. */
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGINHIST 1 1 2 0.5000\n") != NULL);
+    {
+        const char *mg = strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN ");
+        const char *cm = strstr(reply, "\nPHIENVELOPEHEADROOMMARGINHIST ");
+        CHECK(mg != NULL && cm != NULL && cm > mg);
+    }
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
-    CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"phi_envelope_headroom\":{\"members\":3,\"hist\":[0,0,0,3,0,0]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"phi_envelope_headroom\":{\"members\":3,\"hist\":[0,0,0,3,0,0]},\"phi_envelope_headroom_margin\":{\"members\":1,\"margin_samples\":1,\"samples\":2,\"share\":0.5000},\"probe_rate\"") != NULL);
     /* Effective-threshold history in JSON (1.78.0): the
      * canned 17901 carries its two sampled bars after the
      * live 5.50, oldest first; the envelope-headroom
@@ -4824,12 +4869,13 @@ int main(void) {
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHISTORY ") == NULL);
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHISTORY ") == NULL);
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN ") == NULL);
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGINHIST 0 0 0 0.0000\n") != NULL);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHIST [0,0,0,0,0,0] 0\n") != NULL);
     g_phi_mode = 1;
     g_phi_adaptive = 0;
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
-    CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom_margin\":{\"members\":0,\"margin_samples\":0,\"samples\":0,\"share\":0.0000},\"probe_rate\"") != NULL);
     /* Not adapting: both histories are null for every
      * member, never a fabricated empty history
      * (1.78.0/1.82.0). */
@@ -4857,7 +4903,7 @@ int main(void) {
     /* JSON cluster phi histogram (1.35.0): phi mode off, so
      * members 0 / all-zero hist, before probe_rate; METRICS
      * above likewise carried the zero CLUSTERPHIHIST line. */
-    CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom_margin\":{\"members\":0,\"margin_samples\":0,\"samples\":0,\"share\":0.0000},\"probe_rate\"") != NULL);
     /* JSON cluster flap-count histogram (1.37.0): members 3
      * (canned counts 2 / DEAD 1 / never-flapped 0; self
      * excluded), raw hist, before rtt_mean_ms. */

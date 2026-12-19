@@ -1083,6 +1083,31 @@ void member_phi_envelope_headroom_time_at_margin(
         *share = (double)*margin_samples / (double)*count;
 }
 
+int member_phi_envelope_headroom_margin_cluster(
+    const member_table_t *t, const char *self_id,
+    int *margin_samples, int *samples, double *share) {
+    *margin_samples = 0;
+    *samples = 0;
+    *share = 0.0;
+    if (!t) return 0;
+    int members = 0;
+    for (int i = 0; i < t->count; i++) {
+        const member_t *mem = &t->members[i];
+        if (self_id && strcmp(mem->id, self_id) == 0) continue;
+        int margin, count;
+        double member_share;
+        member_phi_envelope_headroom_time_at_margin(
+            mem, &margin, &count, &member_share);
+        if (count == 0) continue;
+        members++;
+        *margin_samples += margin;
+        *samples += count;
+    }
+    if (*samples > 0)
+        *share = (double)*margin_samples / (double)*samples;
+    return members;
+}
+
 int member_probe_rate_history_copy(const member_t *m, int64_t start_ms,
                                    int64_t *ages_ms, double *rates) {
     if (!m) return 0;

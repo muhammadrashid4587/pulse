@@ -1841,6 +1841,47 @@ int main(void) {
         member_phi_envelope_headroom_time_at_margin(
             NULL, &msamp, &mcnt, &mshare);
         CHECK(msamp == 0 && mcnt == 0 && mshare == 0.0);
+        /* Cluster time at margin (1.89.0): sampled windows
+         * summed cluster-wide. Self sampled at the margin
+         * is excluded, an unsampled peer is excluded, and
+         * a DEAD peer keeps its frozen window: peer
+         * [8.00, 2.00, 7.00] plus DEAD [2.00, 2.00] is
+         * 2 members, 3 margin samples of 5, share 0.6.
+         * NULL table: all zero. */
+        member_table_t t9m;
+        member_table_init(&t9m);
+        member_t *self9m = member_add(&t9m, "127.0.0.1:17124",
+                                      &a4, 1);
+        self9m->phi.healthy_max = 7.5;
+        member_sample_phi_envelope_headroom(self9m, 8.0,
+                                            now + 100);
+        member_t *peer9m = member_add(&t9m, "127.0.0.1:17125",
+                                      &a4, 1);
+        member_sample_phi_envelope_headroom(peer9m, 8.0,
+                                            now + 100);
+        peer9m->phi.healthy_max = 7.5;
+        member_sample_phi_envelope_headroom(peer9m, 8.0,
+                                            now + 200);
+        peer9m->phi.healthy_max = 1.0;
+        member_sample_phi_envelope_headroom(peer9m, 8.0,
+                                            now + 300);
+        member_t *dead9m = member_add(&t9m, "127.0.0.1:17126",
+                                      &a4, 1);
+        dead9m->phi.healthy_max = 7.5;
+        member_sample_phi_envelope_headroom(dead9m, 8.0,
+                                            now + 100);
+        member_sample_phi_envelope_headroom(dead9m, 8.0,
+                                            now + 200);
+        dead9m->state = MEMBER_DEAD;
+        member_add(&t9m, "127.0.0.1:17127", &a4, 1);
+        int cmembers = member_phi_envelope_headroom_margin_cluster(
+            &t9m, "127.0.0.1:17124", &msamp, &mcnt, &mshare);
+        CHECK(cmembers == 2 && msamp == 3 && mcnt == 5 &&
+              fabs(mshare - 0.6) < 1e-9);
+        cmembers = member_phi_envelope_headroom_margin_cluster(
+            NULL, "127.0.0.1:17124", &msamp, &mcnt, &mshare);
+        CHECK(cmembers == 0 && msamp == 0 && mcnt == 0 &&
+              mshare == 0.0);
     }
 
     /* Probe-rate history stats and histogram (0.74.0): the

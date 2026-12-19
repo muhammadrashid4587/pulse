@@ -422,6 +422,30 @@ building block, not a production service mesh.
   (snapshot/event/persisted round-trip) and
   integration in `tests/test_phi_adaptive.sh`. See
   "Per-member envelope-headroom history" below.
+- Cluster time-at-margin (1.89.0): time at margin rode
+  per member on every surface (1.86.0-1.88.0), but how
+  much of the cluster is judged at its margin right now
+  was still a client-side sum over members. The sampled
+  windows now aggregate cluster-wide — sampled members,
+  exact-margin samples and every sampled headroom summed
+  over their windows, and the margin share (four
+  decimals) — as `metrics.phi_envelope_headroom_margin`
+  in `JSON` (after `phi_envelope_headroom`), one
+  `PHIENVELOPEHEADROOMMARGINHIST <members>
+  <margin_samples> <samples> <share>` line in `METRICS`
+  after the per-member margin lines, and
+  `pulse_phi_envelope_headroom_margin_members` /
+  `_margin_samples` / `_total_samples` / `_share` gauges
+  in `PROMETHEUS` after the per-member margin gauges,
+  same gate: `--phi-adaptive` only, sampled members
+  only, frozen for `SUSPECT`/`DEAD` until GC, self
+  excluded, always present all-zero when not adapting
+  like the cluster headroom histogram (1.77.0),
+  cluster-level so no per-member `SNAPSHOT`/`EVENT`
+  field. Covered by unit tests in `tests/test_member.c`
+  / `tests/test_control.c` and integration in
+  `tests/test_phi_adaptive.sh`. See "Per-member
+  envelope-headroom history" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -5292,6 +5316,35 @@ non-self, at least one sample, frozen for
 fabricated zero — when not adapting, unsampled, or
 on a persisted line written before 1.88.0.
 
+Since 1.89.0 the sampled windows also aggregate
+cluster-wide, so how much of the cluster is judged at
+its margin right now is one read instead of a
+client-side sum over members: `JSON` reports it in the
+metrics object as `phi_envelope_headroom_margin`
+(`{"members":N,"margin_samples":M,"samples":S,
+"share":X}`, after `phi_envelope_headroom`, before
+`probe_rate`), `METRICS` carries one
+`PHIENVELOPEHEADROOMMARGINHIST <members>
+<margin_samples> <samples> <share>` line after the
+per-member `PHIENVELOPEHEADROOMMARGIN` lines, and
+`PROMETHEUS` the
+`pulse_phi_envelope_headroom_margin_members` /
+`_margin_samples` / `_total_samples` / `_share` gauges
+after the per-member margin gauges — members the
+sampled non-self members, margin_samples the
+exact-margin samples summed over their windows, samples
+every sampled headroom summed, share their ratio to
+four decimals. Same gate: `--phi-adaptive` only,
+sampled members only (an unsampled peer has no window
+to weigh), frozen for `SUSPECT`/`DEAD` until GC, self
+excluded, and always present all-zero when not
+adapting, like the cluster headroom histogram
+(1.77.0); cluster-level, so it carries no per-member
+`WATCH` `SNAPSHOT`/`EVENT` field. A snapshot of the
+sampled windows at read/scrape time, not a lifetime
+counter: members walk in as their first sample lands
+and out at GC.
+
 ## Cluster RTT-mean histogram
 
 Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
@@ -9417,4 +9470,5 @@ Done in 0.50.0.
 - ~~Per-member time-at-margin in JSON: the headroom history rode every surface (1.82.0-1.85.0) but how long a peer has been judged at its 2.0 margin was still a client-side count over the list; `JSON` now carries `phi_envelope_headroom_margin_samples`/`phi_envelope_headroom_margin_share` (four decimals) after `phi_envelope_headroom_history`, exact-margin samples only (the <=2 bucket's count), under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, null when not adapting/unsampled; covered by unit tests in tests/test_member.c/tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.86.0.~~ Done in 1.86.0.
 - ~~Per-member time-at-margin on METRICS/PROMETHEUS: the count/share ride in `JSON` (1.86.0) but a text/scraper consumer still cannot alert on a peer living at its margin without parsing JSON; carry them like the other history summaries (`PHIENVELOPEHEADROOMMARGIN <id> <samples> <share>` in `METRICS`, `pulse_member_phi_envelope_headroom_margin_samples`/`_share` gauges in `PROMETHEUS`), under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent HELP/TYPE included when not adapting; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.87.0.~~ Done in 1.87.0.
 - ~~Per-member time-at-margin on WATCH: the count/share ride in `JSON` (1.86.0) and `METRICS`/`PROMETHEUS` (1.87.0) but a watcher sees only the headroom summary/list on `SNAPSHOT`/`EVENT` lines, so how long the peer had been judged at its margin before a suspicion is invisible on the stream; trail `SNAPSHOT` live as `phi_envelope_headroom_margin=<samples> <share>` after the headroom list and freeze on `EVENT`/persisted lines before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.88.0 lines, like the headroom summary (1.84.0).; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.88.0.~~ Done in 1.88.0.
-- Cluster time-at-margin: time at margin rides per member on every surface (1.86.0-1.88.0) but how much of the cluster is judged at its margin right now is still a client-side sum over members; aggregate the sampled windows cluster-wide (members, margin samples, samples, share) as `metrics.phi_envelope_headroom_margin` in `JSON`, one `PHIENVELOPEHEADROOMMARGINHIST`-style line in `METRICS` and gauges in `PROMETHEUS`, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, always present all-zero when not adapting, cluster-level so no per-member SNAPSHOT/EVENT field, like the cluster headroom histogram (1.77.0).
+- ~~Cluster time-at-margin: time at margin rides per member on every surface (1.86.0-1.88.0) but how much of the cluster is judged at its margin right now is still a client-side sum over members; aggregate the sampled windows cluster-wide (members, margin samples, samples, share) as `metrics.phi_envelope_headroom_margin` in `JSON`, one `PHIENVELOPEHEADROOMMARGINHIST`-style line in `METRICS` and gauges in `PROMETHEUS`, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, always present all-zero when not adapting, cluster-level so no per-member SNAPSHOT/EVENT field, like the cluster headroom histogram (1.77.0); covered by unit tests in tests/test_member.c/tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.89.0.~~ Done in 1.89.0.
+- Cluster time-at-margin on WATCH: the aggregate rides in `JSON`/`METRICS`/`PROMETHEUS` (1.89.0) but a watcher still sums the per-member margin fields itself to learn how much of the cluster was judged at its margin; trail the aggregate on the `WATCH` header at connect time (and read fresh on the snapshot `END` line), under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, always present all-zero when not adapting, cluster-level so no per-member `SNAPSHOT`/`EVENT` field, like the pending seed-retry count on the `WATCH` header/END (1.62.0/1.69.0).
