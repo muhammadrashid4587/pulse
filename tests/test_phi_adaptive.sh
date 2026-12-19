@@ -401,6 +401,26 @@ inf = int(re.search(
 assert 1 <= samples <= 16 and count == samples and inf == count
 assert "pulse_member_phi_envelope_headroom_history" not in \
     run(18333, "PROMETHEUS")
+# Time at margin (1.87.0): METRICS line shape and the
+# PROMETHEUS gauges agreeing with the history samples in
+# the same scrape (share == margin / samples); plain
+# node carries neither.
+m = re.search(r"^PHIENVELOPEHEADROOMMARGIN 127\.0\.0\.1:17332 "
+              r"(\d+) ([0-9.]+)$", run(18331, "METRICS"), re.M)
+assert m, "no margin line"
+assert 0 <= int(m.group(1)) <= 16 and 0 <= float(m.group(2)) <= 1, \
+    m.groups()
+assert "PHIENVELOPEHEADROOMMARGIN" not in run(18333, "METRICS")
+msamp = int(re.search(
+    r'^pulse_member_phi_envelope_headroom_margin_samples'
+    r'\{member="127\.0\.0\.1:17332"\} (\d+)$', p, re.M).group(1))
+mshare = float(re.search(
+    r'^pulse_member_phi_envelope_headroom_margin_share'
+    r'\{member="127\.0\.0\.1:17332"\} ([0-9.]+)$', p, re.M).group(1))
+assert 0 <= msamp <= samples, (msamp, samples)
+assert abs(mshare - msamp / samples) < 0.0001, (mshare, msamp, samples)
+assert "pulse_member_phi_envelope_headroom_margin" not in \
+    run(18333, "PROMETHEUS")
 SUMEOF
 then
     note ok "adaptive METRICS/PROMETHEUS summarise C1's threshold/headroom histories, plain carries none"

@@ -4492,6 +4492,9 @@ int main(void) {
          * adapting (the cluster histogram below is the
          * always-present pulse_phi_envelope_headroom). */
         CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_history") == NULL);
+        /* Time-at-margin gauges (1.87.0): absent -- HELP/TYPE
+         * included -- while not adapting. */
+        CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin") == NULL);
         /* Cluster effective-threshold histogram (1.76.0):
          * always present like pulse_phi, all zeros / count 0
          * while not adapting. */
@@ -4609,11 +4612,27 @@ int main(void) {
             const char *hh = strstr(preply, "# TYPE pulse_member_phi_envelope_headroom_history_latest gauge\n");
             CHECK(th != NULL && hh != NULL && hh > th);
         }
+        /* Time-at-margin gauges (1.87.0): canned [5.50, 2.00]
+         * is 1 margin sample, share 0.5000, after the
+         * headroom-history histogram; unsampled/self none. */
+        CHECK(strstr(preply, "# TYPE pulse_member_phi_envelope_headroom_margin_samples gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin_samples{member=\"127.0.0.1:17901\"} 1\n") != NULL);
+        CHECK(strstr(preply, "# TYPE pulse_member_phi_envelope_headroom_margin_share gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin_share{member=\"127.0.0.1:17901\"} 0.5000\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin_samples{member=\"127.0.0.1:17903\"}") == NULL);
+        CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin_samples{member=\"127.0.0.1:17902\"}") == NULL);
+        CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin_samples{member=\"127.0.0.1:17999\"}") == NULL);
+        {
+            const char *hh = strstr(preply, "# TYPE pulse_member_phi_envelope_headroom_history histogram\n");
+            const char *mg = strstr(preply, "# TYPE pulse_member_phi_envelope_headroom_margin_samples gauge\n");
+            CHECK(hh != NULL && mg != NULL && mg > hh);
+        }
         g_phi_mode = 0;
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history") == NULL);
         CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_history") == NULL);
+        CHECK(strstr(preply, "pulse_member_phi_envelope_headroom_margin") == NULL);
         CHECK(strstr(preply, "pulse_phi_threshold_effective_count 0\n") != NULL);
         CHECK(strstr(preply, "pulse_phi_envelope_headroom_count 0\n") != NULL);
         g_phi_mode = 1;
@@ -4685,6 +4704,9 @@ int main(void) {
     /* Envelope-headroom history summary (1.83.0): absent
      * while not adapting (reply above). */
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHISTORY ") == NULL);
+    /* Time-at-margin line (1.87.0): absent while not
+     * adapting (reply above). */
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN ") == NULL);
     /* Cluster effective-threshold histogram (1.76.0): always
      * present, all zeros / 0 members while not adapting. */
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
@@ -4756,6 +4778,18 @@ int main(void) {
         const char *hh = strstr(reply, "\nPHIENVELOPEHEADROOMHISTORY ");
         CHECK(eh != NULL && hh != NULL && hh > eh);
     }
+    /* Time-at-margin line (1.87.0): canned [5.50, 2.00]
+     * after PHIENVELOPEHEADROOMHISTORY -- 1 margin sample,
+     * share 0.5000; unsampled peers and self carry none. */
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN 127.0.0.1:17901 1 0.5000\n") != NULL);
+    CHECK(strstr(reply, "PHIENVELOPEHEADROOMMARGIN 127.0.0.1:17903") == NULL);
+    CHECK(strstr(reply, "PHIENVELOPEHEADROOMMARGIN 127.0.0.1:17902") == NULL);
+    CHECK(strstr(reply, "PHIENVELOPEHEADROOMMARGIN 127.0.0.1:17999") == NULL);
+    {
+        const char *hh = strstr(reply, "\nPHIENVELOPEHEADROOMHISTORY ");
+        const char *mg = strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN ");
+        CHECK(hh != NULL && mg != NULL && mg > hh);
+    }
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"phi_envelope_headroom\":{\"members\":3,\"hist\":[0,0,0,3,0,0]},\"probe_rate\"") != NULL);
     /* Effective-threshold history in JSON (1.78.0): the
@@ -4780,6 +4814,7 @@ int main(void) {
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHISTORY ") == NULL);
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHISTORY ") == NULL);
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMMARGIN ") == NULL);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHIST [0,0,0,0,0,0] 0\n") != NULL);
     g_phi_mode = 1;

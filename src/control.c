@@ -1415,6 +1415,36 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, histline) != 0) return;
         }
     }
+    /* Per-member time-at-margin in METRICS (1.87.0): the
+     * count/share JSON reports as
+     * "phi_envelope_headroom_margin_samples" / "_share"
+     * (1.86.0), as one "PHIENVELOPEHEADROOMMARGIN <id>
+     * <margin_samples> <share>" line per sampled member,
+     * after the PHIENVELOPEHEADROOMHISTORY lines -- share
+     * to four decimals like JSON, exact for the 16-sample
+     * ring, so a text-protocol consumer can alert on a
+     * peer living at its 2.0 margin without counting the
+     * JSON pairs. Same gate: --phi-adaptive and phi mode
+     * on, non-self, at least one sample (no window, no
+     * share); SUSPECT/DEAD keep the frozen values until
+     * GC. Absent entirely when not adapting. */
+    if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+        hooks->phi_enabled && hooks->phi_enabled(hooks->ctx)) {
+        for (int i = 0; i < t.count; i++) {
+            const member_t *mem = &t.members[i];
+            if (strcmp(mem->id, hooks->self_id) == 0) continue;
+            int margin_samples, n;
+            double share;
+            member_phi_envelope_headroom_time_at_margin(
+                mem, &margin_samples, &n, &share);
+            if (n == 0) continue;
+            char histline[192];
+            snprintf(histline, sizeof histline,
+                     "\nPHIENVELOPEHEADROOMMARGIN %s %d %.4f",
+                     mem->id, margin_samples, share);
+            if (send_all(fd, histline) != 0) return;
+        }
+    }
     /* Suspicion age per member (0.58.0): how long each SUSPECT
      * member has been suspected, in ms, as one "SUSPECT <id> <ms>"
      * line per SUSPECT member, under the same rule as JSON's
@@ -5941,6 +5971,57 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 "pulse_member_phi_envelope_headroom_history_count"
                 "{member=\"%s\"} %d\n",
                 t.members[i].id, sum, t.members[i].id, n) == 0;
+        }
+    }
+    /* Time-at-margin per member (1.87.0): the count/share
+     * JSON reports as
+     * "phi_envelope_headroom_margin_samples" / "_share"
+     * (1.86.0) and METRICS as PHIENVELOPEHEADROOMMARGIN,
+     * as margin_samples / margin_share gauges after
+     * pulse_member_phi_envelope_headroom_history -- share
+     * to four decimals like JSON, exact for the 16-sample
+     * ring, so a scraper can alert on a peer living at
+     * its 2.0 margin. Same gate: --phi-adaptive and phi
+     * mode on, non-self, at least one sample;
+     * SUSPECT/DEAD frozen until GC. Absent entirely --
+     * HELP/TYPE included -- when not adapting. */
+    if (phi_on && hooks->phi_adaptive &&
+        hooks->phi_adaptive(hooks->ctx)) {
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_phi_envelope_headroom_margin_samples "
+            "Sampled envelope headrooms at the 2.0 adaptive "
+            "margin in the member's history.\n"
+            "# TYPE pulse_member_phi_envelope_headroom_margin_samples "
+            "gauge\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+            int margin_samples, n;
+            double share;
+            member_phi_envelope_headroom_time_at_margin(
+                &t.members[i], &margin_samples, &n, &share);
+            if (n == 0) continue;
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_phi_envelope_headroom_margin_samples"
+                "{member=\"%s\"} %d\n",
+                t.members[i].id, margin_samples) == 0;
+        }
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_phi_envelope_headroom_margin_share "
+            "Share of sampled envelope headrooms at the 2.0 "
+            "adaptive margin in the member's history.\n"
+            "# TYPE pulse_member_phi_envelope_headroom_margin_share "
+            "gauge\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+            int margin_samples, n;
+            double share;
+            member_phi_envelope_headroom_time_at_margin(
+                &t.members[i], &margin_samples, &n, &share);
+            if (n == 0) continue;
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_phi_envelope_headroom_margin_share"
+                "{member=\"%s\"} %.4f\n",
+                t.members[i].id, share) == 0;
         }
     }
     /* Probe-rate history per member (0.74.0): the last 16 sampled

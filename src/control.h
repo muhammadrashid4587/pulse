@@ -392,6 +392,18 @@
  *       on, non-self, at least one sample; SUSPECT/DEAD
  *       frozen until GC; absent entirely (HELP/TYPE
  *       included) when not adapting.
+ *       Per-member time-at-margin in METRICS (1.87.0):
+ *       after the PHIENVELOPEHEADROOMHISTORY lines, one
+ *       "PHIENVELOPEHEADROOMMARGIN <id> <margin_samples>
+ *       <share>" line per sampled member -- the count/share
+ *       JSON reports as
+ *       "phi_envelope_headroom_margin_samples" / "_share"
+ *       (1.86.0), share to four decimals, PROMETHEUS as
+ *       pulse_member_phi_envelope_headroom_margin_samples /
+ *       _share gauges. Same gate: --phi-adaptive and phi
+ *       mode on, non-self, at least one sample;
+ *       SUSPECT/DEAD frozen until GC; absent entirely
+ *       (HELP/TYPE included) when not adapting.
  *       Suspicion age per member (0.58.0): after the PHIHIST lines,
  *       one "SUSPECT <id> <ms>" line per SUSPECT member — how
  *       long the member has been suspected, in ms, the same

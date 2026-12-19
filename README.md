@@ -382,6 +382,25 @@ building block, not a production service mesh.
   `tests/test_meta.sh` and `tests/test_rejoin.sh`
   widened). See "Per-member envelope-headroom history"
   below.
+- Per-member time-at-margin in `METRICS`/`PROMETHEUS`
+  (1.87.0): the count/share rode in `JSON` (1.86.0) but
+  a text/scraper consumer could not alert on a peer
+  living at its margin without parsing JSON. `METRICS`
+  now carries one `PHIENVELOPEHEADROOMMARGIN <id>
+  <margin_samples> <share>` line per sampled member
+  after the `PHIENVELOPEHEADROOMHISTORY` lines (share
+  four decimals, exact for the 16-sample ring) and
+  `PROMETHEUS` the
+  `pulse_member_phi_envelope_headroom_margin_samples` /
+  `_share` gauges after
+  `pulse_member_phi_envelope_headroom_history`, same
+  gate as `JSON`: `--phi-adaptive` only, non-self, at
+  least one sample, frozen for `SUSPECT`/`DEAD` until
+  GC, absent entirely (HELP/TYPE included) when not
+  adapting. Covered by unit tests in
+  `tests/test_control.c` and integration in
+  `tests/test_phi_adaptive.sh`. See "Per-member
+  envelope-headroom history" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -5222,6 +5241,20 @@ summarise, and null — never a fabricated zero — when
 not adapting and before the first sample lands (no
 window, so no share).
 
+Since 1.87.0 the same count/share also ride the text
+and scraper surfaces, so alerting on a peer living at
+its margin needs no JSON parse: `METRICS` carries one
+`PHIENVELOPEHEADROOMMARGIN <id> <margin_samples>
+<share>` line per sampled member after the
+`PHIENVELOPEHEADROOMHISTORY` lines, and `PROMETHEUS`
+the `pulse_member_phi_envelope_headroom_margin_samples`
+and `_share` gauges after
+`pulse_member_phi_envelope_headroom_history`, share
+to four decimals like `JSON`. Same gate:
+`--phi-adaptive` only, non-self, at least one sample,
+frozen for `SUSPECT`/`DEAD` until GC, and absent
+entirely — HELP/TYPE included — when not adapting.
+
 ## Cluster RTT-mean histogram
 
 Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
@@ -9345,4 +9378,5 @@ Done in 0.50.0.
 - ~~Per-member envelope-headroom history summary on WATCH: the sampled headrooms ride in `JSON` (1.82.0) and summarised in `METRICS`/`PROMETHEUS` (1.83.0), but a watcher sees only the live/frozen bar and its history on `SNAPSHOT`/`EVENT` lines, so how much spare the peer was judged with before a suspicion is invisible on the stream; the summary now trails `SNAPSHOT` live as `phi_envelope_headroom_hist=<latest> <min> <samples>` plus `phi_envelope_headroom_hist_buckets=[raw]` after the threshold-history list and freezes on `EVENT`/persisted lines after the list, before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.84.0 lines, like the threshold-history summary (1.80.0) with minimum instead of maximum; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.84.0.~~ Done in 1.84.0.
 - ~~Per-member envelope-headroom history list on WATCH: the summary rides `SNAPSHOT`/`EVENT` (1.84.0) but the sampled pairs themselves ride only in `JSON` (1.82.0), so a watcher cannot see when the spare tightened to the margin or how fast it recovered, the way `phi_threshold_effective_hist_list` (1.81.0) shows for the bar; the list now trails on `SNAPSHOT` live and freezes on `EVENT`/persisted lines after the summary buckets, before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.85.0 lines, malformed persisted lists dropped whole, like the threshold-history list (1.81.0).; covered by unit tests in tests/test_member.c/tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.85.0.~~ Done in 1.85.0.
 - ~~Per-member time-at-margin in JSON: the headroom history rode every surface (1.82.0-1.85.0) but how long a peer has been judged at its 2.0 margin was still a client-side count over the list; `JSON` now carries `phi_envelope_headroom_margin_samples`/`phi_envelope_headroom_margin_share` (four decimals) after `phi_envelope_headroom_history`, exact-margin samples only (the <=2 bucket's count), under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, null when not adapting/unsampled; covered by unit tests in tests/test_member.c/tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.86.0.~~ Done in 1.86.0.
-- Per-member time-at-margin on METRICS/PROMETHEUS: the count/share ride in `JSON` (1.86.0) but a text/scraper consumer still cannot alert on a peer living at its margin without parsing JSON; carry them like the other history summaries (`PHIENVELOPEHEADROOMMARGIN <id> <samples> <share>` in `METRICS`, `pulse_member_phi_envelope_headroom_margin_samples`/`_share` gauges in `PROMETHEUS`), under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent HELP/TYPE included when not adapting.
+- ~~Per-member time-at-margin on METRICS/PROMETHEUS: the count/share ride in `JSON` (1.86.0) but a text/scraper consumer still cannot alert on a peer living at its margin without parsing JSON; carry them like the other history summaries (`PHIENVELOPEHEADROOMMARGIN <id> <samples> <share>` in `METRICS`, `pulse_member_phi_envelope_headroom_margin_samples`/`_share` gauges in `PROMETHEUS`), under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent HELP/TYPE included when not adapting; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.87.0.~~ Done in 1.87.0.
+- Per-member time-at-margin on WATCH: the count/share ride in `JSON` (1.86.0) and `METRICS`/`PROMETHEUS` (1.87.0) but a watcher sees only the headroom summary/list on `SNAPSHOT`/`EVENT` lines, so how long the peer had been judged at its margin before a suspicion is invisible on the stream; trail `SNAPSHOT` live as `phi_envelope_headroom_margin=<samples> <share>` after the headroom list and freeze on `EVENT`/persisted lines before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.88.0 lines, like the headroom summary (1.84.0).
