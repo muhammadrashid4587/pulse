@@ -325,6 +325,21 @@
  *       A node without --phi-accrual emits no PHI line at all,
  *       and a peer never heard from has none either; a dead
  *       member keeps its last-known phi until GC.
+ *       Per-member effective phi threshold in METRICS
+ *       (1.74.0): after the PHI lines, one
+ *       "PHITHRESHOLDEFFECTIVE <id> <value>" line per
+ *       non-self member -- the adaptive bar that member is
+ *       judged against, two decimals, the same value and
+ *       gate JSON reports as "phi_threshold_effective"
+ *       (1.1.0) and WATCH SNAPSHOT trails live (1.73.0):
+ *       --phi-adaptive and phi mode on, non-self. Unlike
+ *       PHI it needs no heartbeat history -- a peer with
+ *       none yet carries the configured floor, the
+ *       threshold that would fire -- and a DEAD member
+ *       keeps its last bar until GC. Absent entirely when
+ *       not adapting, never a fabricated zero, so a
+ *       text-protocol consumer can judge a PHI line
+ *       against the bar that actually fires.
  *       Per-member phi history in METRICS (0.86.0): after the
  *       PHI lines, one "PHIHIST <id> <latest> <max> <samples>
  *       [a,b,c,d,e,f]" line per member with at least one

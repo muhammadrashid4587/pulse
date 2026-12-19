@@ -184,6 +184,23 @@ else
     note ok "plain SNAPSHOT carries no effective threshold"
 fi
 
+# 3c. METRICS parity (1.74.0): A1's METRICS carries a
+# PHITHRESHOLDEFFECTIVE line for C1 above the 0.3 floor
+# (the learned bar, like JSON/WATCH), while B1's METRICS
+# carries none -- a non-adaptive node never fabricates it.
+EFF_M="$(ctl 18331 METRICS | sed -n 's/^PHITHRESHOLDEFFECTIVE 127\.0\.0\.1:17332 \([0-9.]*\)$/\1/p' | head -1)"
+if [ -n "$EFF_M" ] && python3 -c "import sys; sys.exit(0 if float('$EFF_M') > 0.5 else 1)"; then
+    note ok "adaptive METRICS reports C1's effective threshold ($EFF_M)"
+else
+    note fail "adaptive METRICS reports C1's effective threshold (got '$EFF_M')"
+    ctl 18331 METRICS | grep -i phi || true
+fi
+if ctl 18333 METRICS | grep -q "PHITHRESHOLDEFFECTIVE"; then
+    note fail "plain METRICS carries no effective threshold"
+else
+    note ok "plain METRICS carries no effective threshold"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

@@ -1072,6 +1072,33 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, philine) != 0) return;
         }
     }
+    /* Per-member effective phi threshold in METRICS (1.74.0):
+     * the adaptive bar each peer is judged against, as one
+     * "PHITHRESHOLDEFFECTIVE <id> <value>" line per non-self
+     * member, after the PHI lines -- the same value and gate
+     * JSON reports per member (1.1.0) and WATCH SNAPSHOT
+     * trails live (1.73.0): --phi-adaptive and phi mode on,
+     * non-self. Unlike PHI it needs no heartbeat history: a
+     * peer with none yet carries the configured floor, since
+     * the floor is the threshold that would fire, and a DEAD
+     * member keeps its last bar until GC. Absent entirely --
+     * never a fabricated zero -- when not adapting, so a
+     * text-protocol consumer can judge a PHI line against
+     * the bar that actually fires without parsing JSON. */
+    if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+        hooks->phi_enabled && hooks->phi_enabled(hooks->ctx)) {
+        for (int i = 0; i < t.count; i++) {
+            const member_t *mem = &t.members[i];
+            if (strcmp(mem->id, hooks->self_id) == 0) continue;
+            char effline[160];
+            snprintf(effline, sizeof effline,
+                     "\nPHITHRESHOLDEFFECTIVE %s %.2f", mem->id,
+                     phi_adaptive_threshold(
+                         phi_threshold_or_default(hooks),
+                         mem->phi.healthy_max));
+            if (send_all(fd, effline) != 0) return;
+        }
+    }
     /* Cluster phi histogram (1.35.0): the current per-member
      * live phi values above as one distribution --
      * "CLUSTERPHIHIST [a,b,c,d,e,f] <members>", raw six-bucket

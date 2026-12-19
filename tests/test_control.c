@@ -4413,6 +4413,34 @@ int main(void) {
         CHECK(phi != NULL && cphi != NULL && phihist != NULL &&
               cphi > phi && phihist > cphi);
     }
+    /* Per-member effective phi threshold in METRICS
+     * (1.74.0): absent while not adapting (reply above);
+     * with adaptive on, every non-self member carries the
+     * 5.50 floor -- the seed peer (no envelope above the
+     * floor learned), the peer-file peer (no heartbeat
+     * history at all, unlike PHI) and the DEAD peer (last
+     * bar kept until GC) -- self carries none, and the
+     * lines sit after PHI and before CLUSTERPHIHIST.
+     * Phi mode off with adaptive still on: absent again. */
+    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVE") == NULL);
+    g_phi_adaptive = 1;
+    CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE 127.0.0.1:17901 5.50\n") != NULL);
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE 127.0.0.1:17903 5.50\n") != NULL);
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE 127.0.0.1:17902 5.50\n") != NULL);
+    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVE 127.0.0.1:17999") == NULL);
+    {
+        const char *phi = strstr(reply, "\nPHI 127.0.0.1:17901 30.00\n");
+        const char *eff = strstr(reply, "\nPHITHRESHOLDEFFECTIVE ");
+        const char *cphi = strstr(reply, "\nCLUSTERPHIHIST ");
+        CHECK(phi != NULL && eff != NULL && cphi != NULL &&
+              eff > phi && cphi > eff);
+    }
+    g_phi_mode = 0;
+    CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
+    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVE") == NULL);
+    g_phi_mode = 1;
+    g_phi_adaptive = 0;
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"probe_rate\"") != NULL);
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
