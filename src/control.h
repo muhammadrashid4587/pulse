@@ -971,8 +971,17 @@
  *       under the live bar's gate (not adapting, phi mode
  *       off, self), "[]" before the first sample lands,
  *       frozen for a SUSPECT/DEAD member until GC. Each
- *       member also carries the seed-rejoin fields
- *       (1.55.0, countdown 1.58.0) after the history --
+ *       member also carries "phi_envelope_headroom_history"
+ *       (1.82.0) after "phi_threshold_effective_history" --
+ *       the last 16 sampled headrooms (bar minus healthy
+ *       envelope) as [[age_ms, headroom], ...] pairs,
+ *       oldest first, sampled beside the bar at the same
+ *       instant each cycle, so each sampled bar pairs with
+ *       the spare it was judged with (the envelope itself
+ *       rides on no surface); same gate and freezing as
+ *       the bar history. Each member also carries the
+ *       seed-rejoin fields (1.55.0, countdown 1.58.0)
+ *       after the histories --
  *       "seed_rejoins", "seed_rejoin_failures",
  *       "seed_rejoin_backoff_ms", "seed_last_rejoin_ms",
  *       "seed_last_rejoin_age_ms", "seed_rejoin_next_due_ms"

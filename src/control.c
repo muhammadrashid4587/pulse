@@ -2365,7 +2365,8 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
  * bytes each plus up to ~520 bytes of annotations each plus up to
  * ~360 bytes of phi history each plus up to ~360 bytes of
  * probe-rate history each plus up to ~360 bytes of
- * effective-threshold history each is under 128 KB, so
+ * effective-threshold history each plus up to ~360 bytes
+ * of envelope-headroom history each is under 160 KB, so
  * 256 KB has ample headroom. */
 static void handle_json(int fd, const control_hooks_t *hooks) {
     member_table_t t;
@@ -2845,6 +2846,27 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         } else {
             snprintf(effhistbuf, sizeof effhistbuf, "null");
         }
+        /* Envelope-headroom history (1.82.0): the last 16
+         * sampled headrooms (bar minus healthy envelope)
+         * as [[age_ms, headroom], ...] pairs, oldest first,
+         * sampled beside the bar at the same instant each
+         * cycle — so a JSON consumer can pair each sampled
+         * bar with the spare it was judged with, which the
+         * bar list alone cannot show (the envelope rides
+         * on no surface). Same gate as the bar history:
+         * null when not adapting (or phi mode is off) and
+         * for self; "[]" before the first sample; frozen
+         * for SUSPECT/DEAD until GC. */
+        char headhistbuf[512];
+        if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+            phi_on && strcmp(mem->id, hooks->self_id) != 0) {
+            if (member_phi_envelope_headroom_history_json(
+                    mem, hooks->start_ms, headhistbuf,
+                    sizeof headhistbuf) < 0)
+                snprintf(headhistbuf, sizeof headhistbuf, "[]");
+        } else {
+            snprintf(headhistbuf, sizeof headhistbuf, "null");
+        }
         /* Per-member seed-rejoin fields in JSON (1.55.0,
          * countdown 1.58.0): the six values WATCH SNAPSHOT
          * carries trailing for a re-joined seed (count,
@@ -2852,7 +2874,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
          * its live age, next due) plus the live countdown
          * to that due time ride
          * on the member object itself, after
-         * "phi_threshold_effective", so a JSON consumer
+         * "phi_envelope_headroom_history", so a JSON consumer
          * reads a seed's retry state beside its state/RTT
          * without joining the metrics object's per-seed
          * maps by id. Same re-joined-seed gate, JSON style:
@@ -2935,6 +2957,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"refute_max_ms\":%s,\"refute_samples\":%lld,"
                      "\"refute_hist\":%s,\"phi_threshold_effective\":%s,"
                      "\"phi_threshold_effective_history\":%s,"
+                     "\"phi_envelope_headroom_history\":%s,"
                      "\"seed_rejoins\":%s,"
                      "\"seed_rejoin_failures\":%s,"
                      "\"seed_rejoin_backoff_ms\":%s,"
@@ -2992,9 +3015,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)mem->suspect_dead_samples, sdeadhistbuf,
                      refbuf, refmeanbuf, refmaxbuf,
                      (long long)mem->refute_samples, refhistbuf,
-                     effthreshbuf, effhistbuf, seedbuf[0], seedbuf[1],
-                     seedbuf[2], seedbuf[3], seedbuf[4],
-                     seedbuf[5], seedbuf[6]);
+                     effthreshbuf, effhistbuf, headhistbuf,
+                     seedbuf[0], seedbuf[1], seedbuf[2], seedbuf[3],
+                     seedbuf[4], seedbuf[5], seedbuf[6]);
         if (w < 0 || (size_t)w >= sizeof buf - used) return;
         used += (size_t)w;
     }

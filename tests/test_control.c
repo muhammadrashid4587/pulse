@@ -473,15 +473,22 @@ static void snapshot_hook(void *ctx, member_table_t *out) {
         phi_sample(&m->phi, now - 9800);
         phi_sample(&m->phi, now - 9700);
         phi_sample(&m->phi, now - 9600);
-        /* Effective-threshold history (1.78.0): two sampled
+        /* Effective-threshold history (1.78.0, headroom
+         * 1.82.0): two sampled
          * bars at the 5.50 floor the hooks report — 5.50
          * before any envelope, then 7.50 with the envelope
          * canned at 5.50 (plus the 2.0 margin) — and the
          * envelope reset to 0 after, so the live bar every
          * other check reads stays the 5.50 floor. */
         member_sample_phi_threshold_effective(m, 5.5, now - 200);
+        /* Envelope-headroom history (1.82.0) beside it:
+         * 5.50 before any envelope (the floor), then 2.00
+         * with the envelope canned at 5.50 (bar 7.50, the
+         * margin exactly). */
+        member_sample_phi_envelope_headroom(m, 5.5, now - 200);
         m->phi.healthy_max = 5.5;
         member_sample_phi_threshold_effective(m, 5.5, now - 100);
+        member_sample_phi_envelope_headroom(m, 5.5, now - 100);
         m->phi.healthy_max = 0.0;
     }
     m = member_add(out, "127.0.0.1:17903", &addr, 2);
@@ -4670,14 +4677,18 @@ int main(void) {
     CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"phi_envelope_headroom\":{\"members\":3,\"hist\":[0,0,0,3,0,0]},\"probe_rate\"") != NULL);
     /* Effective-threshold history in JSON (1.78.0): the
      * canned 17901 carries its two sampled bars after the
-     * live 5.50, oldest first, before seed_rejoins; the
-     * unsampled peers carry "[]" and self null, same gate
-     * as the live bar. */
+     * live 5.50, oldest first; the envelope-headroom
+     * history (1.82.0) follows it before seed_rejoins --
+     * 5.50 (floor, no envelope) then 2.00 (the margin);
+     * the unsampled peers carry "[]" for both and self
+     * null for both, same gate as the live bar. */
     CHECK(strstr(reply, "\"phi_threshold_effective\":5.50,\"phi_threshold_effective_history\":[[") != NULL);
     CHECK(strstr(reply, ",5.50],[") != NULL);
-    CHECK(strstr(reply, ",7.50]],\"seed_rejoins\"") != NULL);
-    CHECK(strstr(reply, "\"phi_threshold_effective_history\":[],\"seed_rejoins\"") != NULL);
-    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"seed_rejoins\"") != NULL);
+    CHECK(strstr(reply, ",7.50]],\"phi_envelope_headroom_history\":[[") != NULL);
+    CHECK(strstr(reply, ",5.50],[") != NULL);
+    CHECK(strstr(reply, ",2.00]],\"seed_rejoins\"") != NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective_history\":[],\"phi_envelope_headroom_history\":[],\"seed_rejoins\"") != NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"phi_envelope_headroom_history\":null,\"seed_rejoins\"") != NULL);
     g_phi_mode = 0;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
@@ -4688,10 +4699,12 @@ int main(void) {
     g_phi_adaptive = 0;
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
-    /* Not adapting: the history is null for every member,
-     * never a fabricated empty history (1.78.0). */
+    /* Not adapting: both histories are null for every
+     * member, never a fabricated empty history
+     * (1.78.0/1.82.0). */
     CHECK(strstr(reply, "\"phi_threshold_effective_history\":[[") == NULL);
-    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"seed_rejoins\"") != NULL);
+    CHECK(strstr(reply, "\"phi_envelope_headroom_history\":[[") == NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"phi_envelope_headroom_history\":null,\"seed_rejoins\"") != NULL);
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     /* JSON phi buckets (1.29.0): canned [0.08,0.30,0.80] ->
      * [2,1,0,0,0,0] after phi_history; self/no-history null. */

@@ -274,11 +274,16 @@ else
     ctl 18333 METRICS | grep -i phi || true
 fi
 
-# 3f. Effective-threshold history (1.78.0): A1's JSON carries
-# C1's sampled bars as [[age_ms, bar], ...] -- at most 16,
-# ages increasing, latest above the 0.3 floor like the live
-# bar -- while B1's JSON reports null for C2 and A1's self
-# member null (no adaptation / no bar, no history).
+# 3f. Effective-threshold history (1.78.0) and envelope-
+# headroom history (1.82.0): A1's JSON carries C1's sampled
+# bars as [[age_ms, bar], ...] -- at most 16, ages
+# increasing, latest above the 0.3 floor like the live bar
+# -- and the headrooms sampled beside them at the same
+# ages (same length, same ages, each the spare that bar
+# was judged with: above 0 and at most the 2.0 margin at
+# this floor) -- while B1's JSON reports null for C2 and
+# A1's self member null (no adaptation / no bar, no
+# histories).
 if python3 - "$CTL" <<'HISTEOF'
 import json, subprocess, sys
 ctl = sys.argv[1]
@@ -294,16 +299,23 @@ assert isinstance(hist, list) and 1 <= len(hist) <= 16, hist
 assert all(hist[i][0] < hist[i + 1][0] for i in range(len(hist) - 1)), hist
 assert hist[-1][1] > 0.5, hist
 assert all(v >= 0.3 for _, v in hist), hist
+head = peer[0]["phi_envelope_headroom_history"]
+assert isinstance(head, list) and len(head) == len(hist), head
+assert [age for age, _ in head] == [age for age, _ in hist], head
+assert all(0 < v <= 2.0 for _, v in head), head
 self_m = [m for m in a if m["phi_threshold_effective"] is None]
 assert self_m and all(
     m["phi_threshold_effective_history"] is None for m in self_m), a
+assert all(
+    m["phi_envelope_headroom_history"] is None for m in self_m), a
 b = members(18333)
 assert all(m["phi_threshold_effective_history"] is None for m in b), b
+assert all(m["phi_envelope_headroom_history"] is None for m in b), b
 HISTEOF
 then
-    note ok "adaptive JSON carries C1's effective-threshold history, plain/self null"
+    note ok "adaptive JSON carries C1's effective-threshold and envelope-headroom histories, plain/self null"
 else
-    note fail "adaptive JSON carries C1's effective-threshold history, plain/self null"
+    note fail "adaptive JSON carries C1's effective-threshold and envelope-headroom histories, plain/self null"
     ctl 18331 JSON | sed -n '1p'
     ctl 18333 JSON | sed -n '1p'
 fi

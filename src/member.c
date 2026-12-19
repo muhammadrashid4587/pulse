@@ -834,6 +834,61 @@ int member_phi_threshold_effective_history_json(const member_t *m,
     return (int)used;
 }
 
+void member_sample_phi_envelope_headroom(member_t *m,
+                                         double floor_threshold,
+                                         int64_t now) {
+    if (!m) return;
+    /* Same-millisecond repeat, like the bar ring beside it:
+     * the two rings are sampled at the same instant each
+     * cycle, so their ages pair up sample for sample. */
+    if (m->phi_envelope_headroom_hist_count > 0) {
+        int last = (m->phi_envelope_headroom_hist_head - 1 +
+                    PULSE_PHI_ENVELOPE_HEADROOM_HISTORY) %
+                   PULSE_PHI_ENVELOPE_HEADROOM_HISTORY;
+        if (m->phi_envelope_headroom_hist_ms[last] == now) return;
+    }
+    m->phi_envelope_headroom_hist[m->phi_envelope_headroom_hist_head] =
+        phi_adaptive_threshold(floor_threshold, m->phi.healthy_max) -
+        m->phi.healthy_max;
+    m->phi_envelope_headroom_hist_ms[m->phi_envelope_headroom_hist_head] =
+        now;
+    m->phi_envelope_headroom_hist_head =
+        (m->phi_envelope_headroom_hist_head + 1) %
+        PULSE_PHI_ENVELOPE_HEADROOM_HISTORY;
+    if (m->phi_envelope_headroom_hist_count <
+        PULSE_PHI_ENVELOPE_HEADROOM_HISTORY)
+        m->phi_envelope_headroom_hist_count++;
+}
+
+int member_phi_envelope_headroom_history_json(const member_t *m,
+                                              int64_t start_ms,
+                                              char *buf, size_t len) {
+    if (!m) return -1;
+    size_t used = 0;
+    int w = snprintf(buf + used, len - used, "[");
+    if (w < 0 || (size_t)w >= len - used) return -1;
+    used += (size_t)w;
+    /* Oldest first, the same ring walk the bar history
+     * JSON uses. */
+    int start = m->phi_envelope_headroom_hist_head -
+                m->phi_envelope_headroom_hist_count;
+    if (start < 0) start += PULSE_PHI_ENVELOPE_HEADROOM_HISTORY;
+    for (int k = 0; k < m->phi_envelope_headroom_hist_count; k++) {
+        int idx = (start + k) % PULSE_PHI_ENVELOPE_HEADROOM_HISTORY;
+        w = snprintf(buf + used, len - used, "%s[%lld,%.2f]",
+                     k == 0 ? "" : ",",
+                     (long long)(m->phi_envelope_headroom_hist_ms[idx] -
+                                 start_ms),
+                     m->phi_envelope_headroom_hist[idx]);
+        if (w < 0 || (size_t)w >= len - used) return -1;
+        used += (size_t)w;
+    }
+    w = snprintf(buf + used, len - used, "]");
+    if (w < 0 || (size_t)w >= len - used) return -1;
+    used += (size_t)w;
+    return (int)used;
+}
+
 void member_phi_threshold_effective_history_stats(const member_t *m,
                                                   double *latest,
                                                   double *max,

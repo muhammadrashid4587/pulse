@@ -34,6 +34,15 @@
  * toward the floor, instead of only its live value. */
 #define PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY 16
 
+/* Per-member envelope-headroom history (1.82.0): how many of
+ * the last sampled envelope headrooms (effective bar minus
+ * healthy envelope) to keep per peer — the same 16-sample
+ * ring the effective-threshold history uses, sampled beside
+ * the bar, so a JSON consumer can see how much spare each
+ * sampled bar was judged with (the envelope itself rides on
+ * no surface, so it cannot be derived from the bar list). */
+#define PULSE_PHI_ENVELOPE_HEADROOM_HISTORY 16
+
 /* Per-member probe-RTT histogram (0.83.0): bucket bounds for the
  * per-member probe-RTT histogram in PROMETHEUS — the same five
  * buckets as the global probe-RTT histogram: <1, 1-4, 5-9, 10-49,
@@ -548,6 +557,28 @@ typedef struct {
     int64_t phi_threshold_effective_hist_ms[PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
     int phi_threshold_effective_hist_count;
     int phi_threshold_effective_hist_head;
+    /* Envelope-headroom history (1.82.0): the last
+     * PULSE_PHI_ENVELOPE_HEADROOM_HISTORY sampled headrooms
+     * for this peer — phi_adaptive_threshold(floor,
+     * healthy_max) minus healthy_max as it stood at each
+     * probe cycle while the peer was ALIVE, sampled beside
+     * the bar above at the same instant — as
+     * [[age_ms, headroom], ...] pairs in JSON, oldest
+     * first. A sample at the 2.0 adaptive margin is an
+     * envelope-driven bar; a sample reading the floor is a
+     * peer with no envelope yet; between them the spare
+     * shrinks as the envelope climbs toward the floor.
+     * Same rules as the bar ring: prober-sampled once per
+     * cycle under --phi-adaptive while ALIVE only, frozen
+     * for SUSPECT/DEAD until GC (a suspicion resets the
+     * envelope, so sampling on would push the interesting
+     * margin samples out with floor readings), local
+     * measurement only — never gossiped, never persisted,
+     * and not a table-version change. */
+    double phi_envelope_headroom_hist[PULSE_PHI_ENVELOPE_HEADROOM_HISTORY];
+    int64_t phi_envelope_headroom_hist_ms[PULSE_PHI_ENVELOPE_HEADROOM_HISTORY];
+    int phi_envelope_headroom_hist_count;
+    int phi_envelope_headroom_hist_head;
     /* Flap counter (0.75.0): how many completed flap cycles
      * this peer has had — ALIVE -> SUSPECT -> ALIVE (a refuted
      * suspicion, the peer came back) or ALIVE -> SUSPECT -> DEAD
@@ -945,6 +976,33 @@ void member_sample_phi_threshold_effective(member_t *m,
 int member_phi_threshold_effective_history_json(const member_t *m,
                                                 int64_t start_ms,
                                                 char *buf, size_t len);
+/* Sample the peer's current envelope headroom into its
+ * envelope-headroom history (1.82.0): one sample per probe
+ * cycle, taken by the prober thread beside the bar sample
+ * under --phi-adaptive while the peer is ALIVE, after
+ * phi_note_healthy folds the cycle's phi into the envelope
+ * — so each headroom sample pairs with the bar sample at
+ * the same age. The headroom is
+ * phi_adaptive_threshold(floor_threshold, healthy_max)
+ * minus healthy_max: the floor itself before any envelope
+ * is learned, exactly the 2.0 margin once the envelope
+ * lifts the bar. A second sample in the same millisecond
+ * is skipped, like the bar ring. */
+void member_sample_phi_envelope_headroom(member_t *m,
+                                         double floor_threshold,
+                                         int64_t now);
+/* The envelope-headroom history as JSON (1.82.0): the last
+ * PULSE_PHI_ENVELOPE_HEADROOM_HISTORY sampled headrooms as
+ * [[age_ms, headroom], ...] pairs, oldest first, age_ms
+ * the ms since this node started, headrooms to two
+ * decimals like the bar history. Returns the bytes
+ * written, or -1 when the buffer is too small (or for a
+ * NULL member). An empty history writes "[]": the peer is
+ * judged adaptively but no probe cycle has sampled it
+ * yet. */
+int member_phi_envelope_headroom_history_json(const member_t *m,
+                                              int64_t start_ms,
+                                              char *buf, size_t len);
 /* Latest and maximum of the sampled effective-threshold
  * history, and how many samples the ring holds (1.79.0) --
  * the same shape as phi_history_stats: the bar fails upward

@@ -2833,8 +2833,15 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                  * already is): a suspicion resets the envelope,
                  * so sampling SUSPECT/DEAD would push the
                  * lifted bar out of the ring with floor
-                 * samples. */
+                 * samples. Envelope-headroom history (1.82.0)
+                 * samples beside it at the same instant, so
+                 * each bar sample pairs with the spare it was
+                 * judged with — the envelope itself is on no
+                 * surface, so the spare cannot be derived
+                 * from the bar list client-side. */
                 member_sample_phi_threshold_effective(
+                    m, g_cfg.phi_threshold, now);
+                member_sample_phi_envelope_headroom(
                     m, g_cfg.phi_threshold, now);
             }
             int no_history = !m->phi.have_last;

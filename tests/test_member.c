@@ -1594,6 +1594,66 @@ int main(void) {
                                                       sizeof ehbuf) == -1);
     member_sample_phi_threshold_effective(NULL, 8.0, now + 3000);
 
+    /* Envelope-headroom history (1.82.0): the last 16
+     * sampled headrooms (bar minus envelope) as
+     * [[age_ms, headroom], ...] pairs, oldest first,
+     * sampled beside the bar. Before any envelope is
+     * learned the headroom reads the floor; once the
+     * envelope lifts the bar it is exactly the 2.0 margin;
+     * with the envelope below the floor it is floor minus
+     * envelope; a same-millisecond sample is skipped; and
+     * once 16 samples are in, the oldest slides out. */
+    member_table_t t9j;
+    member_table_init(&t9j);
+    member_t *m9j = member_add(&t9j, "127.0.0.1:17121", &a4, 1);
+    char hhbuf[512];
+    CHECK(member_phi_envelope_headroom_history_json(m9j, now, hhbuf,
+                                                    sizeof hhbuf) == 2);
+    CHECK(strcmp(hhbuf, "[]") == 0);
+    member_sample_phi_envelope_headroom(m9j, 8.0, now + 100);
+    CHECK(m9j->phi_envelope_headroom_hist_count == 1);
+    CHECK(member_phi_envelope_headroom_history_json(m9j, now, hhbuf,
+                                                    sizeof hhbuf) > 2);
+    CHECK(strcmp(hhbuf, "[[100,8.00]]") == 0); /* floor, no envelope */
+    /* Same-millisecond sample: skipped, not duplicated. */
+    member_sample_phi_envelope_headroom(m9j, 8.0, now + 100);
+    CHECK(m9j->phi_envelope_headroom_hist_count == 1);
+    /* Envelope learned at 7.50: bar 9.50, headroom the
+     * 2.0 margin exactly. */
+    m9j->phi.healthy_max = 7.5;
+    member_sample_phi_envelope_headroom(m9j, 8.0, now + 200);
+    CHECK(m9j->phi_envelope_headroom_hist_count == 2);
+    CHECK(member_phi_envelope_headroom_history_json(m9j, now, hhbuf,
+                                                    sizeof hhbuf) > 2);
+    CHECK(strcmp(hhbuf, "[[100,8.00],[200,2.00]]") == 0);
+    /* Envelope decayed to 1.00: bar back at the floor,
+     * headroom floor minus envelope. */
+    m9j->phi.healthy_max = 1.0;
+    member_sample_phi_envelope_headroom(m9j, 8.0, now + 300);
+    CHECK(member_phi_envelope_headroom_history_json(m9j, now, hhbuf,
+                                                    sizeof hhbuf) > 2);
+    CHECK(strcmp(hhbuf, "[[100,8.00],[200,2.00],[300,7.00]]") == 0);
+    /* Twenty more samples, one per 100 ms, at headroom
+     * 7.00: 23 in all, so the ring holds the last 16 —
+     * the seven earliest (100..700) slide out and the
+     * oldest kept is +800. */
+    for (int k = 0; k < 20; k++)
+        member_sample_phi_envelope_headroom(m9j, 8.0, now + 400 + k * 100);
+    CHECK(m9j->phi_envelope_headroom_hist_count == 16);
+    CHECK(member_phi_envelope_headroom_history_json(m9j, now, hhbuf,
+                                                    sizeof hhbuf) > 2);
+    CHECK(strstr(hhbuf, "[800,7.00]") == hhbuf + 1); /* oldest first */
+    CHECK(strstr(hhbuf, "[200,2.00]") == NULL);      /* slid out */
+    CHECK(strstr(hhbuf, "[2300,7.00]") != NULL);     /* newest kept */
+    /* A buffer too small for even one pair, and a NULL
+     * member, both fail instead of writing a truncated
+     * array. */
+    CHECK(member_phi_envelope_headroom_history_json(m9j, now, hhbuf,
+                                                    4) == -1);
+    CHECK(member_phi_envelope_headroom_history_json(NULL, now, hhbuf,
+                                                    sizeof hhbuf) == -1);
+    member_sample_phi_envelope_headroom(NULL, 8.0, now + 3000);
+
     /* Effective-threshold history summary (1.79.0): latest /
      * max / samples plus cumulative and raw buckets over the
      * sampled bars. m9h's ring now holds 16 floor samples
