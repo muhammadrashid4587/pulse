@@ -135,11 +135,14 @@ else
     fi
 fi
 
-# 4. PEERS ends with an END line.
-if [ "$(peers 18811 | tail -n 1)" = "END" ]; then
-    note ok "PEERS ends with END"
+# 4. PEERS ends with an END line trailing the pending
+# seed-retry count (1.68.0). Shape, not an exact count:
+# node 3 was just killed, so a re-JOIN retry to it may
+# already be pending (1) or not yet attempted (0).
+if peers 18811 | tail -n 1 | grep -Eq '^END seed_rejoin_pending=[0-9]+$'; then
+    note ok "PEERS ends with END seed_rejoin_pending=<n>"
 else
-    note fail "PEERS ends with END"
+    note fail "PEERS ends with END seed_rejoin_pending=<n>"
     peers 18811
 fi
 

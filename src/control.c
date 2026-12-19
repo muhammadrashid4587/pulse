@@ -452,6 +452,25 @@ static int json_escape(const char *s, char *dst, size_t cap) {
     return truncated ? -1 : 0;
 }
 
+/* Pending seed retries on the MEMBERS/PEERS END lines
+ * (1.68.0): the OK LEAVE/META/RELOAD replies got the count
+ * in 1.67.0 and every ERR reply in 1.66.0, but the two
+ * plain listing replies still ended in a bare END, so an
+ * operator listing the table mid-incident -- exactly when
+ * a seed may be unreachable -- needed a second STATUS poll
+ * to learn it. The END line now trails the fresh count:
+ * "END seed_rejoin_pending=<n>", END keeping its position
+ * as the line's prefix, so parsers matching it are
+ * unaffected. Same gate and reading as 1.59.0 (GC'd seeds
+ * included, healed/never-re-joined not counting, 0 always
+ * present). */
+static void send_end(int fd, const control_hooks_t *hooks) {
+    char line[64];
+    snprintf(line, sizeof line, "END seed_rejoin_pending=%d\n",
+             control_seed_rejoin_pending(hooks));
+    send_all(fd, line);
+}
+
 static void handle_members(int fd, const control_hooks_t *hooks) {
     member_table_t t;
     hooks->snapshot(hooks->ctx, &t);
@@ -480,7 +499,7 @@ static void handle_members(int fd, const control_hooks_t *hooks) {
                  meta);
         if (send_all(fd, line) != 0) return;
     }
-    send_all(fd, "END\n");
+    send_end(fd, hooks);
 }
 
 /* One member line in the PEERS shape — id, incarnation, state,
@@ -857,7 +876,7 @@ static void handle_peers(int fd, const control_hooks_t *hooks) {
                          hooks, now);
         if (send_all(fd, line) != 0) return;
     }
-    send_all(fd, "END\n");
+    send_end(fd, hooks);
 }
 
 static void handle_status(int fd, const control_hooks_t *hooks) {

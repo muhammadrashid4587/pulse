@@ -1013,6 +1013,18 @@ building block, not a production service mesh.
   gate and reading (GC'd seeds included,
   healed/never-re-joined not counting, 0 always present).
   See "Per-seed seed-rejoin next-due-in breakdown" below.
+- Pending seed-retry count on the MEMBERS/PEERS END lines
+  (1.68.0): the OK LEAVE/META/RELOAD replies got the count
+  in 1.67.0 and every ERR reply in 1.66.0, but the two
+  plain listing replies still ended in a bare `END`, so an
+  operator listing the table mid-incident needed a second
+  `STATUS` poll to learn whether a seed was unreachable.
+  Both listings now end `END seed_rejoin_pending=<n>`,
+  read fresh at reply time, `END` keeping its position as
+  the line's prefix. Same gate and reading (GC'd seeds
+  included, healed/never-re-joined not counting, 0 always
+  present). See "Per-seed seed-rejoin next-due-in
+  breakdown" below.
 - Optional shared secret (`--secret`): nodes started with the same
   secret only accept traffic from peers presenting it, so two clusters
   on the same network cannot accidentally merge. See "Shared secret"
@@ -1858,8 +1870,8 @@ Commands:
 
 | Command | Reply |
 | ------- | ----- |
-| `MEMBERS` | One `MEMBER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <phi\|-> <annotations\|->` line per member, then `END`. Phi is the peer's current phi (two decimals) when phi-accrual is on and the peer has heartbeat history; `-` otherwise, including self. Annotations are the member's comma-separated `key=value` list, `-` when it carries none. |
-| `PEERS` | One `PEER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <last-seen-ms\|-> <seed\|peer-file\|discovered\|self>` line per member, then `END`. Last-seen is the ms since this node last heard directly from the peer (`-` for self and for a peer never heard from, e.g. a seed that never answered); the source says where the peer came from — a `--seed` flag, the `--peer-file` roster (or a peer removed from it but kept because it was still ALIVE), or gossip/a JOIN from a peer the node was never told about. A peer named with both `--seed` and `--peer-file` reports as `seed`: the flag outranks the file. See "Peer provenance" below. |
+| `MEMBERS` | One `MEMBER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <phi\|-> <annotations\|->` line per member, then `END seed_rejoin_pending=N` (pending count 1.68.0, read fresh). Phi is the peer's current phi (two decimals) when phi-accrual is on and the peer has heartbeat history; `-` otherwise, including self. Annotations are the member's comma-separated `key=value` list, `-` when it carries none. |
+| `PEERS` | One `PEER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <last-seen-ms\|-> <seed\|peer-file\|discovered\|self>` line per member, then `END seed_rejoin_pending=N` (pending count 1.68.0, read fresh). Last-seen is the ms since this node last heard directly from the peer (`-` for self and for a peer never heard from, e.g. a seed that never answered); the source says where the peer came from — a `--seed` flag, the `--peer-file` roster (or a peer removed from it but kept because it was still ALIVE), or gossip/a JOIN from a peer the node was never told about. A peer named with both `--seed` and `--peer-file` reports as `seed`: the flag outranks the file. See "Peer provenance" below. |
 | `STATUS` | One `STATUS id=<self> uptime=<seconds> alive=N suspect=N dead=N total=N seed_rejoin_pending=N` line (pending count 1.60.0), then `END`. |
 | `META <key=value>` | Set one annotation on this node itself: `OK <key=value> seed_rejoin_pending=N` (pending count 1.67.0, read fresh). The change is gossiped with the next digest and persisted to the data dir, so it survives a restart. Bad syntax: `ERR invalid meta <arg>`; a ninth distinct key: `ERR meta full (max 8)`; missing argument: `ERR usage: META <key=value>`. |
 | `LEAVE <member-id>` | `OK <id> seed_rejoin_pending=N` (pending count 1.67.0, read fresh): the member is dropped from the table and a tombstone is recorded, which is gossiped as DEAD so peers mark it DEAD and GC it on their own retention. A live member comes back — direct contact is proof of life, and gossip refutation bumps its incarnation — so `LEAVE` cannot declare a healthy node dead. Unknown member: `ERR unknown member <id>`; self: `ERR cannot leave self`; missing id: `ERR usage: LEAVE <member-id>`. |
@@ -5751,6 +5763,25 @@ canned 0 on RELOAD) and integration in
 trail 0; peerfile-metrics asserts the trailer's shape,
 its not-yet-started file peer making the count 1).
 
+Since 1.68.0 the same count trails the `MEMBERS` and
+`PEERS` END lines: `END seed_rejoin_pending=<n>`, read
+fresh at reply time. The OK LEAVE/META/RELOAD replies
+carried it since 1.67.0 and every ERR reply since
+1.66.0, but the two plain listing replies still ended
+in a bare `END`, so an operator listing the table
+mid-incident — exactly when a seed may be unreachable —
+needed a second STATUS poll to learn it. `END` keeps
+its position as the line's prefix, so parsers matching
+it are unaffected. Same reading as above — GC'd seeds
+included, healed and never-re-joined not counting, 0
+always present. Covered by unit tests in
+`tests/test_control.c` (canned 1 on both END lines,
+canned 0 on the empty MEMBERS and empty/canned PEERS)
+and integration in `tests/test_control.sh` and
+`tests/test_ipv6.sh` (healthy MEMBERS trails 0) and
+`tests/test_peers.sh` (PEERS END trailer shape, the
+just-killed peer making the exact count timing-bound).
+
 ## Slow-peer warning
 
 The RTT numbers above are only useful if somebody is watching them.
@@ -8514,3 +8545,4 @@ Done in 0.50.0.
 - ~~Pending seed-retry count on the WATCH ERR gap and OK paused/resumed lines: the count rode METRICS/JSON/PROMETHEUS (1.59.0), trails STATUS (1.60.0), rides the JSON header (1.61.0), trails the WATCH header at connect time (1.62.0), the idle heartbeat read fresh (1.63.0) and the GAP line read fresh (1.64.0), but the remaining stream-control lines said nothing about seed health -- the final ERR gap line a dropped/resumed-past-the-ring consumer reads before reconnecting, and the one-shot OK paused/resumed replies to an operator on a separate connection; both now trail `seed_rejoin_pending=<n>` read fresh (`ERR gap: events lost, reconnect seed_rejoin_pending=<n>`, `OK paused|resumed <session> seed_rejoin_pending=<n>`, existing text/session field keeping their positions, same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always present); covered by unit tests in `tests/test_control.c` (canned 1 on all four pause/resume replies) and integration in `tests/test_watch_backpressure.sh` (healthy 0 on pause/resume replies and anchored ERR gap line), first-wait ERR gap sharing the formatter, not separately exercised; 1.65.0.~~ Done in 1.65.0.
 - ~~Pending seed-retry count on every remaining ERR reply: the count rode METRICS/JSON/PROMETHEUS (1.59.0), trails STATUS (1.60.0), rides the JSON header (1.61.0), trails the WATCH header at connect time (1.62.0), the idle heartbeat read fresh (1.63.0), the GAP line read fresh (1.64.0) and the ERR gap / OK paused/resumed lines read fresh (1.65.0), but every other refusal said nothing about seed health -- LEAVE/META/RELOAD errors, WATCH pause/resume and filter refusals, watch-not-supported, empty and unknown commands; every ERR reply now trails `seed_rejoin_pending=<n>` read fresh (`ERR <reason> seed_rejoin_pending=<n>`, existing ERR text keeping its position as the prefix, same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always present); covered by unit tests in `tests/test_control.c` (canned 1 on unknown/empty, LEAVE, META, RELOAD, pause/resume and filter refusals, canned 0 where each family is exercised) and integration in `tests/test_control.sh`, `tests/test_meta.sh`, `tests/test_reload.sh`, `tests/test_watch_backpressure.sh`, `tests/test_watch_filter.sh`, `tests/test_watch_replay.sh` and `tests/test_watch_state_filter.sh` (healthy 0); 1.66.0.~~ Done in 1.66.0.
 - ~~Pending seed-retry count on the OK LEAVE/META/RELOAD replies: the count rode METRICS/JSON/PROMETHEUS (1.59.0), trails STATUS (1.60.0), rides the JSON header (1.61.0), trails the WATCH header at connect time (1.62.0), the idle heartbeat read fresh (1.63.0), the GAP line read fresh (1.64.0), the ERR gap / OK paused/resumed lines read fresh (1.65.0) and every ERR reply read fresh (1.66.0), but the three one-shot success replies said nothing about seed health -- a successful LEAVE, META or RELOAD, the replies an operator driving the cluster mid-incident actually reads; those OK replies now trail `seed_rejoin_pending=<n>` read fresh (`OK <id> seed_rejoin_pending=<n>`, `OK <key=value> seed_rejoin_pending=<n>`, `OK peers=N added=A dropped=D kept=K bad=B seed_rejoin_pending=<n>`, existing OK text keeping its position as the prefix, same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always present); covered by unit tests in `tests/test_control.c` (canned 1 on all three OK replies, canned 0 on RELOAD) and integration in `tests/test_control.sh`, `tests/test_meta.sh`, `tests/test_reload.sh`, `tests/test_peerfile_metrics.sh`, `tests/test_watch.sh` and `tests/test_watch_backpressure.sh` (healthy 0, peerfile-metrics trailer shape with count 1); 1.67.0.~~ Done in 1.67.0.
+- ~~Pending seed-retry count on the MEMBERS/PEERS END lines: the count rode METRICS/JSON/PROMETHEUS (1.59.0), trails STATUS (1.60.0), rides the JSON header (1.61.0), trails the WATCH header at connect time (1.62.0), the idle heartbeat read fresh (1.63.0), the GAP line read fresh (1.64.0), the ERR gap / OK paused/resumed lines read fresh (1.65.0), every ERR reply read fresh (1.66.0) and the OK LEAVE/META/RELOAD replies read fresh (1.67.0), but the two plain listing replies still ended in a bare END, so listing the table mid-incident said nothing about seed health; both listings now end `END seed_rejoin_pending=<n>` read fresh (END keeping its position as the prefix, same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always present); covered by unit tests in `tests/test_control.c` (canned 1 on both END lines, canned 0 on empty MEMBERS and empty/canned PEERS) and integration in `tests/test_control.sh`, `tests/test_ipv6.sh` (healthy MEMBERS 0) and `tests/test_peers.sh` (PEERS END trailer shape); 1.68.0.~~ Done in 1.68.0.

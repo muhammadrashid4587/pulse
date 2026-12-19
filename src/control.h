@@ -11,14 +11,16 @@
  * separate TCP port, one command per connection, plain text in and out
  * (netcat-friendly). Every ERR reply trails
  * " seed_rejoin_pending=N" (1.66.0, the ERR gap line since
- * 1.65.0) and so do the OK LEAVE/META/RELOAD replies
- * (1.67.0): seeds with a re-JOIN retry pending, read fresh at
+ * 1.65.0), so do the OK LEAVE/META/RELOAD replies
+ * (1.67.0), and so do the MEMBERS/PEERS END lines
+ * (1.68.0): seeds with a re-JOIN retry pending, read fresh at
  * reply time, same gate as STATUS, always present, 0 a real
  * nothing-pending reading; the existing reply text keeps its
  * position as the line's prefix. Commands:
  *
  *   MEMBERS
- *       One line per member, then END:
+ *       One line per member, then END seed_rejoin_pending=N
+ *       (pending count 1.68.0, read fresh):
  *       MEMBER <id> <incarnation> <ALIVE|SUSPECT|DEAD> <phi|'-'>
  *           <annotations|'-'>
  *       phi is the peer's current phi value (two decimals) when
@@ -27,7 +29,8 @@
  *       Annotations are the member's comma-separated "k=v,k=v" list,
  *       '-' when it carries none.
  *   PEERS
- *       One line per member, then END:
+ *       One line per member, then END seed_rejoin_pending=N
+ *       (pending count 1.68.0, read fresh):
  *       PEER <id> <incarnation> <ALIVE|SUSPECT|DEAD> <last-seen-ms|'-'>
  *           <seed|peer-file|discovered|self>
  *       last-seen-ms is how many ms since this node last heard

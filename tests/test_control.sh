@@ -76,7 +76,7 @@ mkdir -p "$TMP/n1" "$TMP/n2"
 sleep 0.5
 members="$(ctl 18401 MEMBERS)"
 if echo "$members" | grep -q "MEMBER 127.0.0.1:17401 .* ALIVE" \
-   && echo "$members" | grep -q "^END$"; then
+   && echo "$members" | grep -q "^END seed_rejoin_pending=0$"; then
     note ok "MEMBERS on a lone node lists itself ALIVE"
 else
     note fail "MEMBERS on a lone node lists itself ALIVE"

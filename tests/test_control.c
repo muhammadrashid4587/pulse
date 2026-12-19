@@ -2154,11 +2154,12 @@ int main(void) {
     CHECK(strcmp(reply,
                  "ERR cannot read peer file /tmp/nope: No such file or directory seed_rejoin_pending=0\n") == 0);
 
-    /* MEMBERS on an empty table is just END; an unknown command is
+    /* MEMBERS on an empty table is just the END line trailing
+     * the pending count (1.68.0); an unknown command is
      * still a clean ERR, so the dispatch around RELOAD is intact. */
     g_peers_empty = 1;
     CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "END\n") == 0);
+    CHECK(strcmp(reply, "END seed_rejoin_pending=0\n") == 0);
     CHECK(send_cmd(18991, "BOGUS\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply, "ERR unknown command seed_rejoin_pending=0\n") == 0);
 
@@ -2229,11 +2230,23 @@ int main(void) {
     CHECK(strcmp(reply,
                  "OK peers=3 added=1 dropped=0 kept=0 bad=0"
                  " seed_rejoin_pending=1\n") == 0);
+
+    /* Pending seed retries on the MEMBERS/PEERS END lines
+     * (1.68.0): the same canned seed mid-retry, table still
+     * empty, so each listing is exactly its END line trailing
+     * seed_rejoin_pending=1 read fresh, END keeping its
+     * position as the prefix. The =0 forms are checked on the
+     * empty MEMBERS above and the empty/canned PEERS below. */
+    CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply, "END seed_rejoin_pending=1\n") == 0);
+    CHECK(send_cmd(18991, "PEERS\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply, "END seed_rejoin_pending=1\n") == 0);
     g_metrics_mode = 0;
 
-    /* PEERS on an empty table is just END too. */
+    /* PEERS on an empty table is just the END line too,
+     * trailing the pending count (1.68.0). */
     CHECK(send_cmd(18991, "PEERS\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "END\n") == 0);
+    CHECK(strcmp(reply, "END seed_rejoin_pending=0\n") == 0);
     g_peers_empty = 0;
 
     /* PEERS on the canned table: one line per member, then END.
@@ -2253,7 +2266,7 @@ int main(void) {
         char *save = NULL;
         char *line = strtok_r(reply, "\n", &save);
         while (line) {
-            if (strcmp(line, "END") == 0) break;
+            if (strncmp(line, "END", 3) == 0) break;
             CHECK(nlines < 4);
             if (nlines < 4) {
                 char id[64], state[16], seen[32], src[16];
@@ -2278,7 +2291,8 @@ int main(void) {
             line = strtok_r(NULL, "\n", &save);
         }
         CHECK(nlines == 4);
-        CHECK(line != NULL && strcmp(line, "END") == 0);
+        CHECK(line != NULL &&
+              strcmp(line, "END seed_rejoin_pending=0") == 0);
     }
 
     /* A node with no peer_source hook: PEERS still answers, with

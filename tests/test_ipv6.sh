@@ -116,7 +116,7 @@ members="$(ctl '[::1]:18501' MEMBERS)"
 if echo "$members" | grep -Fq "MEMBER [::1]:17501" \
    && echo "$members" | grep -Fq "MEMBER [::1]:17502" \
    && echo "$members" | grep -Fq "MEMBER [::1]:17503" \
-   && echo "$members" | grep -Fxq "END"; then
+   && echo "$members" | grep -Fxq "END seed_rejoin_pending=0"; then
     note ok "control plane over IPv6 lists all three members"
 else
     note fail "control plane over IPv6 lists all three members"
