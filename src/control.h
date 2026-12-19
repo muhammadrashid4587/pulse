@@ -997,9 +997,18 @@
  *       instant each cycle, so each sampled bar pairs with
  *       the spare it was judged with (the envelope itself
  *       rides on no surface); same gate and freezing as
- *       the bar history. Each member also carries the
+ *       the bar history. Each member also carries
+ *       "phi_envelope_headroom_margin_samples" and
+ *       "phi_envelope_headroom_margin_share" (1.86.0)
+ *       after the headroom history -- how many sampled
+ *       headrooms sit at the 2.0 adaptive margin itself
+ *       (headroom never falls below the margin) and
+ *       their share of the sampled window to four
+ *       decimals; same gate, null before the first sample
+ *       (no window, no share), frozen with the ring. Each
+ *       member also carries the
  *       seed-rejoin fields (1.55.0, countdown 1.58.0)
- *       after the histories --
+ *       after the margin fields --
  *       "seed_rejoins", "seed_rejoin_failures",
  *       "seed_rejoin_backoff_ms", "seed_last_rejoin_ms",
  *       "seed_last_rejoin_age_ms", "seed_rejoin_next_due_ms"

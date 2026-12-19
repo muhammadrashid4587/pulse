@@ -127,7 +127,7 @@ fi
 # timestamp kept, age ageing) with a null countdown -- no
 # retry pending, so no due-now 0 -- and self carries all
 # seven as null.
-if echo "$json" | grep -qE '"phi_threshold_effective":null,"phi_threshold_effective_history":null,"phi_envelope_headroom_history":null,"seed_rejoins":[1-9][0-9]*,"seed_rejoin_failures":0,"seed_rejoin_backoff_ms":0,"seed_last_rejoin_ms":[1-9][0-9]*,"seed_last_rejoin_age_ms":[0-9]+,"seed_rejoin_next_due_ms":0,"seed_rejoin_next_due_in_ms":null}'; then
+if echo "$json" | grep -qE '"phi_threshold_effective":null,"phi_threshold_effective_history":null,"phi_envelope_headroom_history":null,"phi_envelope_headroom_margin_samples":null,"phi_envelope_headroom_margin_share":null,"seed_rejoins":[1-9][0-9]*,"seed_rejoin_failures":0,"seed_rejoin_backoff_ms":0,"seed_last_rejoin_ms":[1-9][0-9]*,"seed_last_rejoin_age_ms":[0-9]+,"seed_rejoin_next_due_ms":0,"seed_rejoin_next_due_in_ms":null}'; then
     note ok "JSON member object carries the healed seed's rejoin fields"
 else
     note fail "JSON member object carries the healed seed's rejoin fields"

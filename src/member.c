@@ -1061,6 +1061,28 @@ int member_phi_envelope_headroom_history_copy(const member_t *m,
     return m->phi_envelope_headroom_hist_count;
 }
 
+void member_phi_envelope_headroom_time_at_margin(
+    const member_t *m, int *margin_samples, int *count,
+    double *share) {
+    *margin_samples = 0;
+    *count = 0;
+    *share = 0.0;
+    if (!m) return;
+    *count = m->phi_envelope_headroom_hist_count;
+    int start = m->phi_envelope_headroom_hist_head -
+                m->phi_envelope_headroom_hist_count;
+    if (start < 0) start += PULSE_PHI_ENVELOPE_HEADROOM_HISTORY;
+    for (int k = 0; k < m->phi_envelope_headroom_hist_count; k++) {
+        double v = m->phi_envelope_headroom_hist[
+            (start + k) % PULSE_PHI_ENVELOPE_HEADROOM_HISTORY];
+        double d = v - PULSE_PHI_ADAPTIVE_MARGIN;
+        if (d < 0) d = -d;
+        if (d < 1e-9) (*margin_samples)++;
+    }
+    if (*count > 0)
+        *share = (double)*margin_samples / (double)*count;
+}
+
 int member_probe_rate_history_copy(const member_t *m, int64_t start_ms,
                                    int64_t *ages_ms, double *rates) {
     if (!m) return 0;

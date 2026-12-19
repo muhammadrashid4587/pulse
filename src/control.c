@@ -2951,6 +2951,36 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         } else {
             snprintf(headhistbuf, sizeof headhistbuf, "null");
         }
+        /* Time at margin (1.86.0): how many of the sampled
+         * headrooms sit at the 2.0 adaptive margin, and
+         * their share of the sampled window (four decimals,
+         * exact for a 16-sample ring), beside the history
+         * list so a JSON consumer need not count the pairs
+         * client-side. Same adaptive gate; null when not
+         * adapting, for self, and before the first sample
+         * (no window, so no share -- never a fabricated
+         * zero); frozen for SUSPECT/DEAD until GC with the
+         * ring it summarises. */
+        char marginbuf[32], marginsbuf[32];
+        {
+            int margin_samples = 0, margin_count = 0;
+            double margin_share = 0.0;
+            if (hooks->phi_adaptive &&
+                hooks->phi_adaptive(hooks->ctx) && phi_on &&
+                strcmp(mem->id, hooks->self_id) != 0)
+                member_phi_envelope_headroom_time_at_margin(
+                    mem, &margin_samples, &margin_count,
+                    &margin_share);
+            if (margin_count > 0) {
+                snprintf(marginbuf, sizeof marginbuf, "%d",
+                         margin_samples);
+                snprintf(marginsbuf, sizeof marginsbuf, "%.4f",
+                         margin_share);
+            } else {
+                snprintf(marginbuf, sizeof marginbuf, "null");
+                snprintf(marginsbuf, sizeof marginsbuf, "null");
+            }
+        }
         /* Per-member seed-rejoin fields in JSON (1.55.0,
          * countdown 1.58.0): the six values WATCH SNAPSHOT
          * carries trailing for a re-joined seed (count,
@@ -2958,7 +2988,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
          * its live age, next due) plus the live countdown
          * to that due time ride
          * on the member object itself, after
-         * "phi_envelope_headroom_history", so a JSON consumer
+         * "phi_envelope_headroom_margin_share", so a JSON consumer
          * reads a seed's retry state beside its state/RTT
          * without joining the metrics object's per-seed
          * maps by id. Same re-joined-seed gate, JSON style:
@@ -3042,6 +3072,8 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"refute_hist\":%s,\"phi_threshold_effective\":%s,"
                      "\"phi_threshold_effective_history\":%s,"
                      "\"phi_envelope_headroom_history\":%s,"
+                     "\"phi_envelope_headroom_margin_samples\":%s,"
+                     "\"phi_envelope_headroom_margin_share\":%s,"
                      "\"seed_rejoins\":%s,"
                      "\"seed_rejoin_failures\":%s,"
                      "\"seed_rejoin_backoff_ms\":%s,"
@@ -3100,6 +3132,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      refbuf, refmeanbuf, refmaxbuf,
                      (long long)mem->refute_samples, refhistbuf,
                      effthreshbuf, effhistbuf, headhistbuf,
+                     marginbuf, marginsbuf,
                      seedbuf[0], seedbuf[1], seedbuf[2], seedbuf[3],
                      seedbuf[4], seedbuf[5], seedbuf[6]);
         if (w < 0 || (size_t)w >= sizeof buf - used) return;

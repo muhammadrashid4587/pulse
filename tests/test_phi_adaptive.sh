@@ -303,14 +303,27 @@ head = peer[0]["phi_envelope_headroom_history"]
 assert isinstance(head, list) and len(head) == len(hist), head
 assert [age for age, _ in head] == [age for age, _ in hist], head
 assert all(0 < v <= 2.0 for _, v in head), head
+# Time at margin (1.86.0): count/share over the sampled
+# window beside the history, exact-margin samples only.
+msamp = peer[0]["phi_envelope_headroom_margin_samples"]
+mshare = peer[0]["phi_envelope_headroom_margin_share"]
+assert msamp == sum(1 for _, v in head if v == 2.0), (msamp, head)
+assert abs(mshare - msamp / len(head)) < 0.0001, (mshare, head)
 self_m = [m for m in a if m["phi_threshold_effective"] is None]
 assert self_m and all(
     m["phi_threshold_effective_history"] is None for m in self_m), a
 assert all(
     m["phi_envelope_headroom_history"] is None for m in self_m), a
+assert all(
+    m["phi_envelope_headroom_margin_samples"] is None and
+    m["phi_envelope_headroom_margin_share"] is None
+    for m in self_m), a
 b = members(18333)
 assert all(m["phi_threshold_effective_history"] is None for m in b), b
 assert all(m["phi_envelope_headroom_history"] is None for m in b), b
+assert all(m["phi_envelope_headroom_margin_samples"] is None and
+           m["phi_envelope_headroom_margin_share"] is None
+           for m in b), b
 HISTEOF
 then
     note ok "adaptive JSON carries C1's effective-threshold and envelope-headroom histories, plain/self null"

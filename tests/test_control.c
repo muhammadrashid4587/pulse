@@ -4769,9 +4769,12 @@ int main(void) {
     CHECK(strstr(reply, ",5.50],[") != NULL);
     CHECK(strstr(reply, ",7.50]],\"phi_envelope_headroom_history\":[[") != NULL);
     CHECK(strstr(reply, ",5.50],[") != NULL);
-    CHECK(strstr(reply, ",2.00]],\"seed_rejoins\"") != NULL);
-    CHECK(strstr(reply, "\"phi_threshold_effective_history\":[],\"phi_envelope_headroom_history\":[],\"seed_rejoins\"") != NULL);
-    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"phi_envelope_headroom_history\":null,\"seed_rejoins\"") != NULL);
+    /* Time at margin (1.86.0): canned [5.50, 2.00] is 1
+     * margin sample, share 0.5000, after the history;
+     * unsampled peers and self null/null. */
+    CHECK(strstr(reply, ",2.00]],\"phi_envelope_headroom_margin_samples\":1,\"phi_envelope_headroom_margin_share\":0.5000,\"seed_rejoins\"") != NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective_history\":[],\"phi_envelope_headroom_history\":[],\"phi_envelope_headroom_margin_samples\":null,\"phi_envelope_headroom_margin_share\":null,\"seed_rejoins\"") != NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"phi_envelope_headroom_history\":null,\"phi_envelope_headroom_margin_samples\":null,\"phi_envelope_headroom_margin_share\":null,\"seed_rejoins\"") != NULL);
     g_phi_mode = 0;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
@@ -4788,7 +4791,7 @@ int main(void) {
      * (1.78.0/1.82.0). */
     CHECK(strstr(reply, "\"phi_threshold_effective_history\":[[") == NULL);
     CHECK(strstr(reply, "\"phi_envelope_headroom_history\":[[") == NULL);
-    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"phi_envelope_headroom_history\":null,\"seed_rejoins\"") != NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective\":null,\"phi_threshold_effective_history\":null,\"phi_envelope_headroom_history\":null,\"phi_envelope_headroom_margin_samples\":null,\"phi_envelope_headroom_margin_share\":null,\"seed_rejoins\"") != NULL);
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     /* JSON phi buckets (1.29.0): canned [0.08,0.30,0.80] ->
      * [2,1,0,0,0,0] after phi_history; self/no-history null. */

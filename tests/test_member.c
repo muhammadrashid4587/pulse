@@ -1814,6 +1814,33 @@ int main(void) {
               fabs(hhrs[2] - 7.0) < 1e-9);
         CHECK(member_phi_envelope_headroom_history_copy(
                   NULL, now, hages, hhrs) == 0);
+        /* Time at margin (1.86.0): m9k [8.00, 2.00, 7.00]
+         * is 1 margin sample of 3; m9j's 16 at 7.00 none;
+         * fresh/NULL all zero. */
+        int msamp, mcnt;
+        double mshare;
+        member_phi_envelope_headroom_time_at_margin(
+            m9k, &msamp, &mcnt, &mshare);
+        CHECK(msamp == 1 && mcnt == 3 &&
+              fabs(mshare - 1.0 / 3.0) < 1e-9);
+        member_phi_envelope_headroom_time_at_margin(
+            m9j, &msamp, &mcnt, &mshare);
+        CHECK(msamp == 0 && mcnt == 16 && mshare == 0.0);
+        member_table_t t9l;
+        member_table_init(&t9l);
+        member_t *m9l = member_add(&t9l, "127.0.0.1:17123", &a4, 1);
+        member_phi_envelope_headroom_time_at_margin(
+            m9l, &msamp, &mcnt, &mshare);
+        CHECK(msamp == 0 && mcnt == 0 && mshare == 0.0);
+        member_sample_phi_envelope_headroom(m9l, 8.0, now + 100);
+        m9l->phi.healthy_max = 7.5;
+        member_sample_phi_envelope_headroom(m9l, 8.0, now + 200);
+        member_phi_envelope_headroom_time_at_margin(
+            m9l, &msamp, &mcnt, &mshare);
+        CHECK(msamp == 1 && mcnt == 2 && mshare == 0.5);
+        member_phi_envelope_headroom_time_at_margin(
+            NULL, &msamp, &mcnt, &mshare);
+        CHECK(msamp == 0 && mcnt == 0 && mshare == 0.0);
     }
 
     /* Probe-rate history stats and histogram (0.74.0): the

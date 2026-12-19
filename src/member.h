@@ -1093,6 +1093,17 @@ int member_phi_envelope_headroom_history_copy(const member_t *m,
                                               int64_t start_ms,
                                               int64_t *ages_ms,
                                               double *headrooms);
+/* Time at margin over the sampled envelope-headroom
+ * history (1.86.0): *margin_samples is how many sampled
+ * headrooms sit at the 2.0 adaptive margin itself (within
+ * 1e-9, the float subtraction noise; headroom never
+ * falls below the margin, so this is also the <=2
+ * histogram bucket's count), *count
+ * the sampled window size, and *share margin_samples /
+ * count (0.0 when unsampled). All zero for NULL. */
+void member_phi_envelope_headroom_time_at_margin(
+    const member_t *m, int *margin_samples, int *count,
+    double *share);
 /* Copy the probe-rate history pairs (1.24.0) oldest first into
  * caller arrays of PULSE_PROBE_RATE_HISTORY entries: ages in ms
  * since start_ms and sampled rates. Returns sample count (0 for
