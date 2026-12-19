@@ -2280,8 +2280,9 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
  * are no samples. Built into a fixed buffer: 64 members at ~120
  * bytes each plus up to ~520 bytes of annotations each plus up to
  * ~360 bytes of phi history each plus up to ~360 bytes of
- * probe-rate history each is under 64 KB, so 128 KB has ample
- * headroom. */
+ * probe-rate history each plus up to ~360 bytes of
+ * effective-threshold history each is under 128 KB, so
+ * 256 KB has ample headroom. */
 static void handle_json(int fd, const control_hooks_t *hooks) {
     member_table_t t;
     hooks->snapshot(hooks->ctx, &t);
@@ -2290,7 +2291,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
     int phi_on = hooks->phi_enabled(hooks->ctx);
     int64_t now = pulse_now_ms();
     int64_t uptime = (now - hooks->start_ms) / 1000;
-    static char buf[131072];
+    static char buf[262144];
     size_t used = 0;
     /* Pending seed retries at the top level (1.61.0): the
      * JSON header mirrors the STATUS fields (id / uptime /
@@ -2735,6 +2736,31 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         } else {
             snprintf(effthreshbuf, sizeof effthreshbuf, "null");
         }
+        /* Effective-threshold history (1.78.0): the last 16
+         * sampled adaptive bars as [[age_ms, bar], ...] pairs,
+         * oldest first — the same shape as "phi_history", so a
+         * JSON consumer can see a peer's bar climb as its
+         * envelope is learned and decay back toward the floor
+         * instead of only its live phi_threshold_effective.
+         * Same gate as the live bar: null when the node does
+         * not adapt (or phi mode is off) and for self; "[]"
+         * for a peer no probe cycle has sampled yet; sampled
+         * while ALIVE only, so a SUSPECT/DEAD member keeps
+         * the frozen history of the bar it was last judged
+         * against while alive until GC. The samples are taken
+         * by the prober thread, never by a control-plane read:
+         * polling JSON must not move the history it is
+         * reading. */
+        char effhistbuf[512];
+        if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+            phi_on && strcmp(mem->id, hooks->self_id) != 0) {
+            if (member_phi_threshold_effective_history_json(
+                    mem, hooks->start_ms, effhistbuf,
+                    sizeof effhistbuf) < 0)
+                snprintf(effhistbuf, sizeof effhistbuf, "[]");
+        } else {
+            snprintf(effhistbuf, sizeof effhistbuf, "null");
+        }
         /* Per-member seed-rejoin fields in JSON (1.55.0,
          * countdown 1.58.0): the six values WATCH SNAPSHOT
          * carries trailing for a re-joined seed (count,
@@ -2824,6 +2850,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      "\"refute_ms\":%s,\"refute_mean_ms\":%s,"
                      "\"refute_max_ms\":%s,\"refute_samples\":%lld,"
                      "\"refute_hist\":%s,\"phi_threshold_effective\":%s,"
+                     "\"phi_threshold_effective_history\":%s,"
                      "\"seed_rejoins\":%s,"
                      "\"seed_rejoin_failures\":%s,"
                      "\"seed_rejoin_backoff_ms\":%s,"
@@ -2881,7 +2908,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
                      (long long)mem->suspect_dead_samples, sdeadhistbuf,
                      refbuf, refmeanbuf, refmaxbuf,
                      (long long)mem->refute_samples, refhistbuf,
-                     effthreshbuf, seedbuf[0], seedbuf[1],
+                     effthreshbuf, effhistbuf, seedbuf[0], seedbuf[1],
                      seedbuf[2], seedbuf[3], seedbuf[4],
                      seedbuf[5], seedbuf[6]);
         if (w < 0 || (size_t)w >= sizeof buf - used) return;

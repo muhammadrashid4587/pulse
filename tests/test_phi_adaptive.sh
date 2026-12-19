@@ -274,6 +274,40 @@ else
     ctl 18333 METRICS | grep -i phi || true
 fi
 
+# 3f. Effective-threshold history (1.78.0): A1's JSON carries
+# C1's sampled bars as [[age_ms, bar], ...] -- at most 16,
+# ages increasing, latest above the 0.3 floor like the live
+# bar -- while B1's JSON reports null for C2 and A1's self
+# member null (no adaptation / no bar, no history).
+if python3 - "$CTL" <<'HISTEOF'
+import json, subprocess, sys
+ctl = sys.argv[1]
+def members(port):
+    out = subprocess.check_output([ctl, f"127.0.0.1:{port}", "JSON"],
+                                  text=True)
+    return json.loads(out.splitlines()[0])["members"]
+a = members(18331)
+peer = [m for m in a if m["phi_threshold_effective"] is not None]
+assert len(peer) == 1, a
+hist = peer[0]["phi_threshold_effective_history"]
+assert isinstance(hist, list) and 1 <= len(hist) <= 16, hist
+assert all(hist[i][0] < hist[i + 1][0] for i in range(len(hist) - 1)), hist
+assert hist[-1][1] > 0.5, hist
+assert all(v >= 0.3 for _, v in hist), hist
+self_m = [m for m in a if m["phi_threshold_effective"] is None]
+assert self_m and all(
+    m["phi_threshold_effective_history"] is None for m in self_m), a
+b = members(18333)
+assert all(m["phi_threshold_effective_history"] is None for m in b), b
+HISTEOF
+then
+    note ok "adaptive JSON carries C1's effective-threshold history, plain/self null"
+else
+    note fail "adaptive JSON carries C1's effective-threshold history, plain/self null"
+    ctl 18331 JSON | sed -n '1p'
+    ctl 18333 JSON | sed -n '1p'
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

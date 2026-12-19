@@ -2732,6 +2732,18 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
                 phi_note_healthy(&m->phi, phi, g_cfg.phi_threshold);
                 eff_threshold = phi_adaptive_threshold(
                     g_cfg.phi_threshold, m->phi.healthy_max);
+                /* Effective-threshold history (1.78.0): sample
+                 * the bar this cycle is judged against, after
+                 * the envelope folds this cycle's phi in, so
+                 * JSON can show the bar climb and decay instead
+                 * of only its live value — the same cadence
+                 * phi_history samples at. ALIVE only (this loop
+                 * already is): a suspicion resets the envelope,
+                 * so sampling SUSPECT/DEAD would push the
+                 * lifted bar out of the ring with floor
+                 * samples. */
+                member_sample_phi_threshold_effective(
+                    m, g_cfg.phi_threshold, now);
             }
             int no_history = !m->phi.have_last;
             int64_t silent_for = now - m->state_since_ms;

@@ -779,6 +779,61 @@ int member_probe_rate_history_json(const member_t *m, int64_t start_ms,
     return (int)used;
 }
 
+void member_sample_phi_threshold_effective(member_t *m,
+                                           double floor_threshold,
+                                           int64_t now) {
+    if (!m) return;
+    /* Same-millisecond repeat: the probe cycle is at least 25 ms,
+     * so this only fires when two callers sample in one instant —
+     * the ring must hold distinct times, not duplicates. */
+    if (m->phi_threshold_effective_hist_count > 0) {
+        int last = (m->phi_threshold_effective_hist_head - 1 +
+                    PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY) %
+                   PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+        if (m->phi_threshold_effective_hist_ms[last] == now) return;
+    }
+    m->phi_threshold_effective_hist[m->phi_threshold_effective_hist_head] =
+        phi_adaptive_threshold(floor_threshold, m->phi.healthy_max);
+    m->phi_threshold_effective_hist_ms[m->phi_threshold_effective_hist_head] =
+        now;
+    m->phi_threshold_effective_hist_head =
+        (m->phi_threshold_effective_hist_head + 1) %
+        PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+    if (m->phi_threshold_effective_hist_count <
+        PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY)
+        m->phi_threshold_effective_hist_count++;
+}
+
+int member_phi_threshold_effective_history_json(const member_t *m,
+                                                int64_t start_ms,
+                                                char *buf, size_t len) {
+    if (!m) return -1;
+    size_t used = 0;
+    int w = snprintf(buf + used, len - used, "[");
+    if (w < 0 || (size_t)w >= len - used) return -1;
+    used += (size_t)w;
+    /* Oldest first: the ring's oldest slot is hist_head -
+     * hist_count (wrapped), then forward — the same walk
+     * phi_history_json uses. */
+    int start = m->phi_threshold_effective_hist_head -
+                m->phi_threshold_effective_hist_count;
+    if (start < 0) start += PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+    for (int k = 0; k < m->phi_threshold_effective_hist_count; k++) {
+        int idx = (start + k) % PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+        w = snprintf(buf + used, len - used, "%s[%lld,%.2f]",
+                     k == 0 ? "" : ",",
+                     (long long)(m->phi_threshold_effective_hist_ms[idx] -
+                                 start_ms),
+                     m->phi_threshold_effective_hist[idx]);
+        if (w < 0 || (size_t)w >= len - used) return -1;
+        used += (size_t)w;
+    }
+    w = snprintf(buf + used, len - used, "]");
+    if (w < 0 || (size_t)w >= len - used) return -1;
+    used += (size_t)w;
+    return (int)used;
+}
+
 int member_probe_rate_history_copy(const member_t *m, int64_t start_ms,
                                    int64_t *ages_ms, double *rates) {
     if (!m) return 0;

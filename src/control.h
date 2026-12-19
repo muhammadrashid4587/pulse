@@ -944,8 +944,18 @@
  *       always, whether or not --phi-accrual is on, so a JSON
  *       consumer can judge a rising per-member "phi" against
  *       the threshold that actually fires the suspicion. Each member
- *       also carries the seed-rejoin fields (1.55.0,
- *       countdown 1.58.0) after "phi_threshold_effective" --
+ *       also carries "phi_threshold_effective_history"
+ *       (1.78.0) after "phi_threshold_effective" -- the
+ *       last 16 sampled adaptive bars as [[age_ms, bar],
+ *       ...] pairs, oldest first, the phi_history shape,
+ *       sampled by the prober once per cycle while the
+ *       peer is ALIVE under --phi-adaptive, so the bar's
+ *       climb and decay ride beside its live value; null
+ *       under the live bar's gate (not adapting, phi mode
+ *       off, self), "[]" before the first sample lands,
+ *       frozen for a SUSPECT/DEAD member until GC. Each
+ *       member also carries the seed-rejoin fields
+ *       (1.55.0, countdown 1.58.0) after the history --
  *       "seed_rejoins", "seed_rejoin_failures",
  *       "seed_rejoin_backoff_ms", "seed_last_rejoin_ms",
  *       "seed_last_rejoin_age_ms", "seed_rejoin_next_due_ms"

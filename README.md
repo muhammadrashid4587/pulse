@@ -163,6 +163,30 @@ building block, not a production service mesh.
   `tests/test_member.c`/`tests/test_control.c` and
   integration in `tests/test_phi_adaptive.sh`. See
   "Cluster envelope-headroom histogram" below.
+- Per-member effective-threshold history (1.78.0): the
+  adaptive bar rode live per member on every surface and
+  froze on `EVENT` lines, but how a peer's bar climbed as
+  its healthy envelope was learned and decayed back toward
+  the floor was not kept, so a bar that only just lifted
+  read the same as one lifted for a minute. The prober now
+  samples the bar once per probe cycle while the peer is
+  `ALIVE` under `--phi-adaptive` (after the envelope folds
+  that cycle's phi in, so the latest sample is the bar
+  that cycle was judged against) into the same 16-sample
+  ring `phi_history` uses, and `JSON` carries it per
+  member as `phi_threshold_effective_history`
+  (`[[age_ms, bar], ...]`, oldest first, after
+  `phi_threshold_effective`), same gate as the live bar:
+  `--phi-adaptive` only, non-self, the configured floor in
+  the samples before any envelope is learned, `[]` before
+  the first sample lands, null (never a fabricated empty
+  history) when not adapting, and frozen for a
+  `SUSPECT`/`DEAD` member until GC — a suspicion resets
+  the envelope, so sampling on would push the lifted bar
+  out of the ring with floor samples. Covered by unit
+  tests in `tests/test_member.c`/`tests/test_control.c`
+  and integration in `tests/test_phi_adaptive.sh`. See
+  "Per-member effective-threshold history" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -4786,6 +4810,37 @@ climb toward the floor and back right as the envelope
 decays or resets. Cluster-level, so it carries no
 per-member `WATCH` `SNAPSHOT`/`EVENT` field.
 
+## Per-member effective-threshold history
+
+Since 1.78.0 the adaptive bar each peer is judged against
+also rides as a sampled history, the treatment `phi`
+(0.47.0) and probe rate (0.71.0) already had: the prober
+samples `phi_adaptive_threshold(floor, healthy_max)` once
+per probe cycle while the peer is `ALIVE` under
+`--phi-adaptive`, after the envelope folds that cycle's
+phi in — so the latest sample is the bar that cycle was
+judged against — into a 16-sample ring, and `JSON` reports
+it per member as `phi_threshold_effective_history`
+(`[[age_ms, bar], ...]` pairs, oldest first, `age_ms` the
+ms since the node started, bars to two decimals, after
+`phi_threshold_effective`, before the seed-rejoin
+fields). A bar that only just lifted now reads differently
+from one lifted for a minute, and the decay back toward
+the floor as the envelope washes out is visible sample by
+sample instead of only in the live value. Same gate as the
+live bar: null when the node does not adapt (or phi mode
+is off) and for self, never a fabricated empty history;
+`[]` for a peer no probe cycle has sampled yet; the
+samples read the configured floor before any envelope is
+learned, exactly as the live bar does. Sampling stops at
+suspicion — the envelope resets there, so sampling
+`SUSPECT`/`DEAD` would push the lifted bar out of the
+bounded ring with floor samples — and a `SUSPECT`/`DEAD`
+member keeps its frozen history until GC. The samples are
+taken by the prober thread, never by a control-plane read:
+polling `JSON` does not move the history it is reading.
+Local measurement only — never gossiped, never persisted.
+
 ## Cluster RTT-mean histogram
 
 Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
@@ -8900,4 +8955,5 @@ Done in 0.50.0.
 - ~~Effective phi threshold in PROMETHEUS: `phi_threshold_effective` rode per member in JSON (1.1.0), on WATCH SNAPSHOT/EVENT (1.73.0) and in METRICS (1.74.0), but a scraper alerting on `pulse_member_phi` had only the flat `pulse_phi_threshold` floor; PROMETHEUS now carries a `pulse_member_phi_threshold_effective{member}` gauge per non-self member after `pulse_member_phi`, same value/gate as JSON/WATCH/METRICS (--phi-adaptive only, floor before any envelope is learned, DEAD keeps its last bar until GC, absent entirely HELP/TYPE included when not adapting); covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.75.0.~~ Done in 1.75.0.
 - ~~Cluster effective-threshold histogram: the adaptive bar rode per member on every surface (JSON 1.1.0, WATCH 1.73.0, METRICS 1.74.0, PROMETHEUS gauge 1.75.0) but the cluster shape (how much of the cluster is judged above the floor right now) needed client-side bucketing of every member, and the cluster phi histogram (1.35.0) had no threshold-side sibling; current bars across every non-self member (no heartbeat history needed, floor before any envelope is learned, DEAD until GC, self excluded) now bucket raw into <=2, (2,4], (4,6], (6,8], (8,10], >10 (8 the default floor, (8,10] a lifted bar, >10 a floor above the default, bound in its own bucket, summing to members) as `metrics.phi_threshold_effective` in `JSON` (after `phi`), `PHITHRESHOLDEFFECTIVEHIST` in `METRICS` (after the per-member lines), and cumulative `pulse_phi_threshold_effective` in `PROMETHEUS` (after the per-member gauge), always present all-zero/0 when not adapting, a snapshot of current bars not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.76.0.~~ Done in 1.76.0.
 - ~~Cluster envelope-headroom histogram: the cluster effective-threshold histogram (1.76.0) showed where the bars sit but not how much spare each peer is judged with, and the healthy envelope rides on no surface so bar-minus-envelope could not even be derived client-side; current headroom across every non-self member (no heartbeat history needed, envelope 0 reading the floor, DEAD until GC, self excluded) now buckets raw into <=2, (2,3], (3,4], (4,6], (6,8], >8 (<=2 the 2.0 margin itself, an envelope-driven bar, bound in its own bucket, summing to members) as `metrics.phi_envelope_headroom` in `JSON` (after `phi_threshold_effective`), `PHIENVELOPEHEADROOMHIST` in `METRICS` (after `PHITHRESHOLDEFFECTIVEHIST`), and cumulative `pulse_phi_envelope_headroom` in `PROMETHEUS` (after `pulse_phi_threshold_effective`), always present all-zero/0 when not adapting, a snapshot of current headroom not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.77.0.~~ Done in 1.77.0.
-- Per-member effective-threshold history: the bar rides live per member on every surface and freezes on EVENT lines, but how a peer's bar climbed and decayed over the last probe cycles (the sampled-history treatment phi 0.47.0 and probe rate 0.71.0 already have) is not kept, so a bar that only just lifted reads the same as one lifted for a minute; sample the effective threshold into the same 16-sample ring shape under the adaptive gate and ride it as a history list/summary beside `phi_history`.
+- ~~Per-member effective-threshold history: the bar rode live per member on every surface and froze on EVENT lines, but how a peer's bar climbed and decayed over the last probe cycles (the sampled-history treatment phi 0.47.0 and probe rate 0.71.0 already have) was not kept, so a bar that only just lifted read the same as one lifted for a minute; the prober now samples the bar once per cycle while ALIVE under the adaptive gate into the same 16-sample ring shape and `JSON` rides it as `phi_threshold_effective_history` [[age_ms, bar], ...] after `phi_threshold_effective` (null not adapting/self, [] unsampled, frozen SUSPECT/DEAD until GC); covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.78.0.~~ Done in 1.78.0.
+- Per-member effective-threshold history summary: the sampled bars ride as a list in `JSON` (1.78.0) but no summary (latest/max/samples, the phi_history treatment in METRICS/PROMETHEUS) or raw buckets ride anywhere, so a text/scraper consumer cannot alert on a bar that lifted without parsing the list; add the summary beside the other history summaries under the adaptive gate.

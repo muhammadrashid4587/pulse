@@ -1539,6 +1539,61 @@ int main(void) {
     CHECK(member_probe_rate_history_json(NULL, now, rhbuf, sizeof rhbuf) == -1);
     member_sample_probe_rate(NULL, now + 3000); /* no crash */
 
+    /* Effective-threshold history (1.78.0): the last 16 sampled
+     * adaptive bars as [[age_ms, bar], ...] pairs, oldest first
+     * — the same shape as phi_history. Before any envelope is
+     * learned the bar is the configured floor; once the
+     * envelope lifts it, the sample is envelope plus the 2.0
+     * margin; a sample in the same millisecond as the last one
+     * is skipped; and once 16 samples are in, the oldest slides
+     * out. */
+    member_table_t t9h;
+    member_table_init(&t9h);
+    member_t *m9h = member_add(&t9h, "127.0.0.1:17119", &a4, 1);
+    char ehbuf[512];
+    CHECK(member_phi_threshold_effective_history_json(m9h, now, ehbuf,
+                                                      sizeof ehbuf) == 2);
+    CHECK(strcmp(ehbuf, "[]") == 0);
+    member_sample_phi_threshold_effective(m9h, 8.0, now + 100);
+    CHECK(m9h->phi_threshold_effective_hist_count == 1);
+    CHECK(member_phi_threshold_effective_history_json(m9h, now, ehbuf,
+                                                      sizeof ehbuf) > 2);
+    CHECK(strcmp(ehbuf, "[[100,8.00]]") == 0); /* floor, no envelope */
+    /* Same-millisecond sample: skipped, not duplicated. */
+    member_sample_phi_threshold_effective(m9h, 8.0, now + 100);
+    CHECK(m9h->phi_threshold_effective_hist_count == 1);
+    /* Envelope learned at 7.50: the bar lifts to 9.50. */
+    m9h->phi.healthy_max = 7.5;
+    member_sample_phi_threshold_effective(m9h, 8.0, now + 200);
+    CHECK(m9h->phi_threshold_effective_hist_count == 2);
+    CHECK(member_phi_threshold_effective_history_json(m9h, now, ehbuf,
+                                                      sizeof ehbuf) > 2);
+    CHECK(strcmp(ehbuf, "[[100,8.00],[200,9.50]]") == 0);
+    /* Envelope decayed/reset below the floor: back to 8.00. */
+    m9h->phi.healthy_max = 1.0;
+    member_sample_phi_threshold_effective(m9h, 8.0, now + 300);
+    CHECK(member_phi_threshold_effective_history_json(m9h, now, ehbuf,
+                                                      sizeof ehbuf) > 2);
+    CHECK(strcmp(ehbuf, "[[100,8.00],[200,9.50],[300,8.00]]") == 0);
+    /* Twenty more samples, one per 100 ms, at the floor: 23 in
+     * all, so the ring holds the last 16 — the seven earliest
+     * (100..700) slide out and the oldest kept is +800. */
+    for (int k = 0; k < 20; k++)
+        member_sample_phi_threshold_effective(m9h, 8.0, now + 400 + k * 100);
+    CHECK(m9h->phi_threshold_effective_hist_count == 16);
+    CHECK(member_phi_threshold_effective_history_json(m9h, now, ehbuf,
+                                                      sizeof ehbuf) > 2);
+    CHECK(strstr(ehbuf, "[800,8.00]") == ehbuf + 1); /* oldest first */
+    CHECK(strstr(ehbuf, "[200,9.50]") == NULL);      /* slid out */
+    CHECK(strstr(ehbuf, "[2300,8.00]") != NULL);     /* newest kept */
+    /* A buffer too small for even one pair, and a NULL member,
+     * both fail instead of writing a truncated array. */
+    CHECK(member_phi_threshold_effective_history_json(m9h, now, ehbuf,
+                                                      4) == -1);
+    CHECK(member_phi_threshold_effective_history_json(NULL, now, ehbuf,
+                                                      sizeof ehbuf) == -1);
+    member_sample_phi_threshold_effective(NULL, 8.0, now + 3000);
+
     /* Probe-rate history stats and histogram (0.74.0): the
      * latest and minimum of the sampled rates, and how many
      * samples the ring holds — the minimum, not the maximum,

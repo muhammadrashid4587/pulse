@@ -26,6 +26,14 @@
 
 #define PULSE_PROBE_RATE_HISTORY 16
 
+/* Per-member effective-threshold history (1.78.0): how many of
+ * the last sampled adaptive bars (phi_threshold_effective) to
+ * keep per peer — the same 16-sample ring phi_history and the
+ * probe-rate history use, so a JSON consumer can see a peer's
+ * bar climb as its healthy envelope is learned and decay back
+ * toward the floor, instead of only its live value. */
+#define PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY 16
+
 /* Per-member probe-RTT histogram (0.83.0): bucket bounds for the
  * per-member probe-RTT histogram in PROMETHEUS — the same five
  * buckets as the global probe-RTT histogram: <1, 1-4, 5-9, 10-49,
@@ -517,6 +525,29 @@ typedef struct {
     int64_t probe_rate_hist_ms[PULSE_PROBE_RATE_HISTORY];
     int probe_rate_hist_count;
     int probe_rate_hist_head;
+    /* Effective-threshold history (1.78.0): the last
+     * PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY sampled adaptive
+     * bars for this peer — phi_adaptive_threshold(floor,
+     * healthy_max) as it stood at each probe cycle while the
+     * peer was ALIVE — as [[age_ms, bar], ...] pairs in JSON,
+     * oldest first, age_ms the ms since this node started.
+     * The ring mirrors phi's history: the prober thread
+     * samples once per probe cycle, never a control-plane
+     * read, so polling JSON never moves the history it is
+     * reading. Only sampled under --phi-adaptive (the bar
+     * does not exist otherwise) and only while ALIVE: a
+     * suspicion resets the envelope, so sampling SUSPECT or
+     * DEAD would push the interesting lifted bar out of the
+     * bounded ring with floor samples — the history freezes
+     * at the bar the peer was last judged against while
+     * alive, like its phi history freezes at suspicion.
+     * Local measurement only — never gossiped, never
+     * persisted, and not a table-version change, like the
+     * envelope it samples. */
+    double phi_threshold_effective_hist[PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+    int64_t phi_threshold_effective_hist_ms[PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+    int phi_threshold_effective_hist_count;
+    int phi_threshold_effective_hist_head;
     /* Flap counter (0.75.0): how many completed flap cycles
      * this peer has had — ALIVE -> SUSPECT -> ALIVE (a refuted
      * suspicion, the peer came back) or ALIVE -> SUSPECT -> DEAD
@@ -889,6 +920,31 @@ void member_sample_probe_rate(member_t *m, int64_t now);
  * probed but no probe cycle has sampled it yet. */
 int member_probe_rate_history_json(const member_t *m, int64_t start_ms,
                                    char *buf, size_t len);
+/* Sample the peer's current adaptive bar into its
+ * effective-threshold history (1.78.0): one sample per probe
+ * cycle, taken by the prober thread under --phi-adaptive
+ * while the peer is ALIVE, after phi_note_healthy folds the
+ * cycle's phi into the envelope — so the latest sample is
+ * the bar that cycle was judged against. The bar is
+ * phi_adaptive_threshold(floor_threshold, healthy_max): the
+ * configured floor before any envelope is learned, the
+ * envelope plus the margin above it. A second sample in the
+ * same millisecond is skipped, so the ring holds distinct
+ * times, not duplicates (the same guard phi_sample uses). */
+void member_sample_phi_threshold_effective(member_t *m,
+                                           double floor_threshold,
+                                           int64_t now);
+/* The effective-threshold history as JSON (1.78.0): the last
+ * PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY sampled bars as
+ * [[age_ms, bar], ...] pairs, oldest first, age_ms the ms
+ * since this node started, bars to two decimals like
+ * phi_threshold_effective itself. Returns the bytes
+ * written, or -1 when the buffer is too small (or for a
+ * NULL member). An empty history writes "[]": the peer is
+ * judged adaptively but no probe cycle has sampled it yet. */
+int member_phi_threshold_effective_history_json(const member_t *m,
+                                                int64_t start_ms,
+                                                char *buf, size_t len);
 /* Copy the probe-rate history pairs (1.24.0) oldest first into
  * caller arrays of PULSE_PROBE_RATE_HISTORY entries: ages in ms
  * since start_ms and sampled rates. Returns sample count (0 for
