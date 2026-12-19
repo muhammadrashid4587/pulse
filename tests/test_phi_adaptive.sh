@@ -201,6 +201,24 @@ else
     note ok "plain METRICS carries no effective threshold"
 fi
 
+# 3d. PROMETHEUS parity (1.75.0): A1's scrape carries
+# pulse_member_phi_threshold_effective for C1 above the 0.3
+# floor (the learned bar, like JSON/WATCH/METRICS), while
+# B1's scrape carries no such series -- a non-adaptive node
+# never fabricates it.
+EFF_P="$(ctl 18331 PROMETHEUS | sed -n 's/^pulse_member_phi_threshold_effective{member="127\.0\.0\.1:17332"} \([0-9.]*\)$/\1/p' | head -1)"
+if [ -n "$EFF_P" ] && python3 -c "import sys; sys.exit(0 if float('$EFF_P') > 0.5 else 1)"; then
+    note ok "adaptive PROMETHEUS reports C1's effective threshold ($EFF_P)"
+else
+    note fail "adaptive PROMETHEUS reports C1's effective threshold (got '$EFF_P')"
+    ctl 18331 PROMETHEUS | grep -i phi || true
+fi
+if ctl 18333 PROMETHEUS | grep -q "pulse_member_phi_threshold_effective"; then
+    note fail "plain PROMETHEUS carries no effective threshold"
+else
+    note ok "plain PROMETHEUS carries no effective threshold"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

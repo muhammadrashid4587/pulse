@@ -5067,6 +5067,36 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_member_phi{member=\"%s\"} %.2f\n",
             t.members[i].id, phi_value(&t.members[i].phi, now)) == 0;
     }
+    /* Effective phi threshold per member (1.75.0): the adaptive
+     * bar each peer is judged against, as a gauge a scraper can
+     * alert pulse_member_phi against -- the same value and gate
+     * JSON reports per member (1.1.0), WATCH SNAPSHOT trails
+     * live (1.73.0) and METRICS carries as PHITHRESHOLDEFFECTIVE
+     * (1.74.0): --phi-adaptive and phi mode on, non-self. Unlike
+     * pulse_member_phi it needs no heartbeat history: a peer with
+     * none yet carries the configured floor (pulse_phi_threshold),
+     * since the floor is the threshold that would fire, and a
+     * DEAD member keeps its last bar until GC. Absent entirely --
+     * HELP/TYPE included, never a fabricated zero -- when not
+     * adapting, so an alert comparing phi to this gauge only
+     * exists where the adaptive bar is real. */
+    if (phi_on && hooks->phi_adaptive &&
+        hooks->phi_adaptive(hooks->ctx)) {
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_phi_threshold_effective Effective "
+            "(adaptive) phi suspicion threshold, per member.\n"
+            "# TYPE pulse_member_phi_threshold_effective gauge\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_phi_threshold_effective{member=\"%s\"} "
+                "%.2f\n",
+                t.members[i].id,
+                phi_adaptive_threshold(
+                    phi_threshold_or_default(hooks),
+                    t.members[i].phi.healthy_max)) == 0;
+        }
+    }
     /* Cluster phi histogram (1.35.0): the per-member gauges
      * above as one cumulative histogram over current live phi
      * values -- pulse_phi, le 0.5/1/2/4/8/+Inf (same bounds as

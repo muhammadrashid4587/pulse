@@ -90,6 +90,23 @@ building block, not a production service mesh.
   adapting. Covered by unit tests in
   `tests/test_control.c` and integration in
   `tests/test_phi_adaptive.sh`.
+- Effective phi threshold in PROMETHEUS (1.75.0): the
+  adaptive bar rode per member in `JSON` (1.1.0), on
+  `WATCH` (1.73.0) and in `METRICS` (1.74.0), but a
+  scraper alerting on `pulse_member_phi` had only the
+  flat `pulse_phi_threshold` floor to compare against.
+  `PROMETHEUS` now carries a
+  `pulse_member_phi_threshold_effective{member}` gauge
+  per non-self member after `pulse_member_phi`, same
+  value and gate as `JSON`/`WATCH`/`METRICS`:
+  `--phi-adaptive` only, the configured floor for a peer
+  with no heartbeat history yet (unlike
+  `pulse_member_phi`, which needs history), a DEAD
+  member's last bar kept until GC, absent entirely
+  (HELP/TYPE included, never a fabricated zero) when
+  not adapting. Covered by unit tests in
+  `tests/test_control.c` and integration in
+  `tests/test_phi_adaptive.sh`.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -8728,3 +8745,4 @@ Done in 0.50.0.
 - ~~Seed-rejoin next-due-in countdown on WATCH EVENT lines: the countdown rode the per-seed maps (1.57.0), the JSON member object and live SNAPSHOT lines (1.58.0), and the pending count froze on EVENT lines (1.71.0), but an EVENT for a down seed carried only the next-due deadline (1.54.0), so a replay consumer subtracted the event time from it to learn how soon the retry was due at the transition; an EVENT whose member seed had a retry pending now trails `seed_rejoin_next_due_in_ms=<n>` after `seed_rejoin_next_due_ms` and before `seed_rejoin_pending`, frozen at record time (due minus wall-clock now, clamped to 0 past the deadline), persisted events file included, pending-only matching SNAPSHOT (healed seed absent, never a due-now 0, self/non-seed/never-re-joined absent, pre-1.72.0 lines load -1); covered by unit tests in `tests/test_control.c` (7000 ms save/load round-trip, 5000 ms live EVENT) and integration in `tests/test_seed_rejoin_event_log.sh` (pending EVENT + persisted carry it, healed SNAPSHOT/self do not), anchored EVENT regexes widened; 1.72.0.~~ Done in 1.72.0.
 - ~~Effective phi threshold on WATCH EVENT/SNAPSHOT: `phi_threshold_effective` rode only per member in JSON (1.1.0), so a watcher saw a SUSPECTED phi with no bar it crossed and a replay read the floor the envelope reset left behind; it now trails SNAPSHOT live and freezes on EVENT lines and the persisted events file (after seed_rejoin_next_due_in_ms, before seed_rejoin_pending), --phi-adaptive only, non-self, floor before any envelope is learned, absent when not adapting or on pre-1.73.0 lines, a locally raised SUSPECTED freezing the firing threshold; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.73.0.~~ Done in 1.73.0.
 - ~~Effective phi threshold in METRICS: `phi_threshold_effective` rode per member in JSON (1.1.0) and on WATCH SNAPSHOT/EVENT (1.73.0), but METRICS showed each peer's PHI line against only the flat `phi_threshold=` floor; METRICS now carries one `PHITHRESHOLDEFFECTIVE <id> <value>` line per non-self member after the PHI lines, same value/gate as JSON/WATCH (--phi-adaptive only, floor before any envelope is learned, DEAD keeps its last bar until GC, absent when not adapting); covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.74.0.~~ Done in 1.74.0.
+- ~~Effective phi threshold in PROMETHEUS: `phi_threshold_effective` rode per member in JSON (1.1.0), on WATCH SNAPSHOT/EVENT (1.73.0) and in METRICS (1.74.0), but a scraper alerting on `pulse_member_phi` had only the flat `pulse_phi_threshold` floor; PROMETHEUS now carries a `pulse_member_phi_threshold_effective{member}` gauge per non-self member after `pulse_member_phi`, same value/gate as JSON/WATCH/METRICS (--phi-adaptive only, floor before any envelope is learned, DEAD keeps its last bar until GC, absent entirely HELP/TYPE included when not adapting); covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.75.0.~~ Done in 1.75.0.

@@ -1073,7 +1073,17 @@
  *       that has a phi — phi mode on, not self, heartbeat history
  *       with at least PULSE_PHI_MIN_SAMPLES intervals — two
  *       decimals like JSON; a node without --phi-accrual emits no
- *       such line. The peer-file
+ *       such line. The adaptive bar that member is judged against
+ *       rides as a "pulse_member_phi_threshold_effective" gauge
+ *       (1.75.0), one line per non-self member -- the same value
+ *       and gate JSON reports as "phi_threshold_effective"
+ *       (1.1.0), WATCH SNAPSHOT trails live (1.73.0) and METRICS
+ *       carries as PHITHRESHOLDEFFECTIVE (1.74.0): --phi-adaptive
+ *       and phi mode on. Unlike pulse_member_phi it needs no
+ *       heartbeat history -- a peer with none yet carries the
+ *       configured floor -- and a DEAD member keeps its last bar
+ *       until GC. Absent entirely, HELP/TYPE included, when not
+ *       adapting, never a fabricated zero. The peer-file
  *       gauges (peers / added / dropped / kept / bad from the last
  *       load, last_reload / last_mtime as unix seconds) are only
  *       emitted when the node runs with --peer-file: an absent

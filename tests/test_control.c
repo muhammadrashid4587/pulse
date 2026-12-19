@@ -4362,6 +4362,35 @@ int main(void) {
         CHECK(strstr(preply, "pulse_member_phi_history_latest{member=\"127.0.0.1:17999\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_phi_history_latest{member=\"127.0.0.1:17903\"}") == NULL);
         CHECK(strstr(preply, "pulse_member_phi_history_latest{member=\"127.0.0.1:17902\"}") == NULL);
+        /* Effective phi threshold gauge (1.75.0): absent --
+         * HELP/TYPE included -- while not adapting (preply
+         * above); with adaptive on, every non-self member
+         * carries the 5.50 floor -- the seed peer, the
+         * peer-file peer (no heartbeat history, unlike
+         * pulse_member_phi) and the DEAD peer (last bar
+         * until GC) -- self carries none, after
+         * pulse_member_phi and before the pulse_phi
+         * histogram. Phi mode off: absent again. */
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
+        g_phi_adaptive = 1;
+        CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
+        CHECK(strstr(preply, "# TYPE pulse_member_phi_threshold_effective gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective{member=\"127.0.0.1:17901\"} 5.50\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective{member=\"127.0.0.1:17903\"} 5.50\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective{member=\"127.0.0.1:17902\"} 5.50\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective{member=\"127.0.0.1:17999\"}") == NULL);
+        {
+            const char *phi = strstr(preply, "pulse_member_phi{member=");
+            const char *eff = strstr(preply, "pulse_member_phi_threshold_effective{member=");
+            const char *hist = strstr(preply, "# TYPE pulse_phi histogram\n");
+            CHECK(phi != NULL && eff != NULL && hist != NULL &&
+                  eff > phi && hist > eff);
+        }
+        g_phi_mode = 0;
+        CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
+        g_phi_mode = 1;
+        g_phi_adaptive = 0;
     }
     g_phi_mode = 0;
     /* Per-member phi in METRICS (0.44.0): phi mode on, the seed
