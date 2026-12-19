@@ -135,7 +135,7 @@ fi
 # departure, so the DEAD event streams at once — and the watcher
 # delivers it.
 (timeout 60 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18871" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch1.pid")
-if ! wait_for "$TMP/watch1.out" "^END$" 10; then
+if ! wait_for "$TMP/watch1.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note fail "first WATCH opens on node 1"
     cat "$TMP/watch1.out" 2>/dev/null
 fi
@@ -165,7 +165,7 @@ fi
 # comes back REVIVED on node 1: not a DEAD event, so the filtered
 # stream skips it while the unfiltered one delivers it.
 (timeout 60 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18871" WATCH DEAD > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if ! wait_for "$TMP/watch2.out" "^END$" 10; then
+if ! wait_for "$TMP/watch2.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note fail "filtered WATCH opens on node 1"
     cat "$TMP/watch2.out" 2>/dev/null
 fi

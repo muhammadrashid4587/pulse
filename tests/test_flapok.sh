@@ -229,7 +229,7 @@ fi
 # timeout covers the ~10-minute wait for the flaps to age out
 # plus the setup and the checks after it.
 (timeout 900 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18975" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch.pid")
-if wait_for "$TMP/watch1.out" "^END$" 10; then
+if wait_for "$TMP/watch1.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note ok "WATCH opens with snapshot and END"
 else
     note fail "WATCH opens with snapshot and END"

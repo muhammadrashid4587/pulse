@@ -88,7 +88,7 @@ if wait_for "$TMP/n1.log" "STATUS alive=2" 10 && wait_for "$TMP/n2.log" "STATUS 
     note ok "2 nodes converge from peer file"
 else note fail "2 nodes converge"; tail -5 "$TMP/n1.log" "$TMP/n2.log"; fi
 (timeout 120 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18480" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch.pid")
-if wait_for "$TMP/watch1.out" "^END$" 10; then note ok "WATCH opens"; else note fail "WATCH opens"; cat "$TMP/watch1.out"; fi
+if wait_for "$TMP/watch1.out" "^END seed_rejoin_pending=[0-9]+$" 10; then note ok "WATCH opens"; else note fail "WATCH opens"; cat "$TMP/watch1.out"; fi
 sleep 2
 hist="$(json_member 18480 127.0.0.1:17481 probe_rate_history)"
 if [ -n "$hist" ] && [ "$hist" != "[]" ] && [ "$hist" != "None" ] && ! grep -Eq '^EVENT .* probe_rate_hist_list=' "$TMP/watch1.out"; then

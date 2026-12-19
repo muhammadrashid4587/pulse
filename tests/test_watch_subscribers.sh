@@ -108,7 +108,7 @@ fi
 
 # 2. One WATCH opens on node 1.
 (timeout 60 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18861" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch1.pid")
-if ! wait_for "$TMP/watch1.out" "^END$" 10; then
+if ! wait_for "$TMP/watch1.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note fail "first WATCH opens on node 1"
     cat "$TMP/watch1.out" 2>/dev/null
 fi
@@ -127,7 +127,7 @@ fi
 
 # 3. A second WATCH opens on the same node.
 (timeout 60 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18861" WATCH > "$TMP/watch2.out" 2>&1 & echo $! > "$TMP/watch2.pid")
-if ! wait_for "$TMP/watch2.out" "^END$" 10; then
+if ! wait_for "$TMP/watch2.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note fail "second WATCH opens on node 1"
     cat "$TMP/watch2.out" 2>/dev/null
 fi

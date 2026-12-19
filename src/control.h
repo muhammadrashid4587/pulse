@@ -13,7 +13,8 @@
  * " seed_rejoin_pending=N" (1.66.0, the ERR gap line since
  * 1.65.0), so do the OK LEAVE/META/RELOAD replies
  * (1.67.0), and so do the MEMBERS/PEERS END lines
- * (1.68.0): seeds with a re-JOIN retry pending, read fresh at
+ * (1.68.0) and the WATCH snapshot END line (1.69.0):
+ * seeds with a re-JOIN retry pending, read fresh at
  * reply time, same gate as STATUS, always present, 0 a real
  * nothing-pending reading; the existing reply text keeps its
  * position as the line's prefix. Commands:
@@ -1126,7 +1127,10 @@
  *       when it has something to report, never a fabricated
  *       zero, self carrying no counters — the same names and order the
  *       EVENT log freezes them in) — then
- *       END, then one EVENT line per membership event as it happens:
+ *       END seed_rejoin_pending=N (pending count 1.69.0, read
+ *       fresh at the snapshot bracket's close, like the
+ *       MEMBERS/PEERS END lines, 1.68.0), then one EVENT line
+ *       per membership event as it happens:
  *       EVENT <seq> <JOINED|SUSPECTED|DEAD|REVIVED|DROPPED|REFUTED|QUIET|LOWRATE|RATEOK|QUIETOK|SLOW|SLOWOK|FLAPRATE|FLAPOK|FLAP>
  *       <id> <incarnation> <unix-seconds>. JOINED is a peer
  *       appearing in the table, SUSPECTED is ALIVE -> SUSPECT, DEAD
@@ -1291,7 +1295,8 @@
  *       seed_rejoin_pending=N".
  *       Replay / resume (0.31.0): "WATCH FROM <seq>" replays the
  *       buffered events from that sequence number — in order,
- *       after the snapshot and END, before live events — so a
+ *       after the snapshot and its END seed_rejoin_pending=N
+ *       line (1.69.0), before live events — so a
  *       client that reconnects can catch up instead of starting
  *       from now. FROM 0 replays from the oldest buffered event.
  *       A FROM past the latest sequence starts live (nothing to

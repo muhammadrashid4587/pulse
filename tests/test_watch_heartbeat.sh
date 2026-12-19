@@ -97,7 +97,7 @@ fi
 # Open the WATCH on node 1 in the background: it stays open for
 # the whole test (timeout 60 s bounds it if the test hangs).
 (timeout 60 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18851" WATCH > "$TMP/watch.out" 2>&1 & echo $! > "$TMP/watch.pid")
-if ! wait_for "$TMP/watch.out" "^END$" 10; then
+if ! wait_for "$TMP/watch.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note fail "WATCH opens on node 1"
     cat "$TMP/watch.out" 2>/dev/null
 fi

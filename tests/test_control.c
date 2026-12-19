@@ -4532,7 +4532,7 @@ int main(void) {
         char wbuf[4096];
         size_t wlen = 0;
         wbuf[0] = '\0';
-        CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen, "END\n",
+        CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen, "END seed_rejoin_pending=1\n",
                                3000));
         /* Pending seed retries on the WATCH header (1.62.0):
          * canned metrics mode 2 has one seed backing off, so
@@ -4540,6 +4540,9 @@ int main(void) {
          * before the SNAPSHOT lines. */
         CHECK(strncmp(wbuf, "OK watching seed_rejoin_pending=1\n",
                       34) == 0);
+        /* Snapshot END trailer (1.69.0): the bracket closes
+         * with the same canned 1, read fresh -- the needle
+         * above already waited for the whole line. */
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17999 1 ALIVE - self\n") != NULL);
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17901 1 ALIVE ") != NULL);
         /* Snapshot counters (1.15.0, RTT/detect 1.16.0,
@@ -4899,10 +4902,11 @@ int main(void) {
         char sbuf[4096];
         size_t slen = 0;
         sbuf[0] = '\0';
-        CHECK(watch_read_until(sfd, sbuf, sizeof sbuf, &slen, "END\n",
+        CHECK(watch_read_until(sfd, sbuf, sizeof sbuf, &slen, "END seed_rejoin_pending=0\n",
                                3000));
         /* Header pending count (1.62.0), empty metrics: a real
-         * 0, always present, not dropped. */
+         * 0, always present, not dropped; the snapshot END
+         * trailer (1.69.0) carries the same 0 (needle above). */
         CHECK(strncmp(sbuf, "OK watching seed_rejoin_pending=0\n",
                       34) == 0);
         CHECK(metrics_wait_contains(
@@ -4925,7 +4929,7 @@ int main(void) {
             size_t tlen = 0;
             tbuf[0] = '\0';
             CHECK(watch_read_until(tfd, tbuf, sizeof tbuf, &tlen,
-                                   "END\n", 3000));
+                                   "END seed_rejoin_pending=0\n", 3000));
             CHECK(metrics_wait_contains(
                 18991, "watch_subscribers=2 watch_sessions=3", 5000));
             close(tfd);
@@ -4956,7 +4960,7 @@ int main(void) {
         char fbuf[4096];
         size_t flen = 0;
         fbuf[0] = '\0';
-        CHECK(watch_read_until(ffd, fbuf, sizeof fbuf, &flen, "END\n",
+        CHECK(watch_read_until(ffd, fbuf, sizeof fbuf, &flen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(fbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         /* The snapshot holds only the filtered peer. */
@@ -5014,7 +5018,7 @@ int main(void) {
         char rbuf[4096];
         size_t rlen = 0;
         rbuf[0] = '\0';
-        CHECK(watch_read_until(rfd, rbuf, sizeof rbuf, &rlen, "END\n",
+        CHECK(watch_read_until(rfd, rbuf, sizeof rbuf, &rlen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(rbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(watch_read_until(rfd, rbuf, sizeof rbuf, &rlen,
@@ -5044,7 +5048,7 @@ int main(void) {
         char pbuf[4096];
         size_t plen = 0;
         pbuf[0] = '\0';
-        CHECK(watch_read_until(pfd, pbuf, sizeof pbuf, &plen, "END\n",
+        CHECK(watch_read_until(pfd, pbuf, sizeof pbuf, &plen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(pbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(watch_read_until(pfd, pbuf, sizeof pbuf, &plen,
@@ -5081,7 +5085,7 @@ int main(void) {
         char gbuf[8192];
         size_t glen = 0;
         gbuf[0] = '\0';
-        CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen, "END\n",
+        CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen, "END seed_rejoin_pending=1\n",
                                3000));
         CHECK(strncmp(gbuf, "OK watching seed_rejoin_pending=1\n",
                       34) == 0);
@@ -5104,7 +5108,7 @@ int main(void) {
         char zbuf[8192];
         size_t zlen = 0;
         zbuf[0] = '\0';
-        CHECK(watch_read_until(zfd, zbuf, sizeof zbuf, &zlen, "END\n",
+        CHECK(watch_read_until(zfd, zbuf, sizeof zbuf, &zlen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(zbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(strstr(zbuf, "GAP ") == NULL);
@@ -5121,7 +5125,7 @@ int main(void) {
         char ubuf[4096];
         size_t ulen = 0;
         ubuf[0] = '\0';
-        CHECK(watch_read_until(ufd, ubuf, sizeof ubuf, &ulen, "END\n",
+        CHECK(watch_read_until(ufd, ubuf, sizeof ubuf, &ulen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(ubuf, "OK watching seed_rejoin_pending=", 32) == 0);
         pulse_event_record(&g_watch_log, PULSE_EVENT_JOINED,
@@ -5157,7 +5161,7 @@ int main(void) {
         char hbuf[4096];
         size_t hlen = 0;
         hbuf[0] = '\0';
-        CHECK(watch_read_until(hfd, hbuf, sizeof hbuf, &hlen, "END\n",
+        CHECK(watch_read_until(hfd, hbuf, sizeof hbuf, &hlen, "END seed_rejoin_pending=1\n",
                                3000));
         CHECK(strncmp(hbuf, "OK watching seed_rejoin_pending=1\n",
                       34) == 0);
@@ -5233,7 +5237,7 @@ int main(void) {
         char cbuf[4096];
         size_t clen = 0;
         cbuf[0] = '\0';
-        CHECK(watch_read_until(cfd, cbuf, sizeof cbuf, &clen, "END\n",
+        CHECK(watch_read_until(cfd, cbuf, sizeof cbuf, &clen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(cbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(metrics_wait_contains(
@@ -5271,7 +5275,7 @@ int main(void) {
         char dbuf[4096];
         size_t dlen = 0;
         dbuf[0] = '\0';
-        CHECK(watch_read_until(dfd, dbuf, sizeof dbuf, &dlen, "END\n",
+        CHECK(watch_read_until(dfd, dbuf, sizeof dbuf, &dlen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(dbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(metrics_wait_contains(
@@ -5316,7 +5320,7 @@ int main(void) {
         char qbuf[16384];
         size_t qlen = 0;
         qbuf[0] = '\0';
-        CHECK(watch_read_until(qfd, qbuf, sizeof qbuf, &qlen, "END\n",
+        CHECK(watch_read_until(qfd, qbuf, sizeof qbuf, &qlen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(qbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(metrics_wait_contains(
@@ -5362,7 +5366,7 @@ int main(void) {
         char wpbuf[4096];
         size_t wplen = 0;
         wpbuf[0] = '\0';
-        CHECK(watch_read_until(wpfd, wpbuf, sizeof wpbuf, &wplen, "END\n",
+        CHECK(watch_read_until(wpfd, wpbuf, sizeof wpbuf, &wplen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(wpbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(metrics_wait_contains(
@@ -5507,7 +5511,7 @@ int main(void) {
         char vbuf[4096];
         size_t vlen = 0;
         vbuf[0] = '\0';
-        CHECK(watch_read_until(vfd, vbuf, sizeof vbuf, &vlen, "END\n",
+        CHECK(watch_read_until(vfd, vbuf, sizeof vbuf, &vlen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(vbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         /* The snapshot holds only the canned DEAD member: the
@@ -5582,7 +5586,7 @@ int main(void) {
         char abuf[4096];
         size_t alen = 0;
         abuf[0] = '\0';
-        CHECK(watch_read_until(afd, abuf, sizeof abuf, &alen, "END\n",
+        CHECK(watch_read_until(afd, abuf, sizeof abuf, &alen, "END seed_rejoin_pending=0\n",
                                3000));
         CHECK(strncmp(abuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(strstr(abuf, "SNAPSHOT 127.0.0.1:17999 1 ALIVE - self\n") != NULL);
@@ -5621,7 +5625,7 @@ int main(void) {
         char susbuf[4096];
         size_t suslen = 0;
         susbuf[0] = '\0';
-        CHECK(watch_read_until(susfd, susbuf, sizeof susbuf, &suslen, "END\n",
+        CHECK(watch_read_until(susfd, susbuf, sizeof susbuf, &suslen, "END seed_rejoin_pending=0\n",
                                3000));
         const char *sus = strstr(susbuf, "SNAPSHOT 127.0.0.1:17903 2 "
                                        "SUSPECT ");

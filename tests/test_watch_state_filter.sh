@@ -106,7 +106,7 @@ fi
 # 1a. The STATE DEAD stream opens with OK and END but no SNAPSHOT:
 # both members are ALIVE, so the state filter narrows the
 # snapshot to nothing.
-if wait_for "$TMP/watch1.out" "^END$" 10; then
+if wait_for "$TMP/watch1.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     if head -n 1 "$TMP/watch1.out" | grep -Eq '^OK watching seed_rejoin_pending=[0-9]+$' \
        && [ "$(grep -c '^SNAPSHOT' "$TMP/watch1.out")" -eq 0 ]; then
         note ok "STATE DEAD WATCH opens with OK and END, no SNAPSHOT on an all-ALIVE cluster"
@@ -120,7 +120,7 @@ else
 fi
 
 # 1b. The STATE ALIVE stream snapshots both members.
-if wait_for "$TMP/watch2.out" "^END$" 10; then
+if wait_for "$TMP/watch2.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     if head -n 1 "$TMP/watch2.out" | grep -Eq '^OK watching seed_rejoin_pending=[0-9]+$' \
        && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17841 1 ALIVE - self$' "$TMP/watch2.out" \
        && grep -Eq '^SNAPSHOT 127\.0\.0\.1:17842 1 ALIVE [0-9]+ peer-file( phi=[0-9]+\.[0-9][0-9])?( probes_sent=[0-9]+ probes_answered=[0-9]+)?( probe_rate=[0-9]+\.[0-9][0-9])?( suspect_ms=[0-9]+)?( rtt_mean_ms=[0-9]+)?( traffic_sent=[0-9]+ traffic_recv=[0-9]+)?( rtt_hist=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\]( probe_rate_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+( probe_rate_hist_buckets=\[[0-9,]+\])?)?( last_gossip_ms=[0-9]+)? rtt_ms=[0-9]+ rtt_max_ms=[0-9]+)?( probe_rate_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+( probe_rate_hist_buckets=\[[0-9,]+\])?)?( last_gossip_ms=[0-9]+)?( detect_ms=[0-9]+)?( suspect_dead_ms=[0-9]+)?( detect_mean_ms=[0-9]+ detect_max_ms=[0-9]+ detect_samples=[0-9]+( detect_hist=\[[0-9,]+\])?)?( suspect_dead_mean_ms=[0-9]+ suspect_dead_max_ms=[0-9]+ suspect_dead_samples=[0-9]+( suspect_dead_hist=\[[0-9,]+\])?)?( refute_ms=[0-9]+ refute_mean_ms=[0-9]+ refute_max_ms=[0-9]+ refute_samples=[0-9]+ refute_hist=\[[0-9,]+\])?( phi_hist=[0-9]+\.[0-9][0-9] [0-9]+\.[0-9][0-9] [0-9]+)?( phi_hist_buckets=\[[0-9,]+\])?( traffic_sent_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\] traffic_recv_kinds=\[[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+,[0-9]+\])?( probe_rate_hist_list=\[\[[^ ]+\]\])?$' "$TMP/watch2.out" \

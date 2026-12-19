@@ -150,7 +150,7 @@ fi
 
 # 2. One WATCH opens on node 1 (session 1).
 (timeout 90 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18891" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch1.pid")
-if ! wait_for "$TMP/watch1.out" "^END$" 10; then
+if ! wait_for "$TMP/watch1.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note fail "WATCH opens on node 1"
     cat "$TMP/watch1.out" 2>/dev/null
 fi

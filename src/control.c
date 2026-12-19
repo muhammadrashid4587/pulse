@@ -453,22 +453,28 @@ static int json_escape(const char *s, char *dst, size_t cap) {
 }
 
 /* Pending seed retries on the MEMBERS/PEERS END lines
- * (1.68.0): the OK LEAVE/META/RELOAD replies got the count
- * in 1.67.0 and every ERR reply in 1.66.0, but the two
- * plain listing replies still ended in a bare END, so an
+ * (1.68.0) and the WATCH snapshot END line (1.69.0): the
+ * OK LEAVE/META/RELOAD replies got the count in 1.67.0
+ * and every ERR reply in 1.66.0, but the two plain
+ * listing replies still ended in a bare END, so an
  * operator listing the table mid-incident -- exactly when
  * a seed may be unreachable -- needed a second STATUS poll
- * to learn it. The END line now trails the fresh count:
+ * to learn it; the WATCH snapshot likewise closed with a
+ * bare END, so a consumer that keys off the snapshot
+ * terminator (rather than retaining the 1.62.0 header)
+ * got no seed-health reading at the bracket's close.
+ * The END line now trails the fresh count:
  * "END seed_rejoin_pending=<n>", END keeping its position
  * as the line's prefix, so parsers matching it are
  * unaffected. Same gate and reading as 1.59.0 (GC'd seeds
  * included, healed/never-re-joined not counting, 0 always
- * present). */
-static void send_end(int fd, const control_hooks_t *hooks) {
+ * present). Returns send_all's result: one-shot callers
+ * ignore it, the WATCH stream ends when it fails. */
+static int send_end(int fd, const control_hooks_t *hooks) {
     char line[64];
     snprintf(line, sizeof line, "END seed_rejoin_pending=%d\n",
              control_seed_rejoin_pending(hooks));
-    send_all(fd, line);
+    return send_all(fd, line);
 }
 
 static void handle_members(int fd, const control_hooks_t *hooks) {
@@ -6512,7 +6518,8 @@ static int watch_wait_paused(int fd, const control_hooks_t *hooks,
  *
  * Replay / resume (0.31.0): "WATCH FROM <seq>" replays the
  * buffered events from that sequence number — in order, after the
- * snapshot and END, before live events — so a client that
+ * snapshot and its END seed_rejoin_pending=<n> line (1.69.0),
+ * before live events — so a client that
  * reconnects catches up instead of starting from now. The
  * snapshot still goes first: it is the current table, the replay
  * is the transitions the client missed, and a client dedupes by
@@ -6681,7 +6688,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
             return;
         }
     }
-    if (send_all(fd, "END\n") != 0) {
+    /* Snapshot END trailer (1.69.0): read fresh at the
+     * bracket's close, like the MEMBERS/PEERS END lines
+     * (1.68.0) -- it can differ from the connect-time
+     * header count (1.62.0) only if a retry started or
+     * healed while the snapshot was being sent. */
+    if (send_end(fd, hooks) != 0) {
         close(fd);
         return;
     }

@@ -94,7 +94,7 @@ for _ in $(seq 1 25); do
 done
 
 (timeout 30 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18471" WATCH > "$TMP/watch.out" 2>&1 & echo $! > "$TMP/watch.pid")
-if wait_for "$TMP/watch.out" "^END$" 10; then
+if wait_for "$TMP/watch.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note ok "WATCH opens with snapshot and END"
 else
     note fail "WATCH opens with snapshot and END"

@@ -248,7 +248,7 @@ fi
 # warning-only test did).
 (timeout 120 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18351" WATCH > "$TMP/watch1.out" 2>&1 & echo $! > "$TMP/watch.pid")
 
-if wait_for "$TMP/watch1.out" "^END$" 10; then
+if wait_for "$TMP/watch1.out" "^END seed_rejoin_pending=[0-9]+$" 10; then
     note ok "WATCH opens with snapshot and END"
 else
     note fail "WATCH opens with snapshot and END"
