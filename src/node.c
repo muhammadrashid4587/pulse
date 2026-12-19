@@ -724,6 +724,26 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * g_lock below, before a suspicion's envelope reset
      * can lower it back to the floor. */
     double phi_threshold_effective = -1;
+    /* Effective-threshold history summary at record time
+     * (1.80.0): latest/max/samples of the member's
+     * sampled adaptive bars and their raw buckets, the
+     * summary METRICS/PROMETHEUS report (1.79.0), frozen
+     * on every event for a sampled member while
+     * --phi-adaptive is on, so a replayed SUSPECTED
+     * shows how the firing bar had climbed. Self, a
+     * member already gone, unsampled, and a non-adaptive
+     * node have none: -1 in every field, never a
+     * fabricated zero. Read off the member under g_lock
+     * below; sampling stops while SUSPECT/DEAD, so the
+     * ring still holds the pre-suspicion climb. */
+    double phi_threshold_effective_hist_latest = -1;
+    double phi_threshold_effective_hist_max = -1;
+    int64_t phi_threshold_effective_hist_samples = -1;
+    int64_t phi_threshold_effective_hist_buckets
+        [PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+    for (int b = 0;
+         b < PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS; b++)
+        phi_threshold_effective_hist_buckets[b] = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -891,10 +911,22 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     event_meta[i] = m->meta[i];
             }
             last_seen_age = member_last_seen_age_ms(m, now);
-            if (g_cfg.phi_adaptive)
+            if (g_cfg.phi_adaptive) {
                 phi_threshold_effective =
                     phi_adaptive_threshold(g_cfg.phi_threshold,
                                            m->phi.healthy_max);
+                double latest, mx;
+                int n;
+                member_phi_threshold_effective_history_stats(
+                    m, &latest, &mx, &n);
+                if (n > 0) {
+                    phi_threshold_effective_hist_latest = latest;
+                    phi_threshold_effective_hist_max = mx;
+                    phi_threshold_effective_hist_samples = n;
+                    member_phi_threshold_effective_history_buckets(
+                        m, phi_threshold_effective_hist_buckets);
+                }
+            }
             if (m->probes_sent > 0) {
                 probes_sent = m->probes_sent;
                 probes_answered = m->probes_answered;
@@ -1131,7 +1163,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     seed_rejoin_pending =
         metrics_seed_rejoin_pending_count(&g_metrics);
     pthread_mutex_unlock(&g_lock);
-    uint64_t seq = pulse_event_record_phi_threshold_effective(
+    uint64_t seq = pulse_event_record_phi_threshold_effective_hist(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1161,7 +1193,13 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         seed_rejoin_failures, seed_rejoin_backoff_ms,
         seed_last_rejoin_ms, seed_last_rejoin_age_ms,
         seed_rejoin_next_due_ms, seed_rejoin_next_due_in_ms,
-        phi_threshold_effective, seed_rejoin_pending);
+        phi_threshold_effective,
+        phi_threshold_effective_hist_latest,
+        phi_threshold_effective_hist_max,
+        phi_threshold_effective_hist_samples,
+        phi_threshold_effective_hist_samples >= 0
+            ? phi_threshold_effective_hist_buckets : NULL,
+        seed_rejoin_pending);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1450,6 +1488,25 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (phi_threshold_effective >= 0)
             fprintf(f, " phi_threshold_effective=%.2f",
                     phi_threshold_effective);
+        if (phi_threshold_effective_hist_samples >= 0)
+            fprintf(f, " phi_threshold_effective_hist=%.2f %.2f %lld"
+                       " phi_threshold_effective_hist_buckets="
+                       "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                    phi_threshold_effective_hist_latest,
+                    phi_threshold_effective_hist_max,
+                    (long long)phi_threshold_effective_hist_samples,
+                    (long long)
+                        phi_threshold_effective_hist_buckets[0],
+                    (long long)
+                        phi_threshold_effective_hist_buckets[1],
+                    (long long)
+                        phi_threshold_effective_hist_buckets[2],
+                    (long long)
+                        phi_threshold_effective_hist_buckets[3],
+                    (long long)
+                        phi_threshold_effective_hist_buckets[4],
+                    (long long)
+                        phi_threshold_effective_hist_buckets[5]);
         if (seed_rejoin_pending >= 0)
             fprintf(f, " seed_rejoin_pending=%lld",
                     (long long)seed_rejoin_pending);

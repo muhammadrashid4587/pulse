@@ -1239,7 +1239,16 @@
  *       same field frozen on EVENT lines before
  *       seed_rejoin_pending -- a locally raised SUSPECTED
  *       freezes the threshold that fired it, not the
- *       floor the envelope reset leaves behind,
+ *       floor the envelope reset leaves behind; 1.80.0
+ *       adds phi_threshold_effective_hist=<latest> <max>
+ *       <samples> plus phi_threshold_effective_hist_buckets
+ *       (the sampled-bar summary METRICS/PROMETHEUS carry,
+ *       1.79.0, raw cluster-bound buckets summing to
+ *       samples) trailing the live bar on SNAPSHOT and
+ *       frozen after it on EVENT lines before
+ *       seed_rejoin_pending, --phi-adaptive only and
+ *       sampled-only, absent when not adapting/unsampled
+ *       or on pre-1.80.0 persisted lines,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated

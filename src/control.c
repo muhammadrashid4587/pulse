@@ -889,6 +889,34 @@ static void format_snapshot_line(char *line, size_t cap,
                         phi_adaptive_threshold(
                             phi_threshold_or_default(hooks),
                             m->phi.healthy_max));
+    /* Effective-threshold history summary (1.80.0): how
+     * the bar above climbed, live -- latest/max/samples
+     * of the sampled bars plus their raw buckets, the
+     * summary METRICS/PROMETHEUS carry (1.79.0), trailing
+     * the live bar in the EVENT order. Same gate plus at
+     * least one sample (no heartbeat history needed,
+     * floor samples included); a SUSPECT/DEAD member
+     * keeps its frozen summary until GC. Absent -- never
+     * a fabricated zero -- when not adapting or
+     * unsampled. */
+    if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+        hooks->phi_enabled && hooks->phi_enabled(hooks->ctx)) {
+        double latest, mx;
+        int n;
+        member_phi_threshold_effective_history_stats(m, &latest,
+                                                     &mx, &n);
+        if (n > 0) {
+            int64_t raw[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+            member_phi_threshold_effective_history_buckets(m, raw);
+            APPEND_COUNTERS(" phi_threshold_effective_hist=%.2f %.2f %d"
+                            " phi_threshold_effective_hist_buckets="
+                            "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                            latest, mx, n,
+                            (long long)raw[0], (long long)raw[1],
+                            (long long)raw[2], (long long)raw[3],
+                            (long long)raw[4], (long long)raw[5]);
+        }
+    }
 #undef APPEND_COUNTERS
     snprintf(line + used, cap - used, "\n");
 }
@@ -7861,6 +7889,29 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " phi_threshold_effective=%.2f",
                          ev.phi_threshold_effective);
+                used = strlen(line);
+            }
+            if (ev.phi_threshold_effective_hist_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_threshold_effective_hist=%.2f %.2f %lld"
+                         " phi_threshold_effective_hist_buckets="
+                         "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         ev.phi_threshold_effective_hist_latest,
+                         ev.phi_threshold_effective_hist_max,
+                         (long long)
+                             ev.phi_threshold_effective_hist_samples,
+                         (long long)
+                             ev.phi_threshold_effective_hist_buckets[0],
+                         (long long)
+                             ev.phi_threshold_effective_hist_buckets[1],
+                         (long long)
+                             ev.phi_threshold_effective_hist_buckets[2],
+                         (long long)
+                             ev.phi_threshold_effective_hist_buckets[3],
+                         (long long)
+                             ev.phi_threshold_effective_hist_buckets[4],
+                         (long long)
+                             ev.phi_threshold_effective_hist_buckets[5]);
                 used = strlen(line);
             }
             if (ev.seed_rejoin_pending >= 0) {
