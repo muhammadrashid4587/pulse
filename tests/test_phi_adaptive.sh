@@ -398,7 +398,8 @@ else
 fi
 
 # 3h. Threshold-history summary and list (1.80.0/1.81.0)
-# and headroom-history summary (1.84.0) on WATCH: A1's
+# and headroom-history summary and list (1.84.0/1.85.0)
+# on WATCH: A1's
 # SNAPSHOT for C1 trails phi_threshold_effective_hist
 # (latest above the 0.3 floor, max >= latest, buckets
 # summing to samples) after the live bar, while B1's
@@ -415,7 +416,9 @@ m = re.search(r"SNAPSHOT 127\.0\.0\.1:17332 .*"
               r"phi_threshold_effective_hist_list=\["
               r"((?:\[\d+,[0-9.]+\],?)+)\] "
               r"phi_envelope_headroom_hist=([0-9.]+) ([0-9.]+) (\d+) "
-              r"phi_envelope_headroom_hist_buckets=\[([0-9,]+)\]", a)
+              r"phi_envelope_headroom_hist_buckets=\[([0-9,]+)\] "
+              r"phi_envelope_headroom_hist_list=\["
+              r"((?:\[\d+,[0-9.]+\],?)+)\]", a)
 assert m, a
 latest, mx, n = float(m.group(2)), float(m.group(3)), int(m.group(4))
 assert latest > 0.5 and mx >= latest and 1 <= n <= 16, m.groups()
@@ -432,14 +435,23 @@ assert all(pairs[i][0] < pairs[i + 1][0]
 hlatest, hmin, hn = float(m.group(7)), float(m.group(8)), int(m.group(9))
 assert hn == n and 2.0 <= hmin <= hlatest, m.groups()
 assert sum(int(x) for x in m.group(10).split(",")) == hn, m.groups()
+# Headroom list: same pairs count/ages as the bar list
+# (sampled at the same instant), latest/min matching
+# the summary, never below the margin.
+hpairs = [(int(x), float(y)) for x, y in
+          re.findall(r"\[(\d+),([0-9.]+)\]", m.group(11))]
+assert len(hpairs) == hn, hpairs
+assert [x for x, _ in hpairs] == [x for x, _ in pairs], hpairs
+assert hpairs[-1][1] == hlatest and min(y for _, y in hpairs) == hmin, hpairs
 assert "phi_threshold_effective_hist=" not in b, b
 assert "phi_threshold_effective_hist_list=" not in b, b
 assert "phi_envelope_headroom_hist=" not in b, b
+assert "phi_envelope_headroom_hist_list=" not in b, b
 WATCHEOF
 then
-    note ok "adaptive SNAPSHOT trails C1's threshold-history summary/list and headroom-history summary, plain carries none"
+    note ok "adaptive SNAPSHOT trails C1's threshold/headroom history summaries and lists, plain carries none"
 else
-    note fail "adaptive SNAPSHOT trails C1's threshold-history summary/list and headroom-history summary"
+    note fail "adaptive SNAPSHOT trails C1's threshold/headroom history summaries and lists"
     cat "$TMP/watch-a.out"
 fi
 
@@ -470,7 +482,8 @@ fi
 
 # 5c. The persisted SUSPECTED event freezes the
 # threshold-history summary and list (1.80.0/1.81.0)
-# and the headroom-history summary (1.84.0) too:
+# and the headroom-history summary and list
+# (1.84.0/1.85.0) too:
 # latest above
 # the 0.3 floor, buckets summing to samples, after the
 # firing threshold -- sampling froze at suspicion, so
@@ -487,6 +500,8 @@ m = re.search(r"phi_threshold_effective=([0-9.]+) "
               r"((?:\[\d+,[0-9.]+\],?)+)\] "
               r"phi_envelope_headroom_hist=([0-9.]+) ([0-9.]+) (\d+) "
               r"phi_envelope_headroom_hist_buckets=\[([0-9,]+)\] "
+              r"phi_envelope_headroom_hist_list=\["
+              r"((?:\[\d+,[0-9.]+\],?)+)\] "
               r"seed_rejoin_pending=\d+",
               sus[0])
 assert m, sus[0]
@@ -500,11 +515,16 @@ assert pairs[-1][1] == latest and max(y for _, y in pairs) == mx, pairs
 hlatest, hmin, hn = float(m.group(7)), float(m.group(8)), int(m.group(9))
 assert hn == n and 2.0 <= hmin <= hlatest, m.groups()
 assert sum(int(x) for x in m.group(10).split(",")) == hn, m.groups()
+hpairs = [(int(x), float(y)) for x, y in
+          re.findall(r"\[(\d+),([0-9.]+)\]", m.group(11))]
+assert len(hpairs) == hn, hpairs
+assert [x for x, _ in hpairs] == [x for x, _ in pairs], hpairs
+assert hpairs[-1][1] == hlatest and min(y for _, y in hpairs) == hmin, hpairs
 EVEOF
 then
-    note ok "persisted SUSPECTED freezes the threshold-history summary/list and headroom-history summary"
+    note ok "persisted SUSPECTED freezes the threshold/headroom history summaries and lists"
 else
-    note fail "persisted SUSPECTED freezes the threshold-history summary/list and headroom-history summary"
+    note fail "persisted SUSPECTED freezes the threshold/headroom history summaries and lists"
     grep "SUSPECTED" "$TMP/a1/events" 2>/dev/null | tail -3
 fi
 

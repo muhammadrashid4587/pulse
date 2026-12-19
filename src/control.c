@@ -959,6 +959,22 @@ static void format_snapshot_line(char *line, size_t cap,
                 (long long)hraw[0], (long long)hraw[1],
                 (long long)hraw[2], (long long)hraw[3],
                 (long long)hraw[4], (long long)hraw[5]);
+            /* Headroom-history list (1.85.0): the sampled
+             * pairs themselves, oldest first, trailing
+             * the summary like the threshold-history
+             * list trails its summary, so a watcher sees
+             * when the spare tightened to the margin. */
+            int64_t hages[PULSE_PHI_ENVELOPE_HEADROOM_HISTORY];
+            double hrs[PULSE_PHI_ENVELOPE_HEADROOM_HISTORY];
+            int hln = member_phi_envelope_headroom_history_copy(
+                m, hooks->start_ms, hages, hrs);
+            APPEND_COUNTERS(
+                " phi_envelope_headroom_hist_list=[");
+            for (int i = 0; i < hln; i++)
+                APPEND_COUNTERS("%s[%lld,%.2f]",
+                                i == 0 ? "" : ",",
+                                (long long)hages[i], hrs[i]);
+            APPEND_COUNTERS("]");
         }
     }
 #undef APPEND_COUNTERS
@@ -8171,6 +8187,23 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                              ev.phi_envelope_headroom_hist_buckets[4],
                          (long long)
                              ev.phi_envelope_headroom_hist_buckets[5]);
+                used = strlen(line);
+            }
+            if (ev.phi_envelope_headroom_hist_list_count >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_envelope_headroom_hist_list=[");
+                used = strlen(line);
+                for (int s = 0;
+                     s < ev.phi_envelope_headroom_hist_list_count;
+                     s++) {
+                    snprintf(line + used, sizeof line - used,
+                             "%s[%lld,%.2f]", s == 0 ? "" : ",",
+                             (long long)ev
+                                 .phi_envelope_headroom_hist_list_ms[s],
+                             ev.phi_envelope_headroom_hist_list_headroom[s]);
+                    used = strlen(line);
+                }
+                snprintf(line + used, sizeof line - used, "]");
                 used = strlen(line);
             }
             if (ev.seed_rejoin_pending >= 0) {

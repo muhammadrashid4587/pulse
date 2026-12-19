@@ -1297,7 +1297,9 @@ static void test_event_log(void) {
          * 7.10/8.10: exactly the 2.0 margin both times,
          * both in the <=2 bucket. */
         int64_t pehh_buckets[6] = {2, 0, 0, 0, 0, 0};
-        pulse_event_record_phi_envelope_headroom_hist(
+        int64_t pehh_list_ms[2] = {3000, 4000};
+        double pehh_list_hr[2] = {2.00, 2.00};
+        pulse_event_record_phi_envelope_headroom_hist_list(
                                        &saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
@@ -1319,7 +1321,9 @@ static void test_event_log(void) {
                                        pteh_buckets,
                                        pteh_list_ms, pteh_list_bar,
                                        2, 2.00, 2.00, 2,
-                                       pehh_buckets, 2);
+                                       pehh_buckets,
+                                       pehh_list_ms, pehh_list_hr,
+                                       2, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1371,6 +1375,9 @@ static void test_event_log(void) {
     /* Likewise no headroom-history summary (1.84.0). */
     CHECK(ev.phi_envelope_headroom_hist_samples == -1);
     CHECK(ev.phi_envelope_headroom_hist_buckets[0] == -1);
+    /* Likewise no headroom-history list (1.85.0). */
+    CHECK(ev.phi_envelope_headroom_hist_list_count == -1);
+    CHECK(ev.phi_envelope_headroom_hist_list_ms[0] == -1);
     CHECK(ev.rtt_ms == -1);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.rtt_max_ms == -1);
@@ -1753,6 +1760,15 @@ static void test_event_log(void) {
     CHECK(ev.phi_envelope_headroom_hist_buckets[0] == 2 &&
           ev.phi_envelope_headroom_hist_buckets[1] == 0 &&
           ev.phi_envelope_headroom_hist_buckets[5] == 0);
+    /* The headroom-history list recorded with it comes
+     * back too (1.85.0): both pairs at the margin. */
+    CHECK(ev.phi_envelope_headroom_hist_list_count == 2);
+    CHECK(ev.phi_envelope_headroom_hist_list_ms[0] == 3000 &&
+          ev.phi_envelope_headroom_hist_list_ms[1] == 4000);
+    CHECK(ev.phi_envelope_headroom_hist_list_headroom[0] > 1.99 &&
+          ev.phi_envelope_headroom_hist_list_headroom[0] < 2.01 &&
+          ev.phi_envelope_headroom_hist_list_headroom[1] > 1.99 &&
+          ev.phi_envelope_headroom_hist_list_headroom[1] < 2.01);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -5162,16 +5178,23 @@ int main(void) {
             CHECK(snap_hist != NULL);
             /* Pairs oldest first (1.81.0): 5.50 then 7.50;
              * ages are start-relative. Headroom-history
-             * summary (1.84.0) trails the list, closing
-             * the line: headrooms 5.50 then 2.00, latest
-             * and min 2.00 over 2 samples, buckets
-             * [1,0,0,1,0,0] on the headroom bounds. */
+             * summary (1.84.0) trails the list: headrooms
+             * 5.50 then 2.00, latest and min 2.00 over 2
+             * samples, buckets [1,0,0,1,0,0]; the
+             * headroom list (1.85.0) trails the summary
+             * buckets and closes the line, pairs oldest
+             * first. */
             CHECK(snap_hist &&
                   strstr(snap_hist, ",5.50],[") != NULL &&
                   strstr(snap_hist, ",7.50]]"
                          " phi_envelope_headroom_hist=2.00 2.00 2"
                          " phi_envelope_headroom_hist_buckets="
-                         "[1,0,0,1,0,0]\n") != NULL);
+                         "[1,0,0,1,0,0]"
+                         " phi_envelope_headroom_hist_list=[[")
+                      != NULL);
+            CHECK(snap_hist &&
+                  strstr(snap_hist, ",5.50],[") != NULL &&
+                  strstr(snap_hist, ",2.00]]\n") != NULL);
             {
                 int nhhist = 0;
                 const char *hscan = wbuf;
@@ -5184,6 +5207,15 @@ int main(void) {
                 /* Only the sampled seed peer; peer-file/DEAD
                  * unsampled, self none. */
                 CHECK(nhhist == 1);
+                int nhlist = 0;
+                const char *hlscan = wbuf;
+                while ((hlscan = strstr(hlscan,
+                           " phi_envelope_headroom_hist_list="))
+                       != NULL) {
+                    nhlist++;
+                    hlscan++;
+                }
+                CHECK(nhlist == 1);
             }
             int nlist = 0;
             const char *scan = wbuf;
@@ -5363,7 +5395,7 @@ int main(void) {
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
         /* Events recorded after the snapshot stream live. */
-        pulse_event_record_phi_envelope_headroom_hist(
+        pulse_event_record_phi_envelope_headroom_hist_list(
             &g_watch_log, PULSE_EVENT_JOINED, "127.0.0.1:17901",
             1, 1700000000, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, NULL, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -5376,7 +5408,8 @@ int main(void) {
             (int64_t[]){0, 0, 1, 1, 0, 0},
             (int64_t[]){1000, 2000}, (double[]){5.50, 7.25},
             2, 2.00, 2.00, 2, (int64_t[]){1, 0, 0, 1, 0, 0},
-            1);
+            (int64_t[]){1000, 2000}, (double[]){5.50, 2.00},
+            2, 1);
         pulse_event_record(&g_watch_log, PULSE_EVENT_SUSPECTED,
                            "127.0.0.1:17903", 2, 1700000001);
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -5397,6 +5430,8 @@ int main(void) {
                                " phi_envelope_headroom_hist=2.00 2.00 2"
                                " phi_envelope_headroom_hist_buckets="
                                "[1,0,0,1,0,0]"
+                               " phi_envelope_headroom_hist_list="
+                               "[[1000,5.50],[2000,2.00]]"
                                " seed_rejoin_pending=1\n",
                                3000));
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,

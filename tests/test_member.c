@@ -1801,6 +1801,19 @@ int main(void) {
         CHECK(hcount2 == 0 && hsum2 == 0.0 && hcounts2[5] == 0);
         CHECK(member_phi_envelope_headroom_history_buckets(
                   NULL, hraw) == 0);
+        /* History copy (1.85.0): m9k's pairs oldest first
+         * for the WATCH freeze; NULL copies none. */
+        int64_t hages[PULSE_PHI_ENVELOPE_HEADROOM_HISTORY];
+        double hhrs[PULSE_PHI_ENVELOPE_HEADROOM_HISTORY];
+        CHECK(member_phi_envelope_headroom_history_copy(
+                  m9k, now, hages, hhrs) == 3);
+        CHECK(hages[0] == 100 && hages[1] == 200 &&
+              hages[2] == 300);
+        CHECK(fabs(hhrs[0] - 8.0) < 1e-9 &&
+              fabs(hhrs[1] - 2.0) < 1e-9 &&
+              fabs(hhrs[2] - 7.0) < 1e-9);
+        CHECK(member_phi_envelope_headroom_history_copy(
+                  NULL, now, hages, hhrs) == 0);
     }
 
     /* Probe-rate history stats and histogram (0.74.0): the
