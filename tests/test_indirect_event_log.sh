@@ -141,7 +141,7 @@ fi
 
 # The persisted file carries the same DEAD quad, and self
 # carries no indirect fields anywhere.
-if grep -Eq " DEAD 127.0.0.1:17997 [0-9]+ [0-9]+ .* indirect_requested=0 indirect_answered=0 indirect_unanswered=0 indirect_relayless=${D_REL:-x}\$" "$TMP/n1/events"; then
+if grep -Eq " DEAD 127.0.0.1:17997 [0-9]+ [0-9]+ .* indirect_requested=0 indirect_answered=0 indirect_unanswered=0 indirect_relayless=${D_REL:-x} seed_rejoin_pending=[0-9]+\$" "$TMP/n1/events"; then
     note ok "persisted events file carries the DEAD quad 0 0 0 $D_REL"
 else
     note fail "persisted events file carries the DEAD quad"

@@ -147,7 +147,7 @@ fi
 
 # The persisted file carries the same DEAD triple, and self
 # carries no relay fields anywhere.
-if grep -Eq " DEAD 127.0.0.1:17953 [0-9]+ [0-9]+ .* relay_forwarded=0 relay_expired=32 relay_dropped=8\$" "$TMP/n1/events"; then
+if grep -Eq " DEAD 127.0.0.1:17953 [0-9]+ [0-9]+ .* relay_forwarded=0 relay_expired=32 relay_dropped=8 seed_rejoin_pending=[0-9]+\$" "$TMP/n1/events"; then
     note ok "persisted events file carries the DEAD triple 0 32 8"
 else
     note fail "persisted events file carries the DEAD triple"

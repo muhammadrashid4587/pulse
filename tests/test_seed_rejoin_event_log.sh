@@ -27,7 +27,11 @@
 # too, trailing as " seed_rejoin_next_due_ms=<n>" after
 # the age on EVENT (frozen at record time), SNAPSHOT
 # (live, 0 once the seed is ALIVE again, no retry
-# pending) and the persisted file.
+# pending) and the persisted file. Since 1.71.0 the
+# cluster-wide pending seed-retry count rides too,
+# trailing as " seed_rejoin_pending=<n>" after the
+# next-due time on EVENT (frozen at record time, self
+# included) and the persisted file.
 #  1. Node 2 starts with its seed (node 1) down, suspects,
 #     deads and GCs it, and re-JOINs it (REJOIN).
 #  2. Node 1 comes up; the cluster heals (alive=2).
@@ -92,14 +96,14 @@ metrics="$("$CTL" 127.0.0.1:18964 METRICS 2>/dev/null)"
 live="$(echo "$metrics" | sed -n 's/.*seed_rejoins_by_seed=127\.0\.0\.1:17963=\([0-9]*\).*/\1/p')"
 
 (timeout 30 stdbuf -o0 -e0 "$CTL" 127.0.0.1:18964 WATCH FROM 0 > "$TMP/watch.out" 2>&1 & echo $! > "$TMP/watch.pid")
-if wait_for "$TMP/watch.out" '^EVENT [0-9]+ (JOINED|REVIVED) 127\.0\.0\.1:17963 .* seed_rejoins=[1-9][0-9]* seed_rejoin_failures=[0-9]+ seed_rejoin_backoff_ms=[0-9]+ seed_last_rejoin_ms=[0-9]+ seed_last_rejoin_age_ms=[0-9]+ seed_rejoin_next_due_ms=[0-9]+$' 10; then
+if wait_for "$TMP/watch.out" '^EVENT [0-9]+ (JOINED|REVIVED) 127\.0\.0\.1:17963 .* seed_rejoins=[1-9][0-9]* seed_rejoin_failures=[0-9]+ seed_rejoin_backoff_ms=[0-9]+ seed_last_rejoin_ms=[0-9]+ seed_last_rejoin_age_ms=[0-9]+ seed_rejoin_next_due_ms=[0-9]+ seed_rejoin_pending=[0-9]+$' 10; then
     note ok "replayed seed JOINED/REVIVED carries seed_rejoins + seed_rejoin_failures + seed_rejoin_backoff_ms + seed_last_rejoin_ms + seed_last_rejoin_age_ms + seed_rejoin_next_due_ms"
 else
     note fail "replayed seed JOINED/REVIVED carries seed_rejoins + seed_rejoin_failures + seed_rejoin_backoff_ms + seed_last_rejoin_ms + seed_last_rejoin_age_ms + seed_rejoin_next_due_ms"
     grep '^EVENT' "$TMP/watch.out" 2>/dev/null | tail -5
 fi
 
-frozen="$(grep -E '^EVENT [0-9]+ (JOINED|REVIVED) 127\.0\.0\.1:17963 ' "$TMP/watch.out" | tail -1 | sed -n 's/.* seed_rejoins=\([0-9]*\) seed_rejoin_failures=[0-9]* seed_rejoin_backoff_ms=[0-9]* seed_last_rejoin_ms=[0-9]* seed_last_rejoin_age_ms=[0-9]* seed_rejoin_next_due_ms=[0-9]*$/\1/p')"
+frozen="$(grep -E '^EVENT [0-9]+ (JOINED|REVIVED) 127\.0\.0\.1:17963 ' "$TMP/watch.out" | tail -1 | sed -n 's/.* seed_rejoins=\([0-9]*\) seed_rejoin_failures=[0-9]* seed_rejoin_backoff_ms=[0-9]* seed_last_rejoin_ms=[0-9]* seed_last_rejoin_age_ms=[0-9]* seed_rejoin_next_due_ms=[0-9]* seed_rejoin_pending=[0-9]*$/\1/p')"
 # Snapshot counters (1.15.0): the SNAPSHOT line for the seed carries
 # the same seed_rejoins count, agreeing with the live ledger, and
 # (1.47.0) the live streak after it — 0, the seed is ALIVE again
@@ -121,17 +125,27 @@ else
     note fail "frozen seed_rejoins='${frozen}' live='${live}'"
 fi
 
-if grep -Eq " (JOINED|REVIVED) 127.0.0.1:17963 [0-9]+ [0-9]+ .* seed_rejoins=[1-9][0-9]* seed_rejoin_failures=[0-9]+ seed_rejoin_backoff_ms=[0-9]+ seed_last_rejoin_ms=[0-9]+ seed_last_rejoin_age_ms=[0-9]+ seed_rejoin_next_due_ms=[0-9]+\$" "$TMP/n2/events"; then
+if grep -Eq " (JOINED|REVIVED) 127.0.0.1:17963 [0-9]+ [0-9]+ .* seed_rejoins=[1-9][0-9]* seed_rejoin_failures=[0-9]+ seed_rejoin_backoff_ms=[0-9]+ seed_last_rejoin_ms=[0-9]+ seed_last_rejoin_age_ms=[0-9]+ seed_rejoin_next_due_ms=[0-9]+ seed_rejoin_pending=[0-9]+\$" "$TMP/n2/events"; then
     note ok "persisted events file carries seed_rejoins + seed_rejoin_failures + seed_rejoin_backoff_ms + seed_last_rejoin_ms + seed_last_rejoin_age_ms + seed_rejoin_next_due_ms"
 else
     note fail "persisted events file carries seed_rejoins + seed_rejoin_failures + seed_rejoin_backoff_ms + seed_last_rejoin_ms + seed_last_rejoin_age_ms + seed_rejoin_next_due_ms"
     grep '17963' "$TMP/n2/events" 2>/dev/null | tail -3
 fi
 
-if grep '^EVENT.*127.0.0.1:17964 ' "$TMP/watch.out" | grep -q 'seed_rejoin'; then
+if grep '^EVENT.*127.0.0.1:17964 ' "$TMP/watch.out" | grep -Eq 'seed_rejoins=|seed_rejoin_failures=|seed_rejoin_backoff_ms=|seed_last_rejoin_ms=|seed_last_rejoin_age_ms=|seed_rejoin_next_due_ms='; then
     note fail "self carries no seed_rejoins/seed_rejoin_failures/seed_rejoin_backoff_ms/seed_last_rejoin_ms/seed_last_rejoin_age_ms/seed_rejoin_next_due_ms"
 else
     note ok "self carries no seed_rejoins/seed_rejoin_failures/seed_rejoin_backoff_ms/seed_last_rejoin_ms/seed_last_rejoin_age_ms/seed_rejoin_next_due_ms"
+fi
+# Pending count on EVENT (1.71.0): cluster-level, so every
+# EVENT line trails seed_rejoin_pending, frozen — not
+# only the re-joined seed's.
+if grep -q '^EVENT ' "$TMP/watch.out" \
+   && ! grep '^EVENT ' "$TMP/watch.out" | grep -qvE ' seed_rejoin_pending=[0-9]+$'; then
+    note ok "every EVENT carries frozen seed_rejoin_pending"
+else
+    note fail "every EVENT carries frozen seed_rejoin_pending"
+    grep '^EVENT' "$TMP/watch.out" 2>/dev/null | tail -3
 fi
 
 echo "test_seed_rejoin_event_log: $PASS passed, $FAIL failed"

@@ -17,7 +17,10 @@
  * STATUS/METRICS/JSON/PROMETHEUS END lines (1.70.0):
  * seeds with a re-JOIN retry pending, read fresh at
  * reply time, same gate as STATUS, always present, 0 a real
- * nothing-pending reading; the existing reply text keeps its
+ * nothing-pending reading; WATCH EVENT lines trail it too
+ * (1.71.0), frozen at record time instead of read fresh,
+ * self included, and the persisted events file carries
+ * it; the existing reply text keeps its
  * position as the line's prefix. Commands:
  *
  *   MEMBERS
@@ -1180,7 +1183,14 @@
  *       over, and the event rides right after the REVIVED or
  *       DEAD event for the same transition, carrying how many
  *       flap cycles the peer has completed in total and how
- *       many fall inside the last 10 minutes.
+ *       many fall inside the last 10 minutes. Every EVENT
+ *       line trails " seed_rejoin_pending=N" (1.71.0, after
+ *       seed_rejoin_next_due_ms when present): seeds with a
+ *       re-JOIN retry pending when the event was recorded,
+ *       frozen like every other EVENT field and carried in
+ *       the persisted events file, cluster-level so self
+ *       carries it too, 0 a real nothing-pending reading;
+ *       absent only on a pre-1.71.0 persisted line.
  *       The connection
  *       stays open until the client closes it (or falls too far
  *       behind: the event log is a bounded ring, so a slow consumer
