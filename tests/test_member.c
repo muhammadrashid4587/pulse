@@ -1594,6 +1594,75 @@ int main(void) {
                                                       sizeof ehbuf) == -1);
     member_sample_phi_threshold_effective(NULL, 8.0, now + 3000);
 
+    /* Effective-threshold history summary (1.79.0): latest /
+     * max / samples plus cumulative and raw buckets over the
+     * sampled bars. m9h's ring now holds 16 floor samples
+     * (the 9.50 lifted bar slid out), so latest=max=8.00,
+     * raw [0,0,0,16,0,0] on the cluster bounds, cumulative
+     * +Inf 16, sum 128.00. A fresh/NULL member: all zero. */
+    {
+        double elatest, emx, esum;
+        int en, ecounts[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS + 1];
+        int ecount;
+        int64_t eraw[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+        static const double ebounds[] =
+            PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BOUNDS;
+        member_phi_threshold_effective_history_stats(m9h, &elatest,
+                                                     &emx, &en);
+        CHECK(en == 16 && fabs(elatest - 8.0) < 1e-9 &&
+              fabs(emx - 8.0) < 1e-9);
+        member_phi_threshold_effective_history_hist(
+            m9h, ebounds, PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS,
+            ecounts, &esum, &ecount);
+        CHECK(ecount == 16 && fabs(esum - 128.0) < 1e-9);
+        CHECK(ecounts[0] == 0 && ecounts[2] == 0 &&
+              ecounts[3] == 16 && ecounts[5] == 16);
+        CHECK(member_phi_threshold_effective_history_buckets(
+                  m9h, eraw) == 16);
+        CHECK(eraw[0] == 0 && eraw[1] == 0 && eraw[2] == 0 &&
+              eraw[3] == 16 && eraw[4] == 0 && eraw[5] == 0);
+        /* Lifted-then-decayed: latest back at the floor, max
+         * keeps the lifted bar; 5.50 in (4,6], 7.50 in (6,8],
+         * 8.00 exactly at its bound's bucket. */
+        member_table_t t9i;
+        member_table_init(&t9i);
+        member_t *m9i = member_add(&t9i, "127.0.0.1:17120", &a4, 1);
+        member_phi_threshold_effective_history_stats(m9i, &elatest,
+                                                     &emx, &en);
+        CHECK(en == 0 && elatest == 0.0 && emx == 0.0);
+        CHECK(member_phi_threshold_effective_history_buckets(
+                  m9i, eraw) == 0);
+        CHECK(eraw[3] == 0);
+        member_sample_phi_threshold_effective(m9i, 5.5, now + 100);
+        m9i->phi.healthy_max = 5.5;
+        member_sample_phi_threshold_effective(m9i, 5.5, now + 200);
+        m9i->phi.healthy_max = 6.0;
+        member_sample_phi_threshold_effective(m9i, 8.0, now + 300);
+        member_phi_threshold_effective_history_stats(m9i, &elatest,
+                                                     &emx, &en);
+        CHECK(en == 3 && fabs(elatest - 8.0) < 1e-9 &&
+              fabs(emx - 8.0) < 1e-9);
+        member_phi_threshold_effective_history_hist(
+            m9i, ebounds, PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS,
+            ecounts, &esum, &ecount);
+        CHECK(ecount == 3 && fabs(esum - 21.0) < 1e-9);
+        CHECK(ecounts[0] == 0 && ecounts[1] == 0 &&
+              ecounts[2] == 1 && ecounts[3] == 3 &&
+              ecounts[5] == 3);
+        CHECK(member_phi_threshold_effective_history_buckets(
+                  m9i, eraw) == 3);
+        CHECK(eraw[2] == 1 && eraw[3] == 2 && eraw[4] == 0);
+        member_phi_threshold_effective_history_stats(NULL, &elatest,
+                                                     &emx, &en);
+        CHECK(en == 0 && elatest == 0.0 && emx == 0.0);
+        member_phi_threshold_effective_history_hist(
+            NULL, ebounds, PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS,
+            ecounts, &esum, &ecount);
+        CHECK(ecount == 0 && esum == 0.0 && ecounts[5] == 0);
+        CHECK(member_phi_threshold_effective_history_buckets(
+                  NULL, eraw) == 0);
+    }
+
     /* Probe-rate history stats and histogram (0.74.0): the
      * latest and minimum of the sampled rates, and how many
      * samples the ring holds — the minimum, not the maximum,

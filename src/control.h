@@ -357,6 +357,23 @@
  *       PULSE_PHI_MIN_SAMPLES intervals, and at least one
  *       sample taken; a DEAD member keeps its frozen history
  *       until GC.
+ *       Per-member effective-threshold history summary in
+ *       METRICS (1.79.0): after the PHIHIST lines, one
+ *       "PHITHRESHOLDEFFECTIVEHISTORY <id> <latest> <max>
+ *       <samples> [a,b,c,d,e,f]" line per sampled member --
+ *       the bars JSON reports as
+ *       "phi_threshold_effective_history" (1.78.0)
+ *       summarised like PHIHIST, raw buckets on the cluster
+ *       bounds (<=2, (2,4], (4,6], (6,8], (8,10], >10)
+ *       summing to samples, PROMETHEUS as
+ *       pulse_member_phi_threshold_effective_history_latest /
+ *       _max / _samples plus the cumulative
+ *       pulse_member_phi_threshold_effective_history
+ *       histogram. Same gate as the live bar: --phi-adaptive
+ *       and phi mode on, non-self, at least one sample, no
+ *       heartbeat history needed; SUSPECT/DEAD keep the
+ *       frozen summary until GC; absent entirely (HELP/TYPE
+ *       included in PROMETHEUS) when not adapting.
  *       Suspicion age per member (0.58.0): after the PHIHIST lines,
  *       one "SUSPECT <id> <ms>" line per SUSPECT member — how
  *       long the member has been suspected, in ms, the same

@@ -308,6 +308,54 @@ else
     ctl 18333 JSON | sed -n '1p'
 fi
 
+# 3g. Effective-threshold history summary (1.79.0): A1's
+# METRICS summarises C1's sampled bars (latest/max/samples
+# + raw buckets summing to samples) and its PROMETHEUS
+# carries the latest/max/samples gauges plus the cumulative
+# histogram (count == samples, +Inf == count), while B1
+# carries neither -- a non-adaptive node never fabricates
+# the summary.
+if python3 - "$CTL" <<'SUMEOF'
+import re, subprocess, sys
+ctl = sys.argv[1]
+def run(port, cmd):
+    return subprocess.check_output([ctl, f"127.0.0.1:{port}", cmd],
+                                   text=True)
+m = re.search(r"^PHITHRESHOLDEFFECTIVEHISTORY 127\.0\.0\.1:17332 "
+              r"([0-9.]+) ([0-9.]+) (\d+) \[([0-9,]+)\]$",
+              run(18331, "METRICS"), re.M)
+assert m, "no summary line"
+latest, mx, n = float(m.group(1)), float(m.group(2)), int(m.group(3))
+assert latest > 0.5 and mx >= latest and 1 <= n <= 16, m.groups()
+assert sum(int(x) for x in m.group(4).split(",")) == n, m.groups()
+assert "PHITHRESHOLDEFFECTIVEHISTORY" not in run(18333, "METRICS")
+p = run(18331, "PROMETHEUS")
+for suffix in ("latest", "max", "samples"):
+    assert re.search(
+        r"^pulse_member_phi_threshold_effective_history_" + suffix +
+        r'\{member="127\.0\.0\.1:17332"\} [0-9.]+$', p, re.M), suffix
+samples = int(re.search(
+    r'^pulse_member_phi_threshold_effective_history_samples'
+    r'\{member="127\.0\.0\.1:17332"\} (\d+)$', p, re.M).group(1))
+count = int(re.search(
+    r'^pulse_member_phi_threshold_effective_history_count'
+    r'\{member="127\.0\.0\.1:17332"\} (\d+)$', p, re.M).group(1))
+inf = int(re.search(
+    r'^pulse_member_phi_threshold_effective_history_bucket'
+    r'\{member="127\.0\.0\.1:17332",le="\+Inf"\} (\d+)$',
+    p, re.M).group(1))
+assert 1 <= samples <= 16 and count == samples and inf == count
+assert "pulse_member_phi_threshold_effective_history" not in \
+    run(18333, "PROMETHEUS")
+SUMEOF
+then
+    note ok "adaptive METRICS/PROMETHEUS summarise C1's effective-threshold history, plain carries none"
+else
+    note fail "adaptive METRICS/PROMETHEUS summarise C1's effective-threshold history"
+    ctl 18331 METRICS | grep -i phi || true
+    ctl 18331 PROMETHEUS | grep -i phi || true
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

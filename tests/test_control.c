@@ -4405,6 +4405,9 @@ int main(void) {
          * pulse_member_phi and before the pulse_phi
          * histogram. Phi mode off: absent again. */
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
+        /* Effective-threshold history summary (1.79.0):
+         * absent -- HELP/TYPE included -- while not adapting. */
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history") == NULL);
         /* Cluster effective-threshold histogram (1.76.0):
          * always present like pulse_phi, all zeros / count 0
          * while not adapting. */
@@ -4472,9 +4475,35 @@ int main(void) {
             CHECK(ehist != NULL && hhist != NULL && hist != NULL &&
                   hhist > ehist && hist > hhist);
         }
+        /* Effective-threshold history summary (1.79.0): the
+         * seed peer's canned samples [5.50, 7.50] ride as
+         * latest/max/samples gauges plus a cumulative
+         * histogram on the cluster bounds -- cum 0/0/1/2/2/2,
+         * sum 13.00, count 2 -- after pulse_member_phi_history;
+         * unsampled peers and self carry none. */
+        CHECK(strstr(preply, "# TYPE pulse_member_phi_threshold_effective_history_latest gauge\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_latest{member=\"127.0.0.1:17901\"} 7.50\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_max{member=\"127.0.0.1:17901\"} 7.50\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_samples{member=\"127.0.0.1:17901\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_latest{member=\"127.0.0.1:17903\"}") == NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_latest{member=\"127.0.0.1:17902\"}") == NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_latest{member=\"127.0.0.1:17999\"}") == NULL);
+        CHECK(strstr(preply, "# TYPE pulse_member_phi_threshold_effective_history histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_bucket{member=\"127.0.0.1:17901\",le=\"2\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_bucket{member=\"127.0.0.1:17901\",le=\"6\"} 1\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_bucket{member=\"127.0.0.1:17901\",le=\"8\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_bucket{member=\"127.0.0.1:17901\",le=\"+Inf\"} 2\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_sum{member=\"127.0.0.1:17901\"} 13.00\n") != NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history_count{member=\"127.0.0.1:17901\"} 2\n") != NULL);
+        {
+            const char *ph = strstr(preply, "# TYPE pulse_member_phi_history histogram\n");
+            const char *eh = strstr(preply, "# TYPE pulse_member_phi_threshold_effective_history_latest gauge\n");
+            CHECK(ph != NULL && eh != NULL && eh > ph);
+        }
         g_phi_mode = 0;
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
+        CHECK(strstr(preply, "pulse_member_phi_threshold_effective_history") == NULL);
         CHECK(strstr(preply, "pulse_phi_threshold_effective_count 0\n") != NULL);
         CHECK(strstr(preply, "pulse_phi_envelope_headroom_count 0\n") != NULL);
         g_phi_mode = 1;
@@ -4540,6 +4569,9 @@ int main(void) {
      * lines sit after PHI and before CLUSTERPHIHIST.
      * Phi mode off with adaptive still on: absent again. */
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
+    /* Effective-threshold history summary (1.79.0): absent
+     * while not adapting (reply above). */
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHISTORY ") == NULL);
     /* Cluster effective-threshold histogram (1.76.0): always
      * present, all zeros / 0 members while not adapting. */
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
@@ -4584,6 +4616,20 @@ int main(void) {
         CHECK(ehist != NULL && hhist != NULL && cphi != NULL &&
               hhist > ehist && cphi > hhist);
     }
+    /* Effective-threshold history summary (1.79.0): the
+     * seed peer's canned [5.50, 7.50] summarised after
+     * PHIHIST -- latest/max 7.50, 2 samples, raw buckets
+     * [0,0,1,1,0,0] on the cluster bounds; unsampled peers
+     * and self carry no line. */
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHISTORY 127.0.0.1:17901 7.50 7.50 2 [0,0,1,1,0,0]\n") != NULL);
+    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVEHISTORY 127.0.0.1:17903") == NULL);
+    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVEHISTORY 127.0.0.1:17902") == NULL);
+    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVEHISTORY 127.0.0.1:17999") == NULL);
+    {
+        const char *ph = strstr(reply, "\nPHIHIST ");
+        const char *eh = strstr(reply, "\nPHITHRESHOLDEFFECTIVEHISTORY ");
+        CHECK(ph != NULL && eh != NULL && eh > ph);
+    }
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"phi_envelope_headroom\":{\"members\":3,\"hist\":[0,0,0,3,0,0]},\"probe_rate\"") != NULL);
     /* Effective-threshold history in JSON (1.78.0): the
@@ -4599,6 +4645,7 @@ int main(void) {
     g_phi_mode = 0;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHISTORY ") == NULL);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
     CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHIST [0,0,0,0,0,0] 0\n") != NULL);
     g_phi_mode = 1;

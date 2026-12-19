@@ -945,6 +945,43 @@ void member_sample_phi_threshold_effective(member_t *m,
 int member_phi_threshold_effective_history_json(const member_t *m,
                                                 int64_t start_ms,
                                                 char *buf, size_t len);
+/* Latest and maximum of the sampled effective-threshold
+ * history, and how many samples the ring holds (1.79.0) --
+ * the same shape as phi_history_stats: the bar fails upward
+ * (a lifted bar is the interesting extreme), so the maximum
+ * is the highest bar the peer was judged against in the
+ * window and the latest is the most recent probe-cycle
+ * sample, not the live bar recomputed at read time. All
+ * three are 0 / 0 / 0 when no probe cycle has sampled the
+ * peer yet (or for a NULL member). */
+void member_phi_threshold_effective_history_stats(const member_t *m,
+                                                  double *latest,
+                                                  double *max,
+                                                  int *count);
+/* Cumulative bucket counts over the sampled
+ * effective-threshold history (1.79.0): counts[b] is how
+ * many samples are <= bounds[b] (the last entry,
+ * counts[n_bounds], is the +Inf bucket -- every sample),
+ * *sum is the sum of the sampled bars, and *count is how
+ * many samples the ring holds (0 when unsampled). A sample
+ * exactly at a bound lands in that bucket. All outputs are
+ * 0 for a NULL member. */
+void member_phi_threshold_effective_history_hist(const member_t *m,
+                                                 const double *bounds,
+                                                 int n_bounds,
+                                                 int *counts,
+                                                 double *sum,
+                                                 int *count);
+/* Raw per-member effective-threshold-history buckets
+ * (1.79.0): the same sampled window in the cluster
+ * histogram's six buckets (<=2, (2,4], (4,6], (6,8],
+ * (8,10], >10), so sampled bars and current bars read on
+ * one scale; buckets sum to the returned sample count
+ * (<= PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY) and raw[b] is
+ * the difference of successive PROMETHEUS cumulative
+ * counts. 0 and all-zero raw for a NULL/unsampled member. */
+int member_phi_threshold_effective_history_buckets(const member_t *m,
+                                                   int64_t *raw);
 /* Copy the probe-rate history pairs (1.24.0) oldest first into
  * caller arrays of PULSE_PROBE_RATE_HISTORY entries: ages in ms
  * since start_ms and sampled rates. Returns sample count (0 for

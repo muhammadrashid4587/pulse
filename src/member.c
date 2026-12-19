@@ -834,6 +834,74 @@ int member_phi_threshold_effective_history_json(const member_t *m,
     return (int)used;
 }
 
+void member_phi_threshold_effective_history_stats(const member_t *m,
+                                                  double *latest,
+                                                  double *max,
+                                                  int *count) {
+    *latest = 0.0;
+    *max = 0.0;
+    *count = 0;
+    if (!m) return;
+    *count = m->phi_threshold_effective_hist_count;
+    if (m->phi_threshold_effective_hist_count == 0) return;
+    int start = m->phi_threshold_effective_hist_head -
+                m->phi_threshold_effective_hist_count;
+    if (start < 0) start += PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+    for (int k = 0; k < m->phi_threshold_effective_hist_count; k++) {
+        int idx = (start + k) % PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+        double v = m->phi_threshold_effective_hist[idx];
+        if (v > *max) *max = v;
+        *latest = v;
+    }
+}
+
+void member_phi_threshold_effective_history_hist(const member_t *m,
+                                                 const double *bounds,
+                                                 int n_bounds,
+                                                 int *counts,
+                                                 double *sum,
+                                                 int *count) {
+    for (int b = 0; b <= n_bounds; b++) counts[b] = 0;
+    *sum = 0.0;
+    *count = 0;
+    if (!m) return;
+    *count = m->phi_threshold_effective_hist_count;
+    if (m->phi_threshold_effective_hist_count == 0) return;
+    int start = m->phi_threshold_effective_hist_head -
+                m->phi_threshold_effective_hist_count;
+    if (start < 0) start += PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+    for (int k = 0; k < m->phi_threshold_effective_hist_count; k++) {
+        int idx = (start + k) % PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+        double v = m->phi_threshold_effective_hist[idx];
+        *sum += v;
+        for (int b = 0; b < n_bounds; b++) {
+            if (v <= bounds[b]) counts[b]++;
+        }
+    }
+    counts[n_bounds] = m->phi_threshold_effective_hist_count;
+}
+
+int member_phi_threshold_effective_history_buckets(const member_t *m,
+                                                   int64_t *raw) {
+    static const double bounds[] =
+        PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BOUNDS;
+    for (int b = 0; b < PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS; b++)
+        raw[b] = 0;
+    if (!m) return 0;
+    int start = m->phi_threshold_effective_hist_head -
+                m->phi_threshold_effective_hist_count;
+    if (start < 0) start += PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY;
+    for (int k = 0; k < m->phi_threshold_effective_hist_count; k++) {
+        double v = m->phi_threshold_effective_hist[
+            (start + k) % PULSE_PHI_THRESHOLD_EFFECTIVE_HISTORY];
+        int b = 0;
+        while (b < PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS &&
+               v > bounds[b]) b++;
+        raw[b]++;
+    }
+    return m->phi_threshold_effective_hist_count;
+}
+
 int member_probe_rate_history_copy(const member_t *m, int64_t start_ms,
                                    int64_t *ages_ms, double *rates) {
     if (!m) return 0;
