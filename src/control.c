@@ -975,6 +975,23 @@ static void format_snapshot_line(char *line, size_t cap,
                                 i == 0 ? "" : ",",
                                 (long long)hages[i], hrs[i]);
             APPEND_COUNTERS("]");
+            /* Time at margin (1.88.0): how many of the
+             * sampled headrooms above sat at the 2.0
+             * margin, and their share of the window,
+             * live -- the count/share JSON (1.86.0) and
+             * METRICS/PROMETHEUS (1.87.0) carry, trailing
+             * the headroom list in the EVENT order.
+             * Same gate (hn > 0 above); a SUSPECT/DEAD
+             * member keeps its frozen count/share until
+             * GC. Absent -- never a fabricated zero --
+             * when not adapting or unsampled. */
+            int margin_samples, margin_n;
+            double margin_share;
+            member_phi_envelope_headroom_time_at_margin(
+                m, &margin_samples, &margin_n, &margin_share);
+            APPEND_COUNTERS(
+                " phi_envelope_headroom_margin=%d %.4f",
+                margin_samples, margin_share);
         }
     }
 #undef APPEND_COUNTERS
@@ -8318,6 +8335,14 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                     used = strlen(line);
                 }
                 snprintf(line + used, sizeof line - used, "]");
+                used = strlen(line);
+            }
+            if (ev.phi_envelope_headroom_margin_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_envelope_headroom_margin=%lld %.4f",
+                         (long long)ev
+                             .phi_envelope_headroom_margin_samples,
+                         ev.phi_envelope_headroom_margin_share);
                 used = strlen(line);
             }
             if (ev.seed_rejoin_pending >= 0) {

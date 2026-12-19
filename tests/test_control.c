@@ -1299,7 +1299,7 @@ static void test_event_log(void) {
         int64_t pehh_buckets[6] = {2, 0, 0, 0, 0, 0};
         int64_t pehh_list_ms[2] = {3000, 4000};
         double pehh_list_hr[2] = {2.00, 2.00};
-        pulse_event_record_phi_envelope_headroom_hist_list(
+        pulse_event_record_phi_envelope_headroom_margin(
                                        &saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
@@ -1323,7 +1323,7 @@ static void test_event_log(void) {
                                        2, 2.00, 2.00, 2,
                                        pehh_buckets,
                                        pehh_list_ms, pehh_list_hr,
-                                       2, 2);
+                                       2, 2, 1.0, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1378,6 +1378,9 @@ static void test_event_log(void) {
     /* Likewise no headroom-history list (1.85.0). */
     CHECK(ev.phi_envelope_headroom_hist_list_count == -1);
     CHECK(ev.phi_envelope_headroom_hist_list_ms[0] == -1);
+    /* Likewise no time at margin (1.88.0). */
+    CHECK(ev.phi_envelope_headroom_margin_samples == -1);
+    CHECK(ev.phi_envelope_headroom_margin_share == -1);
     CHECK(ev.rtt_ms == -1);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.rtt_max_ms == -1);
@@ -1769,6 +1772,12 @@ static void test_event_log(void) {
           ev.phi_envelope_headroom_hist_list_headroom[0] < 2.01 &&
           ev.phi_envelope_headroom_hist_list_headroom[1] > 1.99 &&
           ev.phi_envelope_headroom_hist_list_headroom[1] < 2.01);
+    /* The time at margin recorded with it comes back
+     * too (1.88.0): both samples at the margin, share
+     * 1.0000, before the pending count. */
+    CHECK(ev.phi_envelope_headroom_margin_samples == 2);
+    CHECK(ev.phi_envelope_headroom_margin_share > 0.9999 &&
+          ev.phi_envelope_headroom_margin_share < 1.0001);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -5220,8 +5229,10 @@ int main(void) {
              * 5.50 then 2.00, latest and min 2.00 over 2
              * samples, buckets [1,0,0,1,0,0]; the
              * headroom list (1.85.0) trails the summary
-             * buckets and closes the line, pairs oldest
-             * first. */
+             * buckets, pairs oldest first; the time at
+             * margin (1.88.0) trails the list and closes
+             * the line: 1 of 2 samples at the margin,
+             * share 0.5000. */
             CHECK(snap_hist &&
                   strstr(snap_hist, ",5.50],[") != NULL &&
                   strstr(snap_hist, ",7.50]]"
@@ -5232,7 +5243,10 @@ int main(void) {
                       != NULL);
             CHECK(snap_hist &&
                   strstr(snap_hist, ",5.50],[") != NULL &&
-                  strstr(snap_hist, ",2.00]]\n") != NULL);
+                  strstr(snap_hist,
+                         ",2.00]]"
+                         " phi_envelope_headroom_margin=1 0.5000\n")
+                      != NULL);
             {
                 int nhhist = 0;
                 const char *hscan = wbuf;
@@ -5254,6 +5268,15 @@ int main(void) {
                     hlscan++;
                 }
                 CHECK(nhlist == 1);
+                int nmargin = 0;
+                const char *mscan = wbuf;
+                while ((mscan = strstr(mscan,
+                           " phi_envelope_headroom_margin="))
+                       != NULL) {
+                    nmargin++;
+                    mscan++;
+                }
+                CHECK(nmargin == 1);
             }
             int nlist = 0;
             const char *scan = wbuf;
@@ -5433,7 +5456,7 @@ int main(void) {
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
         /* Events recorded after the snapshot stream live. */
-        pulse_event_record_phi_envelope_headroom_hist_list(
+        pulse_event_record_phi_envelope_headroom_margin(
             &g_watch_log, PULSE_EVENT_JOINED, "127.0.0.1:17901",
             1, 1700000000, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, NULL, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -5447,7 +5470,7 @@ int main(void) {
             (int64_t[]){1000, 2000}, (double[]){5.50, 7.25},
             2, 2.00, 2.00, 2, (int64_t[]){1, 0, 0, 1, 0, 0},
             (int64_t[]){1000, 2000}, (double[]){5.50, 2.00},
-            2, 1);
+            2, 1, 0.5, 1);
         pulse_event_record(&g_watch_log, PULSE_EVENT_SUSPECTED,
                            "127.0.0.1:17903", 2, 1700000001);
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -5470,6 +5493,7 @@ int main(void) {
                                "[1,0,0,1,0,0]"
                                " phi_envelope_headroom_hist_list="
                                "[[1000,5.50],[2000,2.00]]"
+                               " phi_envelope_headroom_margin=1 0.5000"
                                " seed_rejoin_pending=1\n",
                                3000));
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,

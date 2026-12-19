@@ -1319,7 +1319,14 @@
  *       1.82.0, oldest first) trailing the summary on
  *       SNAPSHOT and frozen after it on EVENT lines
  *       before seed_rejoin_pending, same gate, absent
- *       on pre-1.85.0 persisted lines,
+ *       on pre-1.85.0 persisted lines; 1.88.0 adds
+ *       phi_envelope_headroom_margin=<margin_samples>
+ *       <share> (the time-at-margin count/share JSON
+ *       1.86.0 and METRICS/PROMETHEUS 1.87.0 carry,
+ *       share four decimals) trailing the headroom
+ *       list on SNAPSHOT and frozen after it on EVENT
+ *       lines before seed_rejoin_pending, same gate,
+ *       absent on pre-1.88.0 persisted lines,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated

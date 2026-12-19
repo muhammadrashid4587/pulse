@@ -430,9 +430,9 @@ else
     ctl 18331 PROMETHEUS | grep -i phi || true
 fi
 
-# 3h. Threshold-history summary and list (1.80.0/1.81.0)
-# and headroom-history summary and list (1.84.0/1.85.0)
-# on WATCH: A1's
+# 3h. Threshold-history summary and list (1.80.0/1.81.0),
+# headroom-history summary and list (1.84.0/1.85.0) and
+# time at margin (1.88.0) on WATCH: A1's
 # SNAPSHOT for C1 trails phi_threshold_effective_hist
 # (latest above the 0.3 floor, max >= latest, buckets
 # summing to samples) after the live bar, while B1's
@@ -451,7 +451,8 @@ m = re.search(r"SNAPSHOT 127\.0\.0\.1:17332 .*"
               r"phi_envelope_headroom_hist=([0-9.]+) ([0-9.]+) (\d+) "
               r"phi_envelope_headroom_hist_buckets=\[([0-9,]+)\] "
               r"phi_envelope_headroom_hist_list=\["
-              r"((?:\[\d+,[0-9.]+\],?)+)\]", a)
+              r"((?:\[\d+,[0-9.]+\],?)+)\] "
+              r"phi_envelope_headroom_margin=(\d+) ([0-9.]+)", a)
 assert m, a
 latest, mx, n = float(m.group(2)), float(m.group(3)), int(m.group(4))
 assert latest > 0.5 and mx >= latest and 1 <= n <= 16, m.groups()
@@ -476,15 +477,21 @@ hpairs = [(int(x), float(y)) for x, y in
 assert len(hpairs) == hn, hpairs
 assert [x for x, _ in hpairs] == [x for x, _ in pairs], hpairs
 assert hpairs[-1][1] == hlatest and min(y for _, y in hpairs) == hmin, hpairs
+# Time at margin: exact-margin samples in the list, share
+# of the sampled window.
+msamp, mshare = int(m.group(12)), float(m.group(13))
+assert msamp == sum(1 for _, y in hpairs if y == 2.0), (msamp, hpairs)
+assert abs(mshare - msamp / hn) < 0.0001, (mshare, msamp, hn)
 assert "phi_threshold_effective_hist=" not in b, b
 assert "phi_threshold_effective_hist_list=" not in b, b
 assert "phi_envelope_headroom_hist=" not in b, b
 assert "phi_envelope_headroom_hist_list=" not in b, b
+assert "phi_envelope_headroom_margin=" not in b, b
 WATCHEOF
 then
-    note ok "adaptive SNAPSHOT trails C1's threshold/headroom history summaries and lists, plain carries none"
+    note ok "adaptive SNAPSHOT trails C1's threshold/headroom history summaries, lists and time at margin, plain carries none"
 else
-    note fail "adaptive SNAPSHOT trails C1's threshold/headroom history summaries and lists"
+    note fail "adaptive SNAPSHOT trails C1's threshold/headroom history summaries, lists and time at margin"
     cat "$TMP/watch-a.out"
 fi
 
@@ -515,8 +522,9 @@ fi
 
 # 5c. The persisted SUSPECTED event freezes the
 # threshold-history summary and list (1.80.0/1.81.0)
-# and the headroom-history summary and list
-# (1.84.0/1.85.0) too:
+# the headroom-history summary and list
+# (1.84.0/1.85.0) and the time at margin (1.88.0)
+# too:
 # latest above
 # the 0.3 floor, buckets summing to samples, after the
 # firing threshold -- sampling froze at suspicion, so
@@ -535,6 +543,7 @@ m = re.search(r"phi_threshold_effective=([0-9.]+) "
               r"phi_envelope_headroom_hist_buckets=\[([0-9,]+)\] "
               r"phi_envelope_headroom_hist_list=\["
               r"((?:\[\d+,[0-9.]+\],?)+)\] "
+              r"phi_envelope_headroom_margin=(\d+) ([0-9.]+) "
               r"seed_rejoin_pending=\d+",
               sus[0])
 assert m, sus[0]
@@ -553,11 +562,14 @@ hpairs = [(int(x), float(y)) for x, y in
 assert len(hpairs) == hn, hpairs
 assert [x for x, _ in hpairs] == [x for x, _ in pairs], hpairs
 assert hpairs[-1][1] == hlatest and min(y for _, y in hpairs) == hmin, hpairs
+msamp, mshare = int(m.group(12)), float(m.group(13))
+assert msamp == sum(1 for _, y in hpairs if y == 2.0), (msamp, hpairs)
+assert abs(mshare - msamp / hn) < 0.0001, (mshare, msamp, hn)
 EVEOF
 then
-    note ok "persisted SUSPECTED freezes the threshold/headroom history summaries and lists"
+    note ok "persisted SUSPECTED freezes the threshold/headroom history summaries, lists and time at margin"
 else
-    note fail "persisted SUSPECTED freezes the threshold/headroom history summaries and lists"
+    note fail "persisted SUSPECTED freezes the threshold/headroom history summaries, lists and time at margin"
     grep "SUSPECTED" "$TMP/a1/events" 2>/dev/null | tail -3
 fi
 

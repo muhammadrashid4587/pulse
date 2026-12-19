@@ -223,6 +223,9 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                            *phi_envelope_headroom_hist_list_headroom,
                        int64_t
                            phi_envelope_headroom_hist_list_count,
+                       int64_t
+                           phi_envelope_headroom_margin_samples,
+                       double phi_envelope_headroom_margin_share,
                        int64_t seed_rejoin_pending) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
@@ -394,6 +397,10 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                 ? phi_envelope_headroom_hist_list_headroom[s]
                 : -1;
     }
+    slot->phi_envelope_headroom_margin_samples =
+        phi_envelope_headroom_margin_samples;
+    slot->phi_envelope_headroom_margin_share =
+        phi_envelope_headroom_margin_share;
     slot->seed_rejoin_pending = seed_rejoin_pending;
     slot->probe_rate_hist_list_count =
         (probe_rate_hist_list_ms && probe_rate_hist_list_rate)
@@ -2056,7 +2063,7 @@ uint64_t pulse_event_record_phi_threshold_effective(pulse_event_log_t *log,
                seed_rejoin_next_due_in_ms,
                phi_threshold_effective, -1, -1, -1, NULL,
                NULL, NULL, -1, -1, -1, -1, NULL,
-               NULL, NULL, -1, seed_rejoin_pending);
+               NULL, NULL, -1, -1, -1, seed_rejoin_pending);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
     return seq;
@@ -2170,7 +2177,7 @@ uint64_t pulse_event_record_phi_threshold_effective_hist(pulse_event_log_t *log,
                phi_threshold_effective_hist_samples,
                phi_threshold_effective_hist_buckets,
                NULL, NULL, -1, -1, -1, -1, NULL,
-               NULL, NULL, -1, seed_rejoin_pending);
+               NULL, NULL, -1, -1, -1, seed_rejoin_pending);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
     return seq;
@@ -2289,7 +2296,7 @@ uint64_t pulse_event_record_phi_threshold_effective_hist_list(pulse_event_log_t 
                phi_threshold_effective_hist_list_ms,
                phi_threshold_effective_hist_list_bar,
                phi_threshold_effective_hist_list_count,
-               -1, -1, -1, NULL, NULL, NULL, -1,
+               -1, -1, -1, NULL, NULL, NULL, -1, -1, -1,
                seed_rejoin_pending);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
@@ -2417,7 +2424,7 @@ uint64_t pulse_event_record_phi_envelope_headroom_hist(pulse_event_log_t *log,
                phi_envelope_headroom_hist_min,
                phi_envelope_headroom_hist_samples,
                phi_envelope_headroom_hist_buckets,
-               NULL, NULL, -1, seed_rejoin_pending);
+               NULL, NULL, -1, -1, -1, seed_rejoin_pending);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
     return seq;
@@ -2550,6 +2557,143 @@ uint64_t pulse_event_record_phi_envelope_headroom_hist_list(pulse_event_log_t *l
                phi_envelope_headroom_hist_list_ms,
                phi_envelope_headroom_hist_list_headroom,
                phi_envelope_headroom_hist_list_count,
+               -1, -1, seed_rejoin_pending);
+    pthread_cond_broadcast(&log->cond);
+    pthread_mutex_unlock(&log->lock);
+    return seq;
+}
+
+uint64_t pulse_event_record_phi_envelope_headroom_margin(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples,
+                                     const int64_t *traffic_sent_kinds,
+                                     const int64_t *traffic_recv_kinds,
+                                     const int64_t *phi_hist_list_ms,
+                                     const double *phi_hist_list_phi,
+                                     int64_t phi_hist_list_count,
+                                     int64_t detect_mean_ms,
+                                     int64_t detect_max_ms,
+                                     int64_t detect_samples,
+                                     int64_t suspect_dead_mean_ms,
+                                     int64_t suspect_dead_max_ms,
+                                     int64_t suspect_dead_samples,
+                                     const char *source,
+                                     const meta_kv_t *meta,
+                                     int meta_count,
+                                     int64_t indirect_requested,
+                                     int64_t indirect_answered,
+                                     int64_t indirect_unanswered,
+                                     int64_t indirect_relayless,
+                                     int64_t relay_forwarded,
+                                     int64_t relay_expired,
+                                     int64_t relay_dropped,
+                                     int64_t seed_rejoins,
+                                     const int64_t *probe_rate_hist_list_ms,
+                                     const double *probe_rate_hist_list_rate,
+                                     int64_t probe_rate_hist_list_count,
+                                     int64_t refute_ms,
+                                     int64_t refute_mean_ms,
+                                     int64_t refute_max_ms,
+                                     int64_t refute_samples,
+                                     const int64_t *refute_hist,
+                                     const int64_t *detect_hist,
+                                     const int64_t *suspect_dead_hist,
+                                     const int64_t *phi_hist_buckets,
+                                     const int64_t *probe_rate_hist_buckets,
+                                     int64_t seed_rejoin_failures,
+                                     int64_t seed_rejoin_backoff_ms,
+                                     int64_t seed_last_rejoin_ms,
+                                     int64_t seed_last_rejoin_age_ms,
+                                     int64_t seed_rejoin_next_due_ms,
+                                     int64_t seed_rejoin_next_due_in_ms,
+                                     double phi_threshold_effective,
+                                     double phi_threshold_effective_hist_latest,
+                                     double phi_threshold_effective_hist_max,
+                                     int64_t phi_threshold_effective_hist_samples,
+                                     const int64_t *phi_threshold_effective_hist_buckets,
+                                     const int64_t *phi_threshold_effective_hist_list_ms,
+                                     const double *phi_threshold_effective_hist_list_bar,
+                                     int64_t phi_threshold_effective_hist_list_count,
+                                     double phi_envelope_headroom_hist_latest,
+                                     double phi_envelope_headroom_hist_min,
+                                     int64_t phi_envelope_headroom_hist_samples,
+                                     const int64_t *phi_envelope_headroom_hist_buckets,
+                                     const int64_t *phi_envelope_headroom_hist_list_ms,
+                                     const double *phi_envelope_headroom_hist_list_headroom,
+                                     int64_t phi_envelope_headroom_hist_list_count,
+                                     int64_t phi_envelope_headroom_margin_samples,
+                                     double phi_envelope_headroom_margin_share,
+                                     int64_t seed_rejoin_pending) {
+    pthread_mutex_lock(&log->lock);
+    uint64_t seq = log->next_seq++;
+    log_insert(log, seq, type, id, incarnation, unix_ts, phi,
+               last_seen_ms, probes_sent, probes_answered, probe_rate,
+               suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
+               traffic_sent, traffic_recv, rtt_hist,
+               probe_rate_hist_latest, probe_rate_hist_min,
+               probe_rate_hist_samples, last_gossip_ms, rtt_ms,
+               rtt_max_ms, detect_ms, suspect_dead_ms,
+               detect_mean_ms, detect_max_ms, detect_samples,
+               suspect_dead_mean_ms, suspect_dead_max_ms,
+               suspect_dead_samples,
+               phi_hist_latest, phi_hist_max, phi_hist_samples,
+               traffic_sent_kinds, traffic_recv_kinds,
+               phi_hist_list_ms, phi_hist_list_phi,
+               phi_hist_list_count, source, meta, meta_count,
+               indirect_requested, indirect_answered,
+               indirect_unanswered, indirect_relayless,
+               relay_forwarded, relay_expired, relay_dropped,
+               seed_rejoins, probe_rate_hist_list_ms,
+               probe_rate_hist_list_rate,
+               probe_rate_hist_list_count, refute_ms,
+               refute_mean_ms, refute_max_ms, refute_samples,
+               refute_hist, detect_hist, suspect_dead_hist,
+               phi_hist_buckets, probe_rate_hist_buckets,
+               seed_rejoin_failures, seed_rejoin_backoff_ms,
+               seed_last_rejoin_ms, seed_last_rejoin_age_ms,
+               seed_rejoin_next_due_ms,
+               seed_rejoin_next_due_in_ms,
+               phi_threshold_effective,
+               phi_threshold_effective_hist_latest,
+               phi_threshold_effective_hist_max,
+               phi_threshold_effective_hist_samples,
+               phi_threshold_effective_hist_buckets,
+               phi_threshold_effective_hist_list_ms,
+               phi_threshold_effective_hist_list_bar,
+               phi_threshold_effective_hist_list_count,
+               phi_envelope_headroom_hist_latest,
+               phi_envelope_headroom_hist_min,
+               phi_envelope_headroom_hist_samples,
+               phi_envelope_headroom_hist_buckets,
+               phi_envelope_headroom_hist_list_ms,
+               phi_envelope_headroom_hist_list_headroom,
+               phi_envelope_headroom_hist_list_count,
+               phi_envelope_headroom_margin_samples,
+               phi_envelope_headroom_margin_share,
                seed_rejoin_pending);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
@@ -2973,6 +3117,11 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
                             .phi_envelope_headroom_hist_list_headroom[s]);
             fputc(']', f);
         }
+        if (held[i].phi_envelope_headroom_margin_samples >= 0)
+            fprintf(f, " phi_envelope_headroom_margin=%lld %.4f",
+                    (long long)held[i]
+                        .phi_envelope_headroom_margin_samples,
+                    held[i].phi_envelope_headroom_margin_share);
         if (held[i].seed_rejoin_pending >= 0)
             fprintf(f, " seed_rejoin_pending=%lld",
                     (long long)held[i].seed_rejoin_pending);
@@ -4156,6 +4305,28 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                 phi_envelope_headroom_hist_list_count = n;
             }
         }
+        /* An event recorded while --phi-adaptive was on
+         * for a sampled member carries a trailing time
+         * at margin (1.88.0) -- after
+         * phi_envelope_headroom_hist_list, before
+         * seed_rejoin_pending. Parsed independently like
+         * the other trailing fields, so a line without
+         * it -- written before 1.88.0, a non-adaptive
+         * node, unsampled, or self -- loads with it -1. */
+        int64_t phi_envelope_headroom_margin_samples = -1;
+        double phi_envelope_headroom_margin_share = -1;
+        const char *pehm_at2 =
+            strstr(line, " phi_envelope_headroom_margin=");
+        if (pehm_at2) {
+            long long ms;
+            double share;
+            if (sscanf(pehm_at2 + 30, "%lld %lf", &ms,
+                       &share) == 2) {
+                phi_envelope_headroom_margin_samples =
+                    (int64_t)ms;
+                phi_envelope_headroom_margin_share = share;
+            }
+        }
         int64_t seed_rejoin_pending = -1;
         const char *srp_at2 =
             strstr(line, " seed_rejoin_pending=");
@@ -4240,6 +4411,8 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                            ? phi_envelope_headroom_hist_list_headroom
                            : NULL,
                        phi_envelope_headroom_hist_list_count,
+                       phi_envelope_headroom_margin_samples,
+                       phi_envelope_headroom_margin_share,
                        seed_rejoin_pending);
             log->next_seq = seq + 1;
             loaded++;
