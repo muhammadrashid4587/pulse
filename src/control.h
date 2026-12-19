@@ -11,9 +11,10 @@
  * separate TCP port, one command per connection, plain text in and out
  * (netcat-friendly). Every ERR reply trails
  * " seed_rejoin_pending=N" (1.66.0, the ERR gap line since
- * 1.65.0): seeds with a re-JOIN retry pending, read fresh at
+ * 1.65.0) and so do the OK LEAVE/META/RELOAD replies
+ * (1.67.0): seeds with a re-JOIN retry pending, read fresh at
  * reply time, same gate as STATUS, always present, 0 a real
- * nothing-pending reading; the existing ERR text keeps its
+ * nothing-pending reading; the existing reply text keeps its
  * position as the line's prefix. Commands:
  *
  *   MEMBERS
@@ -40,7 +41,8 @@
  *       reports as seed: the flag outranks the file.
  *   META <key=value>
  *       Set one annotation on this node itself (at most 8): OK
- *       <key=value>. The change is gossiped to the cluster with the
+ *       <key=value> seed_rejoin_pending=N (pending count
+ *       1.67.0, read fresh). The change is gossiped to the cluster with the
  *       next digest and persisted to the data dir, so it survives a
  *       restart. Bad syntax: ERR invalid meta <arg>; a ninth distinct
  *       key: ERR meta full (max 8); missing argument:
@@ -49,7 +51,8 @@
  *       Re-read --peer-file and merge it into the seed list — the
  *       same reload SIGHUP triggers, for an operator who cannot send
  *       the node a signal: OK peers=N added=A dropped=D kept=K
- *       bad=B. peers is how many peers the file lists; added/dropped/
+ *       bad=B seed_rejoin_pending=P (pending count 1.67.0,
+ *       read fresh). peers is how many peers the file lists; added/dropped/
  *       kept are the merge outcome (a still-ALIVE peer removed from
  *       the file is kept, never dropped on the strength of a file
  *       edit alone); bad is how many lines were skipped as malformed.
@@ -63,7 +66,9 @@
  *       seeds with a re-JOIN retry pending, GC'd included, 0 a
  *       real nothing-pending reading.
  *   LEAVE <member-id>
- *       Force-remove a member from the table: OK <id>. The removal is
+ *       Force-remove a member from the table: OK <id>
+ *       seed_rejoin_pending=N (pending count 1.67.0, read
+ *       fresh). The removal is
  *       recorded as a tombstone and gossiped as DEAD, so peers mark the
  *       member DEAD and GC it on their own retention timer; a live
  *       member refutes by bumping its incarnation and comes back.

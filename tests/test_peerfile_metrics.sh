@@ -199,7 +199,10 @@ BEFORE="$(metrics_field 18711 last_reload)"
 sleep 2
 RELOAD_REPLY="$(ctl 18711 RELOAD)"
 AFTER="$(metrics_field 18711 last_reload)"
-if [ "$RELOAD_REPLY" = "OK peers=2 added=0 dropped=0 kept=1 bad=0" ] \
+# The OK reply trails seed_rejoin_pending=<n> (1.67.0); node 3 is
+# in the file but not started yet, so the count itself is 1 here --
+# assert the trailer's shape, the exact count is unit-covered.
+if printf '%s' "$RELOAD_REPLY" | grep -Eq '^OK peers=2 added=0 dropped=0 kept=1 bad=0 seed_rejoin_pending=[0-9]+$' \
    && all_digits "$BEFORE" && all_digits "$AFTER" \
    && [ "$AFTER" -gt "$BEFORE" ]; then
     note ok "RELOAD refreshes the state and advances last_reload ($BEFORE -> $AFTER)"

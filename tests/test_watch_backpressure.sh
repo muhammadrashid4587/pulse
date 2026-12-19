@@ -276,7 +276,7 @@ if wait_status "alive=1 suspect=0 dead=1 total=2" 10; then
 else
     note fail "node 2 killed again (DEAD)"
 fi
-if [ "$(ctl 18891 LEAVE 127.0.0.1:17892)" = "OK 127.0.0.1:17892" ]; then
+if [ "$(ctl 18891 LEAVE 127.0.0.1:17892)" = "OK 127.0.0.1:17892 seed_rejoin_pending=0" ]; then
     note ok "LEAVE drops node 2 (DROPPED)"
 else
     note fail "LEAVE drops node 2 (DROPPED)"

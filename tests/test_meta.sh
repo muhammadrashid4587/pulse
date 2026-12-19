@@ -125,7 +125,7 @@ else
 fi
 
 # 3. META at runtime: node 2 gains an annotation, node 1 sees it.
-if [ "$(ctl 18502 META version=1.2.3)" = "OK version=1.2.3" ]; then
+if [ "$(ctl 18502 META version=1.2.3)" = "OK version=1.2.3 seed_rejoin_pending=0" ]; then
     note ok "META sets an annotation at runtime"
 else
     note fail "META sets an annotation at runtime"
@@ -149,7 +149,7 @@ fi
 # The cap is 8: node 2 has 1, so 7 more fit and the 9th is refused.
 cap_ok=1
 for k in k1 k2 k3 k4 k5 k6 k7; do
-    [ "$(ctl 18502 META "$k=v")" = "OK $k=v" ] || cap_ok=0
+    [ "$(ctl 18502 META "$k=v")" = "OK $k=v seed_rejoin_pending=0" ] || cap_ok=0
 done
 if [ "$cap_ok" -eq 1 ]; then
     note ok "META fills annotations up to the 8 cap"

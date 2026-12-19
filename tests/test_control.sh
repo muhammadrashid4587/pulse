@@ -193,7 +193,7 @@ fi
 # 3. LEAVE the second node on the first: OK, and it is gone from the
 # listing immediately (checked right away — the live node refutes and
 # comes back within a gossip round or two, which is correct).
-if [ "$(ctl 18401 LEAVE 127.0.0.1:17402)" = "OK 127.0.0.1:17402" ]; then
+if [ "$(ctl 18401 LEAVE 127.0.0.1:17402)" = "OK 127.0.0.1:17402 seed_rejoin_pending=0" ]; then
     note ok "LEAVE returns OK for a known member"
 else
     note fail "LEAVE returns OK for a known member"
@@ -288,7 +288,7 @@ else
     note fail "JSON after the kill lists the dead member with measured latencies"
     echo "--- ctl output:"; echo "$json"
 fi
-if [ "$(ctl 18401 LEAVE 127.0.0.1:17402)" = "OK 127.0.0.1:17402" ]; then
+if [ "$(ctl 18401 LEAVE 127.0.0.1:17402)" = "OK 127.0.0.1:17402 seed_rejoin_pending=0" ]; then
     note ok "LEAVE returns OK for the dead member"
 else
     note fail "LEAVE returns OK for the dead member"

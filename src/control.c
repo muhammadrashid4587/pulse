@@ -352,6 +352,30 @@ static void send_err(int fd, const control_hooks_t *hooks,
     send_all(fd, line);
 }
 
+/* Pending seed retries on the OK LEAVE/META/RELOAD replies
+ * (1.67.0): every ERR reply got the count in 1.66.0 and the
+ * OK paused/resumed/watching lines in 1.62.0/1.65.0, but a
+ * successful LEAVE, META or RELOAD -- the replies an operator
+ * driving the cluster mid-incident actually reads -- still
+ * said nothing about seed health. send_ok mirrors send_err:
+ * the existing OK text keeps its position as the line's
+ * prefix and the fresh count trails it:
+ * "OK <...> seed_rejoin_pending=<n>". */
+static void send_ok(int fd, const control_hooks_t *hooks,
+                    const char *fmt, ...) {
+    char line[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line - 40, fmt, ap);
+    va_end(ap);
+    if (n < 0) n = 0;
+    if (n > (int)sizeof line - 41) n = (int)sizeof line - 41;
+    snprintf(line + n, sizeof line - (size_t)n,
+             " seed_rejoin_pending=%d\n",
+             control_seed_rejoin_pending(hooks));
+    send_all(fd, line);
+}
+
 /* Read one line (up to \n, or EOF). Returns the length, 0 on EOF with
  * nothing read, -1 on error. The line is NUL-terminated without the
  * trailing newline. */
@@ -5998,9 +6022,7 @@ static void handle_leave(int fd, const control_hooks_t *hooks,
     }
     int r = hooks->force_leave(hooks->ctx, arg);
     if (r == 1) {
-        char line[128];
-        snprintf(line, sizeof line, "OK %s\n", arg);
-        send_all(fd, line);
+        send_ok(fd, hooks, "OK %s", arg);
     } else if (r == -1) {
         send_err(fd, hooks, "ERR cannot leave self");
     } else {
@@ -6026,9 +6048,7 @@ static void handle_meta(int fd, const control_hooks_t *hooks,
     }
     int r = hooks->set_meta(hooks->ctx, key, value);
     if (r == 0) {
-        char line[128];
-        snprintf(line, sizeof line, "OK %s=%s\n", key, value);
-        send_all(fd, line);
+        send_ok(fd, hooks, "OK %s=%s", key, value);
     } else if (r == -2) {
         send_err(fd, hooks, "ERR meta full (max %d)", PULSE_MAX_META);
     } else {
@@ -6047,16 +6067,14 @@ static void handle_reload(int fd, const control_hooks_t *hooks) {
     }
     pulse_reload_result_t r;
     hooks->reload_peer_file(hooks->ctx, &r);
-    char line[768];
     if (!r.have_file) {
         send_err(fd, hooks, "ERR no peer file");
     } else if (!r.read_ok) {
         send_err(fd, hooks, "ERR %s", r.error);
     } else {
-        snprintf(line, sizeof line,
-                 "OK peers=%d added=%d dropped=%d kept=%d bad=%d\n",
-                 r.peers, r.added, r.dropped, r.kept, r.bad);
-        send_all(fd, line);
+        send_ok(fd, hooks,
+                "OK peers=%d added=%d dropped=%d kept=%d bad=%d",
+                r.peers, r.added, r.dropped, r.kept, r.bad);
     }
 }
 

@@ -98,7 +98,7 @@ cat > "$TMP/peers" <<'EOF'
 127.0.0.1:17802
 EOF
 reply="$(ctl 18801 RELOAD)"
-if [ "$reply" = "OK peers=2 added=0 dropped=0 kept=1 bad=0" ] \
+if [ "$reply" = "OK peers=2 added=0 dropped=0 kept=1 bad=0 seed_rejoin_pending=0" ] \
    && wait_for "$TMP/n1.log" "PEERFILE KEEP 127.0.0.1:17803 (still ALIVE)" 5; then
     note ok "RELOAD keeps a live peer removed from the file (KEEP)"
 else
@@ -122,7 +122,7 @@ if ! wait_for "$TMP/n1.log" "SUSPECT 127.0.0.1:17803" 10; then
     echo "--- n1.log"; tail -10 "$TMP/n1.log"
 else
     reply="$(ctl 18801 RELOAD)"
-    if [ "$reply" = "OK peers=2 added=0 dropped=1 kept=0 bad=0" ] \
+    if [ "$reply" = "OK peers=2 added=0 dropped=1 kept=0 bad=0 seed_rejoin_pending=0" ] \
        && wait_for "$TMP/n1.log" "PEERFILE DROP 127.0.0.1:17803" 5 \
        && wait_for "$TMP/n1.log" "STATUS alive=2" 10; then
         note ok "RELOAD drops an unreachable peer at once (DROP, alive=2)"
@@ -153,7 +153,7 @@ cat > "$TMP/peers" <<'EOF'
 EOF
 (cd "$TMP/n4" && exec "$BIN" --port 17804 --peer-file "$TMP/peers" --control-port 18804 --dead-retention 30 > "$TMP/n4.log" 2>&1 & echo $! > "$TMP/n4.pid")
 reply="$(ctl 18801 RELOAD)"
-if [ "$reply" = "OK peers=3 added=1 dropped=0 kept=0 bad=0" ] \
+if [ "$reply" = "OK peers=3 added=1 dropped=0 kept=0 bad=0 seed_rejoin_pending=0" ] \
    && wait_for "$TMP/n1.log" "PEERFILE ADD 127.0.0.1:17804" 5 \
    && wait_for "$TMP/n1.log" "STATUS alive=3" 10 \
    && wait_for "$TMP/n4.log" "STATUS alive=3" 10; then
@@ -168,7 +168,7 @@ fi
 # 5. RELOAD with an unchanged file is a clean no-op; then a bad line
 # in the file is logged and skipped, cluster undisturbed.
 reply="$(ctl 18801 RELOAD)"
-if [ "$reply" = "OK peers=3 added=0 dropped=0 kept=0 bad=0" ]; then
+if [ "$reply" = "OK peers=3 added=0 dropped=0 kept=0 bad=0 seed_rejoin_pending=0" ]; then
     note ok "RELOAD with an unchanged file is a clean no-op"
 else
     note fail "RELOAD with an unchanged file is a clean no-op"
@@ -176,7 +176,7 @@ else
 fi
 printf 'garbage-line\n' >> "$TMP/peers"
 reply="$(ctl 18801 RELOAD)"
-if [ "$reply" = "OK peers=3 added=0 dropped=0 kept=0 bad=1" ] \
+if [ "$reply" = "OK peers=3 added=0 dropped=0 kept=0 bad=1 seed_rejoin_pending=0" ] \
    && wait_for "$TMP/n1.log" "skipping bad peer 'garbage-line'" 5 \
    && wait_for "$TMP/n1.log" "STATUS alive=3" 5; then
     note ok "bad line on RELOAD is logged and skipped, cluster undisturbed"

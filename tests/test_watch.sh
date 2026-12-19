@@ -165,7 +165,7 @@ else
 fi
 
 # 5. LEAVE over the control plane drops it at once: DROPPED.
-if [ "$(ctl 18821 LEAVE 127.0.0.1:17823)" = "OK 127.0.0.1:17823" ] \
+if [ "$(ctl 18821 LEAVE 127.0.0.1:17823)" = "OK 127.0.0.1:17823 seed_rejoin_pending=0" ] \
    && wait_for "$TMP/watch1.out" '^EVENT [0-9]+ DROPPED 127\.0\.0\.1:17823 [0-9]+ [0-9]+( probe_rate_hist_list=\[\[[^ ]+\]\])?( source=[a-z-]+)?( meta=[A-Za-z0-9._=,-]+)?( indirect_requested=[0-9]+ indirect_answered=[0-9]+ indirect_unanswered=[0-9]+ indirect_relayless=[0-9]+)?( relay_forwarded=[0-9]+ relay_expired=[0-9]+ relay_dropped=[0-9]+)?( seed_rejoins=[0-9]+( seed_rejoin_failures=[0-9]+)?( seed_rejoin_backoff_ms=[0-9]+)?( seed_last_rejoin_ms=[0-9]+)?( seed_last_rejoin_age_ms=[0-9]+)?( seed_rejoin_next_due_ms=[0-9]+)?)?$' 10; then
     note ok "WATCH streams DROPPED on LEAVE"
 else

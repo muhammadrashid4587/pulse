@@ -707,9 +707,24 @@ static void metrics_hook(void *ctx, pulse_metrics_t *out) {
     }
 }
 
+/* LEAVE outcome for the fake hooks: 0 = unknown member (the
+ * default every refusal check uses), 1 = removed. */
+static int g_leave_mode = 0;
+
 static int force_leave_hook(void *ctx, const char *id) {
     (void)ctx;
     (void)id;
+    return g_leave_mode;
+}
+
+/* META success hook, installed only for the OK-reply check
+ * (1.67.0); the default NULL hook keeps the not-supported
+ * refusal checks honest. */
+static int set_meta_hook(void *ctx, const char *key,
+                         const char *value) {
+    (void)ctx;
+    (void)key;
+    (void)value;
     return 0;
 }
 
@@ -2125,7 +2140,8 @@ int main(void) {
      * LEAVE/META, a single-line reply). */
     g_reload_mode = 0;
     CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
-    CHECK(strcmp(reply, "OK peers=3 added=1 dropped=0 kept=0 bad=0\n") == 0);
+    CHECK(strcmp(reply, "OK peers=3 added=1 dropped=0 kept=0 bad=0"
+                 " seed_rejoin_pending=0\n") == 0);
 
     /* RELOAD with no --peer-file. */
     g_reload_mode = 1;
@@ -2190,6 +2206,28 @@ int main(void) {
     CHECK(send_cmd(18991, "WATCH PAUSE\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply,
                  "ERR usage: WATCH PAUSE <session>"
+                 " seed_rejoin_pending=1\n") == 0);
+
+    /* Pending seed retries on the OK LEAVE/META/RELOAD replies
+     * (1.67.0): the same canned seed mid-retry, so each success
+     * line trails seed_rejoin_pending=1 read fresh, existing OK
+     * text keeping its position as the prefix. The =0 RELOAD
+     * form is checked above; healthy =0 LEAVE/META forms ride
+     * the integration suites. */
+    g_leave_mode = 1;
+    CHECK(send_cmd(18991, "LEAVE 127.0.0.1:17942\n", reply,
+                   sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "OK 127.0.0.1:17942 seed_rejoin_pending=1\n") == 0);
+    g_leave_mode = 0;
+    g_hooks.set_meta = set_meta_hook;
+    CHECK(send_cmd(18991, "META k=v\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply, "OK k=v seed_rejoin_pending=1\n") == 0);
+    g_hooks.set_meta = NULL;
+    g_reload_mode = 0;
+    CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "OK peers=3 added=1 dropped=0 kept=0 bad=0"
                  " seed_rejoin_pending=1\n") == 0);
     g_metrics_mode = 0;
 
