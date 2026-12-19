@@ -409,7 +409,8 @@ static void peer_set_known_version(const char *id, uint64_t version) {
 static void record_event_phi_suspect(pulse_event_type_t type,
                                      const char *id,
                                      uint32_t incarnation, double phi,
-                                     int64_t suspect_ms) {
+                                     int64_t suspect_ms,
+                                     double phi_threshold_fired) {
     int64_t ts = (int64_t)time(NULL);
     /* Last-contact age in the event log (0.61.0): the ms since
      * this node last heard from the member, measured now — at
@@ -711,6 +712,18 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * before the record call below; 0 is a real
      * nothing-pending reading. */
     int64_t seed_rejoin_pending = -1;
+    /* Effective phi threshold at record time (1.73.0):
+     * the adaptive bar JSON reports per member (1.1.0),
+     * frozen on every event for a member still in the
+     * table while --phi-adaptive is on (which requires
+     * --phi-accrual) -- the floor for a peer with no
+     * heartbeat history yet, envelope plus margin above
+     * it once learned. Self, a member already gone from
+     * the table, and a non-adaptive node have none: -1,
+     * never a fabricated zero. Read off the member under
+     * g_lock below, before a suspicion's envelope reset
+     * can lower it back to the floor. */
+    double phi_threshold_effective = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -878,6 +891,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     event_meta[i] = m->meta[i];
             }
             last_seen_age = member_last_seen_age_ms(m, now);
+            if (g_cfg.phi_adaptive)
+                phi_threshold_effective =
+                    phi_adaptive_threshold(g_cfg.phi_threshold,
+                                           m->phi.healthy_max);
             if (m->probes_sent > 0) {
                 probes_sent = m->probes_sent;
                 probes_answered = m->probes_answered;
@@ -1101,11 +1118,20 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         }
         pthread_mutex_unlock(&g_lock);
     }
+    /* A locally raised phi suspicion (1.73.0) freezes the
+     * threshold that actually fired it, passed in by the
+     * probe cycle: marking SUSPECT reset the healthy
+     * envelope, so the member read above would report
+     * only the floor and hide the adapted bar the phi
+     * crossed. Other events keep the bar in force at
+     * record time (the floor after a reset). */
+    if (phi_threshold_fired >= 0)
+        phi_threshold_effective = phi_threshold_fired;
     pthread_mutex_lock(&g_lock);
     seed_rejoin_pending =
         metrics_seed_rejoin_pending_count(&g_metrics);
     pthread_mutex_unlock(&g_lock);
-    uint64_t seq = pulse_event_record_seed_rejoin_next_due_in_ms(
+    uint64_t seq = pulse_event_record_phi_threshold_effective(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1135,7 +1161,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         seed_rejoin_failures, seed_rejoin_backoff_ms,
         seed_last_rejoin_ms, seed_last_rejoin_age_ms,
         seed_rejoin_next_due_ms, seed_rejoin_next_due_in_ms,
-        seed_rejoin_pending);
+        phi_threshold_effective, seed_rejoin_pending);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1421,6 +1447,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (seed_rejoin_next_due_in_ms >= 0)
             fprintf(f, " seed_rejoin_next_due_in_ms=%lld",
                     (long long)seed_rejoin_next_due_in_ms);
+        if (phi_threshold_effective >= 0)
+            fprintf(f, " phi_threshold_effective=%.2f",
+                    phi_threshold_effective);
         if (seed_rejoin_pending >= 0)
             fprintf(f, " seed_rejoin_pending=%lld",
                     (long long)seed_rejoin_pending);
@@ -1432,7 +1461,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
 
 static void record_event_phi(pulse_event_type_t type, const char *id,
                              uint32_t incarnation, double phi) {
-    record_event_phi_suspect(type, id, incarnation, phi, -1);
+    record_event_phi_suspect(type, id, incarnation, phi, -1, -1);
 }
 
 /* A peer coming back ALIVE (0.70.0): the REVIVED event carries how
@@ -1444,7 +1473,7 @@ static void record_event_phi(pulse_event_type_t type, const char *id,
 static void record_event_revived(const char *id, uint32_t incarnation,
                                  int64_t suspect_ms) {
     record_event_phi_suspect(PULSE_EVENT_REVIVED, id, incarnation, -1,
-                             suspect_ms);
+                             suspect_ms, -1);
 }
 
 static void record_event(pulse_event_type_t type, const char *id,
@@ -3432,12 +3461,21 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
          * carries -1, and a gossip-learned suspicion records its
          * event on the gossip path with no phi either, since this
          * node never measured it. */
-        record_event_phi(PULSE_EVENT_SUSPECTED, suspect_ids[idx],
-                         changed_inc[i],
-                         suspect_threshold[idx] > 0 &&
-                             suspect_phi[idx] >= suspect_threshold[idx]
-                             ? suspect_phi[idx]
-                             : -1);
+        record_event_phi_suspect(
+            PULSE_EVENT_SUSPECTED, suspect_ids[idx],
+            changed_inc[i],
+            suspect_threshold[idx] > 0 &&
+                    suspect_phi[idx] >= suspect_threshold[idx]
+                ? suspect_phi[idx]
+                : -1,
+            -1,
+            /* Freeze the firing bar (1.73.0) only when
+             * adapting: in plain phi mode suspect_threshold
+             * is the flat floor, which JSON reports as null
+             * effective, so the event carries none either.
+             * A no-history suspicion still freezes the
+             * floor -- the bar in force, like JSON. */
+            g_cfg.phi_adaptive ? suspect_threshold[idx] : -1);
     }
     for (int i = 0; i < n_dead; i++) {
         log_line("DEAD %s", newly_dead[i]);

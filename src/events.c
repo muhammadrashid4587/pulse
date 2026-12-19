@@ -200,6 +200,7 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
                        int64_t seed_last_rejoin_age_ms,
                        int64_t seed_rejoin_next_due_ms,
                        int64_t seed_rejoin_next_due_in_ms,
+                       double phi_threshold_effective,
                        int64_t seed_rejoin_pending) {
     pulse_event_t *slot = &log->events[log->head];
     slot->seq = seq;
@@ -316,6 +317,7 @@ static void log_insert(pulse_event_log_t *log, uint64_t seq,
     slot->seed_rejoin_next_due_ms = seed_rejoin_next_due_ms;
     slot->seed_rejoin_next_due_in_ms =
         seed_rejoin_next_due_in_ms;
+    slot->phi_threshold_effective = phi_threshold_effective;
     slot->seed_rejoin_pending = seed_rejoin_pending;
     slot->probe_rate_hist_list_count =
         (probe_rate_hist_list_ms && probe_rate_hist_list_rate)
@@ -1874,6 +1876,79 @@ uint64_t pulse_event_record_seed_rejoin_next_due_in_ms(pulse_event_log_t *log,
                                      int64_t seed_rejoin_next_due_ms,
                                      int64_t seed_rejoin_next_due_in_ms,
                                      int64_t seed_rejoin_pending) {
+    return pulse_event_record_phi_threshold_effective(
+        log, type, id, incarnation, unix_ts, phi, last_seen_ms, probes_sent, probes_answered, probe_rate, suspect_ms, rtt_mean_ms, flaps_10m, flap_count, traffic_sent, traffic_recv, rtt_hist, probe_rate_hist_latest, probe_rate_hist_min, probe_rate_hist_samples, last_gossip_ms, rtt_ms, rtt_max_ms, detect_ms, suspect_dead_ms, phi_hist_latest, phi_hist_max, phi_hist_samples, traffic_sent_kinds, traffic_recv_kinds, phi_hist_list_ms, phi_hist_list_phi, phi_hist_list_count, detect_mean_ms, detect_max_ms, detect_samples, suspect_dead_mean_ms, suspect_dead_max_ms, suspect_dead_samples, source, meta, meta_count, indirect_requested, indirect_answered, indirect_unanswered, indirect_relayless, relay_forwarded, relay_expired, relay_dropped, seed_rejoins, probe_rate_hist_list_ms, probe_rate_hist_list_rate, probe_rate_hist_list_count, refute_ms, refute_mean_ms, refute_max_ms, refute_samples, refute_hist, detect_hist, suspect_dead_hist, phi_hist_buckets, probe_rate_hist_buckets, seed_rejoin_failures, seed_rejoin_backoff_ms, seed_last_rejoin_ms, seed_last_rejoin_age_ms, seed_rejoin_next_due_ms, seed_rejoin_next_due_in_ms, -1, seed_rejoin_pending);
+}
+
+uint64_t pulse_event_record_phi_threshold_effective(pulse_event_log_t *log,
+                                     pulse_event_type_t type,
+                                     const char *id,
+                                     uint32_t incarnation,
+                                     int64_t unix_ts, double phi,
+                                     int64_t last_seen_ms,
+                                     int64_t probes_sent,
+                                     int64_t probes_answered,
+                                     double probe_rate,
+                                     int64_t suspect_ms,
+                                     int64_t rtt_mean_ms,
+                                     int64_t flaps_10m,
+                                     int64_t flap_count,
+                                     int64_t traffic_sent,
+                                     int64_t traffic_recv,
+                                     const int64_t *rtt_hist,
+                                     double probe_rate_hist_latest,
+                                     double probe_rate_hist_min,
+                                     int64_t probe_rate_hist_samples,
+                                     int64_t last_gossip_ms,
+                                     int64_t rtt_ms,
+                                     int64_t rtt_max_ms,
+                                     int64_t detect_ms,
+                                     int64_t suspect_dead_ms,
+                                     double phi_hist_latest,
+                                     double phi_hist_max,
+                                     int64_t phi_hist_samples,
+                                     const int64_t *traffic_sent_kinds,
+                                     const int64_t *traffic_recv_kinds,
+                                     const int64_t *phi_hist_list_ms,
+                                     const double *phi_hist_list_phi,
+                                     int64_t phi_hist_list_count,
+                                     int64_t detect_mean_ms,
+                                     int64_t detect_max_ms,
+                                     int64_t detect_samples,
+                                     int64_t suspect_dead_mean_ms,
+                                     int64_t suspect_dead_max_ms,
+                                     int64_t suspect_dead_samples,
+                                     const char *source,
+                                     const meta_kv_t *meta,
+                                     int meta_count,
+                                     int64_t indirect_requested,
+                                     int64_t indirect_answered,
+                                     int64_t indirect_unanswered,
+                                     int64_t indirect_relayless,
+                                     int64_t relay_forwarded,
+                                     int64_t relay_expired,
+                                     int64_t relay_dropped,
+                                     int64_t seed_rejoins,
+                                     const int64_t *probe_rate_hist_list_ms,
+                                     const double *probe_rate_hist_list_rate,
+                                     int64_t probe_rate_hist_list_count,
+                                     int64_t refute_ms,
+                                     int64_t refute_mean_ms,
+                                     int64_t refute_max_ms,
+                                     int64_t refute_samples,
+                                     const int64_t *refute_hist,
+                                     const int64_t *detect_hist,
+                                     const int64_t *suspect_dead_hist,
+                                     const int64_t *phi_hist_buckets,
+                                     const int64_t *probe_rate_hist_buckets,
+                                     int64_t seed_rejoin_failures,
+                                     int64_t seed_rejoin_backoff_ms,
+                                     int64_t seed_last_rejoin_ms,
+                                     int64_t seed_last_rejoin_age_ms,
+                                     int64_t seed_rejoin_next_due_ms,
+                                     int64_t seed_rejoin_next_due_in_ms,
+                                     double phi_threshold_effective,
+                                     int64_t seed_rejoin_pending) {
     pthread_mutex_lock(&log->lock);
     uint64_t seq = log->next_seq++;
     log_insert(log, seq, type, id, incarnation, unix_ts, phi,
@@ -1902,7 +1977,8 @@ uint64_t pulse_event_record_seed_rejoin_next_due_in_ms(pulse_event_log_t *log,
                seed_rejoin_failures, seed_rejoin_backoff_ms,
                seed_last_rejoin_ms, seed_last_rejoin_age_ms,
                seed_rejoin_next_due_ms,
-               seed_rejoin_next_due_in_ms, seed_rejoin_pending);
+               seed_rejoin_next_due_in_ms,
+               phi_threshold_effective, seed_rejoin_pending);
     pthread_cond_broadcast(&log->cond);
     pthread_mutex_unlock(&log->lock);
     return seq;
@@ -2258,6 +2334,9 @@ int pulse_event_log_save(pulse_event_log_t *log, const char *path) {
         if (held[i].seed_rejoin_next_due_in_ms >= 0)
             fprintf(f, " seed_rejoin_next_due_in_ms=%lld",
                     (long long)held[i].seed_rejoin_next_due_in_ms);
+        if (held[i].phi_threshold_effective >= 0)
+            fprintf(f, " phi_threshold_effective=%.2f",
+                    held[i].phi_threshold_effective);
         if (held[i].seed_rejoin_pending >= 0)
             fprintf(f, " seed_rejoin_pending=%lld",
                     (long long)held[i].seed_rejoin_pending);
@@ -2987,6 +3066,17 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
              * so it rides even when no per-seed field does)
              * — so the meta value stops before it as
              * well. */
+            /* The effective phi threshold (1.73.0) rides
+             * after the meta too -- after the seed fields
+             * when present, directly after the meta when
+             * they are not -- so the meta value stops
+             * before it as well. */
+            const char *pte_at =
+                strstr(meta_at + 6,
+                       " phi_threshold_effective=");
+            if (pte_at &&
+                (size_t)(pte_at - (meta_at + 6)) < vlen)
+                vlen = (size_t)(pte_at - (meta_at + 6));
             const char *srp_at =
                 strstr(meta_at + 6, " seed_rejoin_pending=");
             if (srp_at &&
@@ -3190,6 +3280,22 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
          * independently like the other trailing fields, so
          * a line without it — written before 1.71.0 —
          * loads with it -1. */
+        /* An event recorded while --phi-adaptive was on
+         * carries a trailing effective phi threshold
+         * (1.73.0) -- after seed_rejoin_next_due_in_ms
+         * when it is present, before seed_rejoin_pending.
+         * Parsed independently like the other trailing
+         * fields, so a line without it -- written before
+         * 1.73.0, a non-adaptive node, or self -- loads
+         * with it -1. */
+        double phi_threshold_effective = -1;
+        const char *pte_at2 =
+            strstr(line, " phi_threshold_effective=");
+        if (pte_at2) {
+            double v;
+            if (sscanf(pte_at2 + 25, "%lf", &v) == 1)
+                phi_threshold_effective = v;
+        }
         int64_t seed_rejoin_pending = -1;
         const char *srp_at2 =
             strstr(line, " seed_rejoin_pending=");
@@ -3247,6 +3353,7 @@ int pulse_event_log_load(pulse_event_log_t *log, const char *path) {
                        seed_last_rejoin_age_ms,
                        seed_rejoin_next_due_ms,
                        seed_rejoin_next_due_in_ms,
+                       phi_threshold_effective,
                        seed_rejoin_pending);
             log->next_seq = seq + 1;
             loaded++;

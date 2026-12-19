@@ -163,6 +163,27 @@ else
     grep 'SUSPECT 127.0.0.1:17332' "$TMP/a1.log" | head -3
 fi
 
+# 3b. WATCH parity (1.73.0): A1's SNAPSHOT for C1 trails the
+# live effective threshold (above the 0.3 floor, like JSON),
+# while B1's SNAPSHOT for C2 carries none -- a non-adaptive
+# node never fabricates the field. timeout bounds each
+# stream; the snapshot arrives before END.
+timeout 2 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18331" WATCH > "$TMP/watch-a.out" 2>&1
+timeout 2 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18333" WATCH > "$TMP/watch-b.out" 2>&1
+EFF_W="$(sed -n 's/.*SNAPSHOT 127\.0\.0\.1:17332 .*phi_threshold_effective=\([0-9.]*\).*/\1/p' "$TMP/watch-a.out" | head -1)"
+if [ -n "$EFF_W" ] && python3 -c "import sys; sys.exit(0 if float('$EFF_W') > 0.5 else 1)"; then
+    note ok "adaptive SNAPSHOT trails C1's effective threshold ($EFF_W)"
+else
+    note fail "adaptive SNAPSHOT trails C1's effective threshold (got '$EFF_W')"
+    cat "$TMP/watch-a.out"
+fi
+if grep -q "phi_threshold_effective" "$TMP/watch-b.out"; then
+    note fail "plain SNAPSHOT carries no effective threshold"
+    cat "$TMP/watch-b.out"
+else
+    note ok "plain SNAPSHOT carries no effective threshold"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at
@@ -174,6 +195,18 @@ if wait_for "$TMP/a1.log" "SUSPECT 127.0.0.1:17332 phi=" 10 \
 else
     note fail "adaptive node still detects a real death (SUSPECT with phi, then DEAD)"
     echo "--- a1.log"; tail -10 "$TMP/a1.log"
+fi
+
+# 5b. The persisted SUSPECTED event freezes the threshold
+# that fired it (1.73.0): phi_threshold_effective on the
+# event line in <data-dir>/events, above the 0.3 floor --
+# not the floor the envelope reset left behind.
+EFF_E="$(sed -n 's/.*SUSPECTED 127\.0\.0\.1:17332 .*phi_threshold_effective=\([0-9.]*\).*/\1/p' "$TMP/a1/events" 2>/dev/null | head -1)"
+if [ -n "$EFF_E" ] && python3 -c "import sys; sys.exit(0 if float('$EFF_E') > 0.5 else 1)"; then
+    note ok "persisted SUSPECTED freezes the firing threshold ($EFF_E)"
+else
+    note fail "persisted SUSPECTED freezes the firing threshold (got '$EFF_E')"
+    grep "SUSPECTED" "$TMP/a1/events" 2>/dev/null | tail -3
 fi
 
 echo "test_phi_adaptive: $PASS passed, $FAIL failed"

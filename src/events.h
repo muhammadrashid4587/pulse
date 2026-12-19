@@ -782,6 +782,29 @@ typedef struct {
      * seed_rejoin_pending, and the persisted log carries
      * the same trailing field. */
     int64_t seed_rejoin_next_due_in_ms;
+    /* Effective phi threshold at record time (1.73.0): the
+     * bar this member was actually judged against when
+     * --phi-adaptive was on -- the configured floor, or
+     * its healthy phi envelope plus the 2.0 margin,
+     * whichever was higher, the same value JSON reports
+     * per member as "phi_threshold_effective" (1.1.0) and
+     * SNAPSHOT now carries live -- frozen at the event
+     * instead of recomputed at replay time, so a replayed
+     * SUSPECTED shows the threshold its phi crossed (the
+     * envelope resets on suspicion, so a later read would
+     * show only the floor) and a JOINED/REVIVED shows the
+     * bar in force then. A peer with no heartbeat history
+     * yet carries the floor, like JSON. -1 when the node
+     * was not adapting, for self, for a member already
+     * gone from the table, for an event recorded through
+     * an older entry point, or on a persisted line written
+     * before 1.73.0: an absent value, never a fabricated
+     * zero. A WATCH consumer reads it as trailing
+     * " phi_threshold_effective=<value>" on the EVENT
+     * line, after seed_rejoin_next_due_in_ms when present
+     * and before seed_rejoin_pending, and the persisted
+     * log carries the same trailing field. */
+    double phi_threshold_effective;
     /* Pending seed-retry count at record time (1.71.0): how
      * many seeds had a re-JOIN retry pending cluster-wide
      * when the event was recorded -- the same count
@@ -2438,6 +2461,81 @@ uint64_t pulse_event_record_seed_rejoin_next_due_in_ms(pulse_event_log_t *log,
                                   int64_t seed_rejoin_next_due_ms,
                                   int64_t seed_rejoin_next_due_in_ms,
                                   int64_t seed_rejoin_pending);
+
+/* Same plus the effective phi threshold (1.73.0), the
+ * adaptive bar the member was judged against at record
+ * time, or -1 when not adapting / self / gone; the
+ * pending count (1.71.0) still rides last. */
+uint64_t pulse_event_record_phi_threshold_effective(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins,
+                                  const int64_t *probe_rate_hist_list_ms,
+                                  const double *probe_rate_hist_list_rate,
+                                  int64_t probe_rate_hist_list_count,
+                                  int64_t refute_ms,
+                                  int64_t refute_mean_ms,
+                                  int64_t refute_max_ms,
+                                  int64_t refute_samples,
+                                  const int64_t *refute_hist,
+                                  const int64_t *detect_hist,
+                                  const int64_t *suspect_dead_hist,
+                                  const int64_t *phi_hist_buckets,
+                                  const int64_t *probe_rate_hist_buckets,
+                                  int64_t seed_rejoin_failures,
+                                  int64_t seed_rejoin_backoff_ms,
+                                  int64_t seed_last_rejoin_ms,
+                                  int64_t seed_last_rejoin_age_ms,
+                                  int64_t seed_rejoin_next_due_ms,
+                                  int64_t seed_rejoin_next_due_in_ms,
+                                  double phi_threshold_effective,
+                                  int64_t seed_rejoin_pending);
+
 
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per

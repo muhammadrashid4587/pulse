@@ -872,6 +872,23 @@ static void format_snapshot_line(char *line, size_t cap,
                     (long long)until);
         }
     }
+    /* Effective phi threshold (1.73.0): the adaptive bar
+     * this member is judged against, live -- the same
+     * value and gate JSON reports per member (1.1.0):
+     * --phi-adaptive and phi mode on, non-self (self
+     * returned above); a peer with no heartbeat history
+     * yet carries the configured floor, not an absent
+     * field, since the floor is the threshold that would
+     * fire. Trailing the line, after the seed fields,
+     * matching the EVENT order before seed_rejoin_pending
+     * (which SNAPSHOT does not carry). Absent -- never a
+     * fabricated zero -- when not adapting. */
+    if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+        hooks->phi_enabled && hooks->phi_enabled(hooks->ctx))
+        APPEND_COUNTERS(" phi_threshold_effective=%.2f",
+                        phi_adaptive_threshold(
+                            phi_threshold_or_default(hooks),
+                            m->phi.healthy_max));
 #undef APPEND_COUNTERS
     snprintf(line + used, cap - used, "\n");
 }
@@ -7381,6 +7398,12 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          " seed_rejoin_next_due_in_ms=%lld",
                          (long long)
                              ev.seed_rejoin_next_due_in_ms);
+                used = strlen(line);
+            }
+            if (ev.phi_threshold_effective >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_threshold_effective=%.2f",
+                         ev.phi_threshold_effective);
                 used = strlen(line);
             }
             if (ev.seed_rejoin_pending >= 0) {

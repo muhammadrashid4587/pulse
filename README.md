@@ -56,6 +56,25 @@ building block, not a production service mesh.
   (`LEAVE <id>`), or watching membership events as they happen
   (`WATCH`). See "Control plane" below. Query it with the bundled
   `pulse-ctl` client or plain netcat.
+- Effective phi threshold on WATCH (1.73.0): the adaptive
+  bar a member is judged against rode only per member in
+  `JSON` (1.1.0), so a watcher saw a SUSPECTED event's phi
+  with no threshold it crossed — and by replay time the
+  envelope reset had lowered the live bar back to the
+  floor. It now trails `WATCH` `SNAPSHOT` lines live as
+  `phi_threshold_effective=<value>` (after the seed
+  fields) and freezes on `EVENT` lines and the persisted
+  events file (after `seed_rejoin_next_due_in_ms`, before
+  `seed_rejoin_pending`), same gate as `JSON`:
+  `--phi-adaptive` only, non-self, the configured floor
+  for a peer with no heartbeat history yet, absent (never
+  a fabricated zero) when not adapting or on pre-1.73.0
+  persisted lines. A locally raised SUSPECTED freezes the
+  threshold that actually fired it; other events freeze
+  the bar in force at record time. Covered by unit tests
+  in `tests/test_control.c` (snapshot/event/persisted
+  round-trip) and integration in
+  `tests/test_phi_adaptive.sh`.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -8692,3 +8711,4 @@ Done in 0.50.0.
 - ~~Pending seed-retry count on the WATCH snapshot END line: the count rode METRICS/JSON/PROMETHEUS (1.59.0), trails STATUS (1.60.0), rides the JSON header (1.61.0), trails the WATCH header at connect time (1.62.0), the idle heartbeat read fresh (1.63.0), the GAP line read fresh (1.64.0), the ERR gap / OK paused/resumed lines read fresh (1.65.0), every ERR reply read fresh (1.66.0), the OK LEAVE/META/RELOAD replies read fresh (1.67.0) and the MEMBERS/PEERS END lines read fresh (1.68.0), but the WATCH snapshot still closed with a bare END, so a consumer keying off the snapshot terminator rather than retaining the header got no seed-health reading at the bracket's close; the snapshot now ends `END seed_rejoin_pending=<n>` read fresh at the close (differing from the header only if a retry started or healed mid-snapshot, END keeping its position as the prefix, same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always present); covered by unit tests in `tests/test_control.c` (canned 1 and canned 0 snapshot END lines, other streams' END needles widened) and integration in `tests/test_watch.sh` (healthy 0), other watch shell END waits widened to the trailer shape; 1.69.0.~~ Done in 1.69.0.
 - ~~Pending seed-retry count on the STATUS/METRICS/JSON/PROMETHEUS END lines: the MEMBERS/PEERS END lines carried it read fresh (1.68.0) and the WATCH snapshot END line read fresh (1.69.0), but the four one-shot summary replies still closed with a bare END, so a consumer keying off their terminator got no seed-health reading at the reply's close; all four now end `END seed_rejoin_pending=<n>` read fresh (END keeping its position as the prefix, same pending gate, GC'd seeds included, healed/never-re-joined not counting, 0 always present); covered by unit tests in `tests/test_control.c` (canned 1 on all four END lines, canned 0 where each reply is exercised) and integration in `tests/test_control.sh`, `tests/test_meta.sh` and `tests/test_prometheus.sh` (healthy 0); 1.70.0.~~ Done in 1.70.0.
 - ~~Seed-rejoin next-due-in countdown on WATCH EVENT lines: the countdown rode the per-seed maps (1.57.0), the JSON member object and live SNAPSHOT lines (1.58.0), and the pending count froze on EVENT lines (1.71.0), but an EVENT for a down seed carried only the next-due deadline (1.54.0), so a replay consumer subtracted the event time from it to learn how soon the retry was due at the transition; an EVENT whose member seed had a retry pending now trails `seed_rejoin_next_due_in_ms=<n>` after `seed_rejoin_next_due_ms` and before `seed_rejoin_pending`, frozen at record time (due minus wall-clock now, clamped to 0 past the deadline), persisted events file included, pending-only matching SNAPSHOT (healed seed absent, never a due-now 0, self/non-seed/never-re-joined absent, pre-1.72.0 lines load -1); covered by unit tests in `tests/test_control.c` (7000 ms save/load round-trip, 5000 ms live EVENT) and integration in `tests/test_seed_rejoin_event_log.sh` (pending EVENT + persisted carry it, healed SNAPSHOT/self do not), anchored EVENT regexes widened; 1.72.0.~~ Done in 1.72.0.
+- ~~Effective phi threshold on WATCH EVENT/SNAPSHOT: `phi_threshold_effective` rode only per member in JSON (1.1.0), so a watcher saw a SUSPECTED phi with no bar it crossed and a replay read the floor the envelope reset left behind; it now trails SNAPSHOT live and freezes on EVENT lines and the persisted events file (after seed_rejoin_next_due_in_ms, before seed_rejoin_pending), --phi-adaptive only, non-self, floor before any envelope is learned, absent when not adapting or on pre-1.73.0 lines, a locally raised SUSPECTED freezing the firing threshold; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.73.0.~~ Done in 1.73.0.

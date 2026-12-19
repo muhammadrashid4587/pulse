@@ -1136,8 +1136,16 @@
  *       deadline) right after seed_rejoin_next_due_ms
  *       on SNAPSHOT only, and only while a retry is
  *       pending -- a recovered seed carries no countdown
- *       rather than a due-now 0, and EVENT lines do not
- *       freeze it yet,
+ *       rather than a due-now 0 (frozen on EVENT lines
+ *       since 1.72.0); 1.73.0 adds
+ *       phi_threshold_effective (the adaptive bar the
+ *       member is judged against, --phi-adaptive only,
+ *       the floor before any envelope is learned) trailing
+ *       the SNAPSHOT line after the seed fields, and the
+ *       same field frozen on EVENT lines before
+ *       seed_rejoin_pending -- a locally raised SUSPECTED
+ *       freezes the threshold that fired it, not the
+ *       floor the envelope reset leaves behind,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated

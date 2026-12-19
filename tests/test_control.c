@@ -747,6 +747,16 @@ static double phi_threshold_hook(void *ctx) {
     return 5.5;
 }
 
+/* Adaptive phi (1.73.0 WATCH checks): off by default, so JSON
+ * reports a null effective threshold; the WATCH stream test
+ * turns it on so SNAPSHOT lines carry the live bar. */
+static int g_phi_adaptive = 0;
+
+static int phi_adaptive_hook(void *ctx) {
+    (void)ctx;
+    return g_phi_adaptive;
+}
+
 static void reload_hook(void *ctx, pulse_reload_result_t *out) {
     (void)ctx;
     memset(out, 0, sizeof *out);
@@ -1259,7 +1269,7 @@ static void test_event_log(void) {
          * (0.90 on the bound), 0.92/0.94 in (0.9,0.95], 0.96 in
          * (0.95,1]. */
         int64_t rate_buckets[6] = {0, 0, 3, 2, 1, 0};
-        pulse_event_record_seed_rejoin_next_due_in_ms(
+        pulse_event_record_phi_threshold_effective(
                                        &saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
@@ -1276,7 +1286,8 @@ static void test_event_log(void) {
                                        det_hist, sd_hist, phi_buckets,
                                        rate_buckets, 3, 20000,
                                        1700000200000LL, 113000,
-                                       1700000220000LL, 7000, 2);
+                                       1700000220000LL, 7000,
+                                       10.10, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1315,6 +1326,10 @@ static void test_event_log(void) {
      * with no last-gossip age: a line without the field carries
      * none, never a fabricated zero. */
     CHECK(ev.last_gossip_ms == -1);
+    /* Recorded through the plain entry point, like a
+     * pre-1.73.0 line: no effective threshold, never a
+     * fabricated zero. */
+    CHECK(ev.phi_threshold_effective == -1);
     CHECK(ev.rtt_ms == -1);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.rtt_max_ms == -1);
@@ -1655,6 +1670,14 @@ static void test_event_log(void) {
      * distinct from the per-seed count 7 and streak 3,
      * so the cluster count is really the cluster count. */
     CHECK(ev.seed_rejoin_pending == 2);
+    /* The effective phi threshold recorded with the
+     * completion comes back with it (1.73.0): 10.10, the
+     * 8.10 healthy-envelope peak plus the 2.0 margin,
+     * distinct from the phi summary's 7.42/8.10, so the
+     * bar is really the bar; the meta ahead of it still
+     * parsed whole (checked above). */
+    CHECK(ev.phi_threshold_effective > 10.09 &&
+          ev.phi_threshold_effective < 10.11);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -2126,6 +2149,7 @@ int main(void) {
     g_hooks.set_meta = NULL;
     g_hooks.phi_enabled = phi_enabled_hook;
     g_hooks.phi_threshold = phi_threshold_hook;
+    g_hooks.phi_adaptive = phi_adaptive_hook;
     g_hooks.peer_source = peer_source_hook;
     g_hooks.slow_rtt_threshold_ms = 0;
     g_hooks.quiet_threshold_ms = 0;
@@ -4564,6 +4588,13 @@ int main(void) {
      * the canned seed peer (heartbeat history, phi capped) carries
      * phi= and the peer-file peer (no history) does not. */
     g_phi_mode = 1;
+    /* Adaptive on for this stream (1.73.0): every non-self
+     * SNAPSHOT line trails its live effective threshold --
+     * the 5.50 floor, since no canned peer learned an
+     * envelope above it (the peer-file peer has no history
+     * at all and still carries the floor, like JSON) --
+     * and self carries none. */
+    g_phi_adaptive = 1;
     g_metrics_mode = 2;
     g_hooks.watch_next = watch_next_hook;
     g_hooks.watch_latest_seq = watch_latest_seq_hook;
@@ -4734,7 +4765,9 @@ int main(void) {
                       strncmp(close - 5, ",0.80", 5) == 0);
             }
             CHECK(strstr(wbuf, ",0.20]] indirect_requested=0") != NULL);
-            CHECK(strstr(wbuf, ",0.00]] meta=role=api\n") != NULL);
+            CHECK(strstr(wbuf, ",0.00]] meta=role=api"
+                               " phi_threshold_effective=5.50\n")
+                  != NULL);
         }
         CHECK(strstr(wbuf, " meta=role=worker,zone=us-east-1"
                            " indirect_requested=6 indirect_answered=2"
@@ -4754,8 +4787,20 @@ int main(void) {
          * pending retry's countdown clamps to exactly 0
          * -- due now, not absent. */
         CHECK(strstr(wbuf, " seed_rejoin_next_due_ms=1700000120000"
-                           " seed_rejoin_next_due_in_ms=0\n")
+                           " seed_rejoin_next_due_in_ms=0"
+                           " phi_threshold_effective=5.50\n")
                != NULL);
+        {
+            int neff = 0;
+            const char *scan = wbuf;
+            while ((scan = strstr(scan,
+                       " phi_threshold_effective=")) != NULL) {
+                neff++;
+                scan++;
+            }
+            /* Seed, peer-file and DEAD peers; not self. */
+            CHECK(neff == 3);
+        }
         CHECK(strstr(wbuf, "SNAPSHOT 127.0.0.1:17903 2 ALIVE ") != NULL);
         /* No phi history, so no phi= despite phi mode on; its
          * window rate is the canned low 0.20. */
@@ -4768,7 +4813,9 @@ int main(void) {
         CHECK(strstr(wbuf, " indirect_requested=0 indirect_answered=0"
                            " indirect_unanswered=0 indirect_relayless=3"
                            " relay_forwarded=0 relay_expired=0"
-                           " relay_dropped=5\n") != NULL);
+                           " relay_dropped=5"
+                           " phi_threshold_effective=5.50\n")
+               != NULL);
         /* The peer-file peer exchanged no datagram, so exactly
          * one member (the seed peer) carries traffic fields. */
         CHECK(strstr(wbuf, "traffic_sent_kinds=[40,30,2,1,25,22]")
@@ -4853,7 +4900,9 @@ int main(void) {
                 scan++;
             }
             CHECK(nmeta == 2);
-            CHECK(strstr(wbuf, " meta=role=api\n") != NULL);
+            CHECK(strstr(wbuf, " meta=role=api"
+                               " phi_threshold_effective=5.50\n")
+                  != NULL);
         }
         /* Per-member seed fields in JSON (1.55.0, countdown
          * 1.58.0): mode 2's canned re-joined seed (17901)
@@ -4898,7 +4947,7 @@ int main(void) {
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
         /* Events recorded after the snapshot stream live. */
-        pulse_event_record_seed_rejoin_next_due_in_ms(
+        pulse_event_record_phi_threshold_effective(
             &g_watch_log, PULSE_EVENT_JOINED, "127.0.0.1:17901",
             1, 1700000000, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, NULL, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -4906,7 +4955,8 @@ int main(void) {
             -1, -1, -1, NULL, NULL, 0, -1, -1, -1, -1, -1,
             -1, -1, 3, NULL, NULL, -1, -1, -1, -1, -1, NULL,
             NULL, NULL, NULL, NULL, 2, 15000,
-            1700000300000LL, 40000, 1700000315000LL, 5000, 1);
+            1700000300000LL, 40000, 1700000315000LL, 5000,
+            7.25, 1);
         pulse_event_record(&g_watch_log, PULSE_EVENT_SUSPECTED,
                            "127.0.0.1:17903", 2, 1700000001);
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -4918,6 +4968,7 @@ int main(void) {
                                " seed_last_rejoin_age_ms=40000"
                                " seed_rejoin_next_due_ms=1700000315000"
                                " seed_rejoin_next_due_in_ms=5000"
+                               " phi_threshold_effective=7.25"
                                " seed_rejoin_pending=1\n",
                                3000));
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -4925,6 +4976,7 @@ int main(void) {
                                3000));
         close(wfd);
         g_phi_mode = 0;
+        g_phi_adaptive = 0;
         g_metrics_mode = 0;
     }
 
