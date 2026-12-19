@@ -931,6 +931,35 @@ static void format_snapshot_line(char *line, size_t cap,
                                 (long long)ages[i], bars[i]);
             APPEND_COUNTERS("]");
         }
+        /* Envelope-headroom history summary (1.84.0):
+         * how much spare the bar above was judged
+         * with, live -- latest/min/samples of the
+         * sampled headrooms plus their raw buckets,
+         * the summary METRICS/PROMETHEUS carry
+         * (1.83.0), trailing the threshold-history
+         * list in the EVENT order. Same gate plus at
+         * least one sample; a SUSPECT/DEAD member
+         * keeps its frozen summary until GC. Absent
+         * -- never a fabricated zero -- when not
+         * adapting or unsampled. */
+        double hlatest, hmin;
+        int hn;
+        member_phi_envelope_headroom_history_stats(
+            m, &hlatest, &hmin, &hn);
+        if (hn > 0) {
+            int64_t hraw
+                [PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+            member_phi_envelope_headroom_history_buckets(
+                m, hraw);
+            APPEND_COUNTERS(
+                " phi_envelope_headroom_hist=%.2f %.2f %d"
+                " phi_envelope_headroom_hist_buckets="
+                "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                hlatest, hmin, hn,
+                (long long)hraw[0], (long long)hraw[1],
+                (long long)hraw[2], (long long)hraw[3],
+                (long long)hraw[4], (long long)hraw[5]);
+        }
     }
 #undef APPEND_COUNTERS
     snprintf(line + used, cap - used, "\n");
@@ -8119,6 +8148,29 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                     used = strlen(line);
                 }
                 snprintf(line + used, sizeof line - used, "]");
+                used = strlen(line);
+            }
+            if (ev.phi_envelope_headroom_hist_samples >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_envelope_headroom_hist=%.2f %.2f %lld"
+                         " phi_envelope_headroom_hist_buckets="
+                         "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                         ev.phi_envelope_headroom_hist_latest,
+                         ev.phi_envelope_headroom_hist_min,
+                         (long long)
+                             ev.phi_envelope_headroom_hist_samples,
+                         (long long)
+                             ev.phi_envelope_headroom_hist_buckets[0],
+                         (long long)
+                             ev.phi_envelope_headroom_hist_buckets[1],
+                         (long long)
+                             ev.phi_envelope_headroom_hist_buckets[2],
+                         (long long)
+                             ev.phi_envelope_headroom_hist_buckets[3],
+                         (long long)
+                             ev.phi_envelope_headroom_hist_buckets[4],
+                         (long long)
+                             ev.phi_envelope_headroom_hist_buckets[5]);
                 used = strlen(line);
             }
             if (ev.seed_rejoin_pending >= 0) {

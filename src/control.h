@@ -1281,7 +1281,18 @@
  *       oldest first) trailing the summary on SNAPSHOT
  *       and frozen after it on EVENT lines before
  *       seed_rejoin_pending, same gate, absent on
- *       pre-1.81.0 persisted lines,
+ *       pre-1.81.0 persisted lines; 1.84.0 adds
+ *       phi_envelope_headroom_hist=<latest> <min>
+ *       <samples> plus phi_envelope_headroom_hist_buckets
+ *       (the sampled-headroom summary METRICS/PROMETHEUS
+ *       carry, 1.83.0, raw cluster-headroom-bound buckets
+ *       summing to samples, minimum not maximum --
+ *       headroom fails downward) trailing the
+ *       threshold-history list on SNAPSHOT and frozen
+ *       after it on EVENT lines before
+ *       seed_rejoin_pending, --phi-adaptive only and
+ *       sampled-only, absent when not adapting/unsampled
+ *       or on pre-1.84.0 persisted lines,
  *       in EVENT-log
  *       order, each group only
  *       when it has something to report, never a fabricated

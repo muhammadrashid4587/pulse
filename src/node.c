@@ -759,6 +759,26 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         phi_threshold_effective_hist_list_ms[s] = -1;
         phi_threshold_effective_hist_list_bar[s] = -1;
     }
+    /* Envelope-headroom history summary at record time
+     * (1.84.0): latest/min/samples of the member's
+     * sampled envelope headrooms and their raw buckets,
+     * the summary METRICS/PROMETHEUS report (1.83.0),
+     * frozen on every event for a sampled member while
+     * --phi-adaptive is on, so a replayed SUSPECTED
+     * shows how much spare the peer was judged with.
+     * Self, a member already gone, unsampled, and a
+     * non-adaptive node have none: -1 in every field,
+     * never a fabricated zero. Read off the member under
+     * g_lock below; sampling stops while SUSPECT/DEAD,
+     * so the ring still holds the pre-suspicion spare. */
+    double phi_envelope_headroom_hist_latest = -1;
+    double phi_envelope_headroom_hist_min = -1;
+    int64_t phi_envelope_headroom_hist_samples = -1;
+    int64_t phi_envelope_headroom_hist_buckets
+        [PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+    for (int b = 0;
+         b < PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS; b++)
+        phi_envelope_headroom_hist_buckets[b] = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -945,6 +965,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                             m, g_start_ms,
                             phi_threshold_effective_hist_list_ms,
                             phi_threshold_effective_hist_list_bar);
+                }
+                double hlatest, hmin;
+                int hn;
+                member_phi_envelope_headroom_history_stats(
+                    m, &hlatest, &hmin, &hn);
+                if (hn > 0) {
+                    phi_envelope_headroom_hist_latest = hlatest;
+                    phi_envelope_headroom_hist_min = hmin;
+                    phi_envelope_headroom_hist_samples = hn;
+                    member_phi_envelope_headroom_history_buckets(
+                        m, phi_envelope_headroom_hist_buckets);
                 }
             }
             if (m->probes_sent > 0) {
@@ -1183,7 +1214,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     seed_rejoin_pending =
         metrics_seed_rejoin_pending_count(&g_metrics);
     pthread_mutex_unlock(&g_lock);
-    uint64_t seq = pulse_event_record_phi_threshold_effective_hist_list(
+    uint64_t seq = pulse_event_record_phi_envelope_headroom_hist(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1224,6 +1255,11 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         phi_threshold_effective_hist_list_count >= 0
             ? phi_threshold_effective_hist_list_bar : NULL,
         phi_threshold_effective_hist_list_count,
+        phi_envelope_headroom_hist_latest,
+        phi_envelope_headroom_hist_min,
+        phi_envelope_headroom_hist_samples,
+        phi_envelope_headroom_hist_samples >= 0
+            ? phi_envelope_headroom_hist_buckets : NULL,
         seed_rejoin_pending);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
@@ -1542,6 +1578,25 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                         phi_threshold_effective_hist_list_bar[s]);
             fputc(']', f);
         }
+        if (phi_envelope_headroom_hist_samples >= 0)
+            fprintf(f, " phi_envelope_headroom_hist=%.2f %.2f %lld"
+                       " phi_envelope_headroom_hist_buckets="
+                       "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                    phi_envelope_headroom_hist_latest,
+                    phi_envelope_headroom_hist_min,
+                    (long long)phi_envelope_headroom_hist_samples,
+                    (long long)
+                        phi_envelope_headroom_hist_buckets[0],
+                    (long long)
+                        phi_envelope_headroom_hist_buckets[1],
+                    (long long)
+                        phi_envelope_headroom_hist_buckets[2],
+                    (long long)
+                        phi_envelope_headroom_hist_buckets[3],
+                    (long long)
+                        phi_envelope_headroom_hist_buckets[4],
+                    (long long)
+                        phi_envelope_headroom_hist_buckets[5]);
         if (seed_rejoin_pending >= 0)
             fprintf(f, " seed_rejoin_pending=%lld",
                     (long long)seed_rejoin_pending);
