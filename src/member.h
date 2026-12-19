@@ -1051,6 +1051,37 @@ int member_phi_threshold_effective_history_copy(const member_t *m,
                                                 int64_t start_ms,
                                                 int64_t *ages_ms,
                                                 double *bars);
+/* Latest and minimum of the sampled envelope-headroom
+ * history, and how many samples the ring holds (1.83.0) --
+ * the threshold-history shape with minimum instead of
+ * maximum: headroom fails downward, so the minimum is the
+ * tightest spare the peer was judged with in the window
+ * (exactly the 2.0 margin once envelope-driven) and the
+ * latest is the most recent probe-cycle sample. All three
+ * are 0 / 0 / 0 when unsampled (or for a NULL member). */
+void member_phi_envelope_headroom_history_stats(const member_t *m,
+                                                double *latest,
+                                                double *min,
+                                                int *count);
+/* Cumulative bucket counts over the sampled
+ * envelope-headroom history (1.83.0): counts[b] is how
+ * many samples are <= bounds[b] (last entry +Inf, every
+ * sample), *sum the sampled headrooms, *count the ring
+ * size. Bound-exact samples land in that bucket. All
+ * outputs 0 for a NULL member. */
+void member_phi_envelope_headroom_history_hist(const member_t *m,
+                                               const double *bounds,
+                                               int n_bounds,
+                                               int *counts,
+                                               double *sum,
+                                               int *count);
+/* Raw per-member envelope-headroom-history buckets
+ * (1.83.0): the sampled window in the cluster headroom
+ * histogram's six buckets (<=2, (2,3], (3,4], (4,6],
+ * (6,8], >8), summing to the returned sample count.
+ * 0 and all-zero raw for a NULL/unsampled member. */
+int member_phi_envelope_headroom_history_buckets(const member_t *m,
+                                                 int64_t *raw);
 /* Copy the probe-rate history pairs (1.24.0) oldest first into
  * caller arrays of PULSE_PROBE_RATE_HISTORY entries: ages in ms
  * since start_ms and sampled rates. Returns sample count (0 for

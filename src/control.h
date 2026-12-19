@@ -374,6 +374,24 @@
  *       heartbeat history needed; SUSPECT/DEAD keep the
  *       frozen summary until GC; absent entirely (HELP/TYPE
  *       included in PROMETHEUS) when not adapting.
+ *       Per-member envelope-headroom history summary in
+ *       METRICS (1.83.0): after the
+ *       PHITHRESHOLDEFFECTIVEHISTORY lines, one
+ *       "PHIENVELOPEHEADROOMHISTORY <id> <latest> <min>
+ *       <samples> [a,b,c,d,e,f]" line per sampled member --
+ *       the headrooms JSON reports as
+ *       "phi_envelope_headroom_history" (1.82.0) summarised
+ *       like the bar history but with minimum (headroom
+ *       fails downward), raw buckets on the cluster
+ *       headroom bounds (<=2, (2,3], (3,4], (4,6], (6,8],
+ *       >8) summing to samples, PROMETHEUS as
+ *       pulse_member_phi_envelope_headroom_history_latest /
+ *       _min / _samples plus the cumulative
+ *       pulse_member_phi_envelope_headroom_history
+ *       histogram. Same gate: --phi-adaptive and phi mode
+ *       on, non-self, at least one sample; SUSPECT/DEAD
+ *       frozen until GC; absent entirely (HELP/TYPE
+ *       included) when not adapting.
  *       Suspicion age per member (0.58.0): after the PHIHIST lines,
  *       one "SUSPECT <id> <ms>" line per SUSPECT member — how
  *       long the member has been suspected, in ms, the same

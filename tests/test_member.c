@@ -1736,6 +1736,73 @@ int main(void) {
                   NULL, now, eages, ebars) == 0);
     }
 
+    /* Envelope-headroom history summary (1.83.0): latest /
+     * min / samples plus cumulative and raw buckets.
+     * m9j's ring holds 16 samples at 7.00 (the 8.00/2.00
+     * slid out), so latest=min=7.00, raw [0,0,0,0,16,0],
+     * sum 112.00. Fresh member [8.00 floor, 2.00 margin,
+     * 7.00]: latest 7.00, min 2.00 (fails downward), raw
+     * [1,0,0,0,2,0] on <=2,(2,3],(3,4],(4,6],(6,8],>8,
+     * cumulative 1/1/1/1/3/3, sum 17.00. NULL: all zero. */
+    {
+        double hlatest, hmn, hsum2;
+        int hn, hcounts2[PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS + 1];
+        int hcount2;
+        int64_t hraw[PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+        static const double hbounds[] =
+            PULSE_PHI_ENVELOPE_HEADROOM_HIST_BOUNDS;
+        member_phi_envelope_headroom_history_stats(m9j, &hlatest,
+                                                   &hmn, &hn);
+        CHECK(hn == 16 && fabs(hlatest - 7.0) < 1e-9 &&
+              fabs(hmn - 7.0) < 1e-9);
+        member_phi_envelope_headroom_history_hist(
+            m9j, hbounds, PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS,
+            hcounts2, &hsum2, &hcount2);
+        CHECK(hcount2 == 16 && fabs(hsum2 - 112.0) < 1e-9);
+        CHECK(hcounts2[0] == 0 && hcounts2[3] == 0 &&
+              hcounts2[4] == 16 && hcounts2[5] == 16);
+        CHECK(member_phi_envelope_headroom_history_buckets(
+                  m9j, hraw) == 16);
+        CHECK(hraw[0] == 0 && hraw[4] == 16 && hraw[5] == 0);
+        member_table_t t9k;
+        member_table_init(&t9k);
+        member_t *m9k = member_add(&t9k, "127.0.0.1:17122", &a4, 1);
+        member_phi_envelope_headroom_history_stats(m9k, &hlatest,
+                                                   &hmn, &hn);
+        CHECK(hn == 0 && hlatest == 0.0 && hmn == 0.0);
+        CHECK(member_phi_envelope_headroom_history_buckets(
+                  m9k, hraw) == 0);
+        member_sample_phi_envelope_headroom(m9k, 8.0, now + 100);
+        m9k->phi.healthy_max = 7.5;
+        member_sample_phi_envelope_headroom(m9k, 8.0, now + 200);
+        m9k->phi.healthy_max = 1.0;
+        member_sample_phi_envelope_headroom(m9k, 8.0, now + 300);
+        member_phi_envelope_headroom_history_stats(m9k, &hlatest,
+                                                   &hmn, &hn);
+        CHECK(hn == 3 && fabs(hlatest - 7.0) < 1e-9 &&
+              fabs(hmn - 2.0) < 1e-9);
+        member_phi_envelope_headroom_history_hist(
+            m9k, hbounds, PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS,
+            hcounts2, &hsum2, &hcount2);
+        CHECK(hcount2 == 3 && fabs(hsum2 - 17.0) < 1e-9);
+        CHECK(hcounts2[0] == 1 && hcounts2[1] == 1 &&
+              hcounts2[3] == 1 && hcounts2[4] == 3 &&
+              hcounts2[5] == 3);
+        CHECK(member_phi_envelope_headroom_history_buckets(
+                  m9k, hraw) == 3);
+        CHECK(hraw[0] == 1 && hraw[1] == 0 && hraw[4] == 2 &&
+              hraw[5] == 0);
+        member_phi_envelope_headroom_history_stats(NULL, &hlatest,
+                                                   &hmn, &hn);
+        CHECK(hn == 0 && hlatest == 0.0 && hmn == 0.0);
+        member_phi_envelope_headroom_history_hist(
+            NULL, hbounds, PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS,
+            hcounts2, &hsum2, &hcount2);
+        CHECK(hcount2 == 0 && hsum2 == 0.0 && hcounts2[5] == 0);
+        CHECK(member_phi_envelope_headroom_history_buckets(
+                  NULL, hraw) == 0);
+    }
+
     /* Probe-rate history stats and histogram (0.74.0): the
      * latest and minimum of the sampled rates, and how many
      * samples the ring holds — the minimum, not the maximum,

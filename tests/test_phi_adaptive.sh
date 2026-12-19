@@ -320,7 +320,8 @@ else
     ctl 18333 JSON | sed -n '1p'
 fi
 
-# 3g. Effective-threshold history summary (1.79.0): A1's
+# 3g. Effective-threshold (1.79.0) and envelope-headroom
+# (1.83.0) history summaries: A1's
 # METRICS summarises C1's sampled bars (latest/max/samples
 # + raw buckets summing to samples) and its PROMETHEUS
 # carries the latest/max/samples gauges plus the cumulative
@@ -359,11 +360,39 @@ inf = int(re.search(
 assert 1 <= samples <= 16 and count == samples and inf == count
 assert "pulse_member_phi_threshold_effective_history" not in \
     run(18333, "PROMETHEUS")
+# Envelope-headroom history summary (1.83.0): same shape,
+# latest/min (headroom fails downward), raw buckets
+# summing to samples; plain node carries neither.
+m = re.search(r"^PHIENVELOPEHEADROOMHISTORY 127\.0\.0\.1:17332 "
+              r"([0-9.]+) ([0-9.]+) (\d+) \[([0-9,]+)\]$",
+              run(18331, "METRICS"), re.M)
+assert m, "no headroom summary line"
+latest, mn, n = float(m.group(1)), float(m.group(2)), int(m.group(3))
+assert latest > 0 and 0 < mn <= latest and 1 <= n <= 16, m.groups()
+assert sum(int(x) for x in m.group(4).split(",")) == n, m.groups()
+assert "PHIENVELOPEHEADROOMHISTORY" not in run(18333, "METRICS")
+for suffix in ("latest", "min", "samples"):
+    assert re.search(
+        r"^pulse_member_phi_envelope_headroom_history_" + suffix +
+        r'\{member="127\.0\.0\.1:17332"\} [0-9.]+$', p, re.M), suffix
+samples = int(re.search(
+    r'^pulse_member_phi_envelope_headroom_history_samples'
+    r'\{member="127\.0\.0\.1:17332"\} (\d+)$', p, re.M).group(1))
+count = int(re.search(
+    r'^pulse_member_phi_envelope_headroom_history_count'
+    r'\{member="127\.0\.0\.1:17332"\} (\d+)$', p, re.M).group(1))
+inf = int(re.search(
+    r'^pulse_member_phi_envelope_headroom_history_bucket'
+    r'\{member="127\.0\.0\.1:17332",le="\+Inf"\} (\d+)$',
+    p, re.M).group(1))
+assert 1 <= samples <= 16 and count == samples and inf == count
+assert "pulse_member_phi_envelope_headroom_history" not in \
+    run(18333, "PROMETHEUS")
 SUMEOF
 then
-    note ok "adaptive METRICS/PROMETHEUS summarise C1's effective-threshold history, plain carries none"
+    note ok "adaptive METRICS/PROMETHEUS summarise C1's threshold/headroom histories, plain carries none"
 else
-    note fail "adaptive METRICS/PROMETHEUS summarise C1's effective-threshold history"
+    note fail "adaptive METRICS/PROMETHEUS summarise C1's threshold/headroom histories"
     ctl 18331 METRICS | grep -i phi || true
     ctl 18331 PROMETHEUS | grep -i phi || true
 fi

@@ -1331,6 +1331,45 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, histline) != 0) return;
         }
     }
+    /* Per-member envelope-headroom history summary in
+     * METRICS (1.83.0): the sampled headrooms JSON reports
+     * as "phi_envelope_headroom_history" (1.82.0),
+     * summarised as one "PHIENVELOPEHEADROOMHISTORY <id>
+     * <latest> <min> <samples> [a,b,c,d,e,f]" line per
+     * sampled member, after the
+     * PHITHRESHOLDEFFECTIVEHISTORY lines -- the
+     * threshold-history treatment (1.79.0) with minimum
+     * instead of maximum: headroom fails downward, so min
+     * is the tightest spare in the window (exactly 2.00
+     * once envelope-driven), raw buckets on the cluster
+     * headroom bounds (<=2, (2,3], (3,4], (4,6], (6,8],
+     * >8) summing to samples. Same gate: --phi-adaptive
+     * and phi mode on, non-self, at least one sample;
+     * SUSPECT/DEAD keep the frozen summary until GC.
+     * Absent entirely when not adapting. */
+    if (hooks->phi_adaptive && hooks->phi_adaptive(hooks->ctx) &&
+        hooks->phi_enabled && hooks->phi_enabled(hooks->ctx)) {
+        for (int i = 0; i < t.count; i++) {
+            const member_t *mem = &t.members[i];
+            if (strcmp(mem->id, hooks->self_id) == 0) continue;
+            double latest, mn;
+            int n;
+            member_phi_envelope_headroom_history_stats(
+                mem, &latest, &mn, &n);
+            if (n == 0) continue;
+            int64_t raw[PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+            member_phi_envelope_headroom_history_buckets(mem, raw);
+            char histline[224];
+            snprintf(histline, sizeof histline,
+                     "\nPHIENVELOPEHEADROOMHISTORY %s %.2f %.2f %d "
+                     "[%lld,%lld,%lld,%lld,%lld,%lld]",
+                     mem->id, latest, mn, n,
+                     (long long)raw[0], (long long)raw[1],
+                     (long long)raw[2], (long long)raw[3],
+                     (long long)raw[4], (long long)raw[5]);
+            if (send_all(fd, histline) != 0) return;
+        }
+    }
     /* Suspicion age per member (0.58.0): how long each SUSPECT
      * member has been suspected, in ms, as one "SUSPECT <id> <ms>"
      * line per SUSPECT member, under the same rule as JSON's
@@ -5711,6 +5750,117 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                 "pulse_member_phi_threshold_effective_history_sum"
                 "{member=\"%s\"} %.2f\n"
                 "pulse_member_phi_threshold_effective_history_count"
+                "{member=\"%s\"} %d\n",
+                t.members[i].id, sum, t.members[i].id, n) == 0;
+        }
+    }
+    /* Envelope-headroom history per member (1.83.0): the
+     * sampled headrooms JSON reports as
+     * "phi_envelope_headroom_history" (1.82.0), as gauges
+     * plus a histogram -- latest / min / samples and
+     * cumulative buckets at the cluster headroom le
+     * 2/3/4/6/8/+Inf with _sum/_count, the
+     * threshold-history treatment (1.79.0) with minimum
+     * instead of maximum (headroom fails downward; min
+     * exactly 2.00 is a peer judged at its margin), after
+     * pulse_member_phi_threshold_effective_history. Same
+     * gate: --phi-adaptive and phi mode on, non-self, at
+     * least one sample; SUSPECT/DEAD frozen until GC.
+     * Absent entirely -- HELP/TYPE included -- when not
+     * adapting. */
+    if (phi_on && hooks->phi_adaptive &&
+        hooks->phi_adaptive(hooks->ctx)) {
+        static const double bounds[] =
+            PULSE_PHI_ENVELOPE_HEADROOM_HIST_BOUNDS;
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_phi_envelope_headroom_history_latest "
+            "Latest sampled envelope headroom (effective phi "
+            "threshold minus healthy envelope) in the member's "
+            "history.\n"
+            "# TYPE pulse_member_phi_envelope_headroom_history_latest "
+            "gauge\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+            double latest, mn;
+            int n;
+            member_phi_envelope_headroom_history_stats(
+                &t.members[i], &latest, &mn, &n);
+            if (n == 0) continue;
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_phi_envelope_headroom_history_latest"
+                "{member=\"%s\"} %.2f\n",
+                t.members[i].id, latest) == 0;
+        }
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_phi_envelope_headroom_history_min "
+            "Min sampled envelope headroom in the member's "
+            "history.\n"
+            "# TYPE pulse_member_phi_envelope_headroom_history_min "
+            "gauge\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+            double latest, mn;
+            int n;
+            member_phi_envelope_headroom_history_stats(
+                &t.members[i], &latest, &mn, &n);
+            if (n == 0) continue;
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_phi_envelope_headroom_history_min"
+                "{member=\"%s\"} %.2f\n",
+                t.members[i].id, mn) == 0;
+        }
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_phi_envelope_headroom_history_samples "
+            "Samples in the member's envelope-headroom history "
+            "(at most 16).\n"
+            "# TYPE pulse_member_phi_envelope_headroom_history_samples "
+            "gauge\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+            double latest, mn;
+            int n;
+            member_phi_envelope_headroom_history_stats(
+                &t.members[i], &latest, &mn, &n);
+            if (n == 0) continue;
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_phi_envelope_headroom_history_samples"
+                "{member=\"%s\"} %d\n",
+                t.members[i].id, n) == 0;
+        }
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_member_phi_envelope_headroom_history "
+            "Sampled envelope headrooms in the member's "
+            "history, cumulative histogram.\n"
+            "# TYPE pulse_member_phi_envelope_headroom_history "
+            "histogram\n") == 0;
+        for (int i = 0; i < t.count; i++) {
+            if (strcmp(t.members[i].id, hooks->self_id) == 0) continue;
+            int counts[PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS + 1];
+            double sum;
+            int n;
+            member_phi_envelope_headroom_history_hist(
+                &t.members[i], bounds,
+                PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS, counts,
+                &sum, &n);
+            if (n == 0) continue;
+            for (int b = 0;
+                 b <= PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS; b++) {
+                if (b < PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS) {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_phi_envelope_headroom_history"
+                        "_bucket{member=\"%s\",le=\"%g\"} %d\n",
+                        t.members[i].id, bounds[b], counts[b]) == 0;
+                } else {
+                    ok &= prom_add(&buf, &cap, &used,
+                        "pulse_member_phi_envelope_headroom_history"
+                        "_bucket{member=\"%s\",le=\"+Inf\"} %d\n",
+                        t.members[i].id, counts[b]) == 0;
+                }
+            }
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_member_phi_envelope_headroom_history_sum"
+                "{member=\"%s\"} %.2f\n"
+                "pulse_member_phi_envelope_headroom_history_count"
                 "{member=\"%s\"} %d\n",
                 t.members[i].id, sum, t.members[i].id, n) == 0;
         }

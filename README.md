@@ -283,6 +283,33 @@ building block, not a production service mesh.
   checks in `tests/test_control.sh`, `tests/test_meta.sh`
   and `tests/test_rejoin.sh` widened for both histories).
   See "Per-member envelope-headroom history" below.
+- Per-member envelope-headroom history summary
+  (1.83.0): the sampled headrooms rode as a list in
+  `JSON` (1.82.0), but a text/scraper consumer could not
+  alert on a peer judged at its margin without parsing
+  the list. `METRICS` now carries one
+  `PHIENVELOPEHEADROOMHISTORY <id> <latest> <min>
+  <samples> [a,b,c,d,e,f]` line per sampled member after
+  the `PHITHRESHOLDEFFECTIVEHISTORY` lines (raw buckets
+  on the cluster headroom bounds <=2, (2,3], (3,4],
+  (4,6], (6,8], >8, summing to samples) and
+  `PROMETHEUS` the
+  `pulse_member_phi_envelope_headroom_history_latest` /
+  `_min` / `_samples` gauges plus the cumulative
+  `pulse_member_phi_envelope_headroom_history` histogram
+  (`le` 2/3/4/6/8/+Inf, `_sum`/`_count`) after
+  `pulse_member_phi_threshold_effective_history` — the
+  threshold-history summary treatment (1.79.0) with
+  minimum instead of maximum, since headroom fails
+  downward (a min of exactly 2.00 is a peer judged at
+  its margin). Same gate as the bar summary:
+  `--phi-adaptive` only, non-self, at least one sample,
+  frozen for `SUSPECT`/`DEAD` until GC, absent entirely
+  (HELP/TYPE included) when not adapting. Covered by
+  unit tests in `tests/test_member.c`/
+  `tests/test_control.c` and integration in
+  `tests/test_phi_adaptive.sh`. See "Per-member
+  envelope-headroom history" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -5040,6 +5067,31 @@ never by a control-plane read: polling `JSON` does not
 move the history it is reading. Local measurement only
 — never gossiped, never persisted.
 
+Since 1.83.0 the same sampled headrooms are also
+summarised for text/scraper consumers, the
+threshold-history summary treatment (1.79.0) with
+minimum instead of maximum — headroom fails downward,
+so the minimum is the tightest spare in the window and
+a min of exactly 2.00 means the peer was judged at its
+margin at some sample. `METRICS` carries one
+`PHIENVELOPEHEADROOMHISTORY <id> <latest> <min>
+<samples> [a,b,c,d,e,f]` line per sampled member after
+the `PHITHRESHOLDEFFECTIVEHISTORY` lines, raw buckets
+on the cluster headroom bounds (<=2, (2,3], (3,4],
+(4,6], (6,8], >8) summing to samples; `PROMETHEUS`
+carries `pulse_member_phi_envelope_headroom_history_latest`
+/ `_min` / `_samples` gauges plus the cumulative
+`pulse_member_phi_envelope_headroom_history` histogram
+(`le` 2/3/4/6/8/+Inf, `_sum`/`_count`, the `+Inf`
+bucket equalling `_count` and `_samples`) after
+`pulse_member_phi_threshold_effective_history`. Same
+gate as the bar summary: `--phi-adaptive` only,
+non-self, at least one sample (no heartbeat history
+needed, floor samples included), frozen for
+`SUSPECT`/`DEAD` until GC, and absent entirely —
+HELP/TYPE included, never a fabricated zero — when the
+node does not adapt.
+
 ## Cluster RTT-mean histogram
 
 Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
@@ -9159,5 +9211,5 @@ Done in 0.50.0.
 - ~~Per-member effective-threshold history on WATCH: the sampled bars ride in `JSON` (1.78.0) and summarised in `METRICS`/`PROMETHEUS` (1.79.0), but a watcher sees only the live/frozen bar on `SNAPSHOT`/`EVENT` lines, so how the bar climbed before a suspicion is invisible on the stream; the summary now trails `SNAPSHOT` live as `phi_threshold_effective_hist=<latest> <max> <samples>` plus `phi_threshold_effective_hist_buckets=[raw]` after the live bar and freezes on `EVENT`/persisted lines after `phi_threshold_effective`, before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.80.0 lines, like `phi_hist`; covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.80.0.~~ Done in 1.80.0.
 - ~~Per-member effective-threshold history list on WATCH: the summary rides `SNAPSHOT`/`EVENT` (1.80.0) but the sampled pairs themselves ride only in `JSON` (1.78.0), so a watcher cannot see when each lift landed or how fast the bar decayed, the way `phi_hist_list` (0.97.0) shows for phi; the list now trails `SNAPSHOT` live as `phi_threshold_effective_hist_list=[[age_ms,bar],...]` after the summary buckets and freezes on `EVENT`/persisted lines after the buckets, before `seed_rejoin_pending`, under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-1.81.0 lines, malformed persisted lists dropped whole, WATCH/persisted buffers 8192, like `phi_hist_list`; covered by unit tests in tests/test_member.c/tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.81.0.~~ Done in 1.81.0.
 - ~~Per-member envelope-headroom history in JSON: headroom rides only as a cluster histogram (1.77.0) and the sampled bar history (1.78.0-1.81.0) cannot show how much spare each sample was judged with, since the envelope itself is on no surface; the prober now samples headroom beside the bar at the same instant and `JSON` rides it per member as `phi_envelope_headroom_history` [[age_ms, headroom], ...] after `phi_threshold_effective_history` (ages pairing sample for sample, floor before any envelope, exactly the 2.0 margin once the envelope lifts the bar, null not adapting/self, [] unsampled, frozen SUSPECT/DEAD until GC); covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`, exact-shape JSON checks in `tests/test_control.sh`/`tests/test_meta.sh`/`tests/test_rejoin.sh` widened; 1.82.0.~~ Done in 1.82.0.
-- Per-member envelope-headroom history summary: the sampled headrooms ride as a list in `JSON` (1.82.0) but no summary (latest/min/samples, the phi_history treatment in METRICS/PROMETHEUS) or raw buckets ride anywhere, so a text/scraper consumer cannot alert on a peer judged at its margin without parsing the list; ride the summary beside the other history summaries under the adaptive gate (raw buckets on the cluster headroom bounds <=2, (2,3], (3,4], (4,6], (6,8], >8), sampled-only, frozen SUSPECT/DEAD until GC, absent HELP/TYPE included when not adapting, like the threshold-history summary (1.79.0) with minimum instead of maximum (headroom fails downward).
+- ~~Per-member envelope-headroom history summary: the sampled headrooms rode as a list in `JSON` (1.82.0) but no summary or raw buckets rode anywhere, so a text/scraper consumer could not alert on a peer judged at its margin without parsing the list; `METRICS` now carries `PHIENVELOPEHEADROOMHISTORY <id> <latest> <min> <samples> [raw]` after `PHITHRESHOLDEFFECTIVEHISTORY` and `PROMETHEUS` the `pulse_member_phi_envelope_headroom_history_latest`/`_min`/`_samples` gauges plus cumulative histogram after the threshold-history summary, raw/cumulative buckets on the cluster headroom bounds <=2, (2,3], (3,4], (4,6], (6,8], >8, sampled-only, frozen SUSPECT/DEAD until GC, absent HELP/TYPE included when not adapting, like the threshold-history summary (1.79.0) with minimum instead of maximum (headroom fails downward); covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.83.0.~~ Done in 1.83.0.
 - Per-member envelope-headroom history on WATCH: the sampled headrooms ride in `JSON` (1.82.0) but a watcher sees only the live/frozen bar and its history on `SNAPSHOT`/`EVENT` lines, so how much spare the peer was judged with before a suspicion is invisible on the stream; trail the summary (and then the list) on `SNAPSHOT` live and freeze on `EVENT`/persisted lines under the adaptive gate, sampled-only, frozen SUSPECT/DEAD until GC, absent when not adapting/unsampled or on pre-existing persisted lines, like the threshold-history summary/list (1.80.0/1.81.0).
