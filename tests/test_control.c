@@ -1259,7 +1259,8 @@ static void test_event_log(void) {
          * (0.90 on the bound), 0.92/0.94 in (0.9,0.95], 0.96 in
          * (0.95,1]. */
         int64_t rate_buckets[6] = {0, 0, 3, 2, 1, 0};
-        pulse_event_record_seed_rejoin_pending(&saved, PULSE_EVENT_FLAP,
+        pulse_event_record_seed_rejoin_next_due_in_ms(
+                                       &saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
                                        -1, -1, 0, 2, 3, 120, 118,
@@ -1275,7 +1276,7 @@ static void test_event_log(void) {
                                        det_hist, sd_hist, phi_buckets,
                                        rate_buckets, 3, 20000,
                                        1700000200000LL, 113000,
-                                       1700000220000LL, 2);
+                                       1700000220000LL, 7000, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1640,6 +1641,14 @@ static void test_event_log(void) {
      * streak, backoff, timestamp and age, so the deadline
      * is really the deadline. */
     CHECK(ev.seed_rejoin_next_due_ms == 1700000220000LL);
+    /* The seed-rejoin next-due-in countdown recorded
+     * with the completion comes back with it (1.72.0):
+     * 7000 ms remained until the next re-JOIN at the
+     * event (due 1700000220000 minus last attempt
+     * 1700000200000 plus its 113000 ms age), distinct
+     * from the deadline, backoff and age, so the
+     * countdown is really the countdown. */
+    CHECK(ev.seed_rejoin_next_due_in_ms == 7000);
     /* The pending seed-retry count recorded with the
      * completion comes back with it (1.71.0): two seeds
      * had a retry pending cluster-wide at the event,
@@ -4889,7 +4898,7 @@ int main(void) {
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
         /* Events recorded after the snapshot stream live. */
-        pulse_event_record_seed_rejoin_pending(
+        pulse_event_record_seed_rejoin_next_due_in_ms(
             &g_watch_log, PULSE_EVENT_JOINED, "127.0.0.1:17901",
             1, 1700000000, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, NULL, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -4897,7 +4906,7 @@ int main(void) {
             -1, -1, -1, NULL, NULL, 0, -1, -1, -1, -1, -1,
             -1, -1, 3, NULL, NULL, -1, -1, -1, -1, -1, NULL,
             NULL, NULL, NULL, NULL, 2, 15000,
-            1700000300000LL, 45000, 1700000315000LL, 1);
+            1700000300000LL, 40000, 1700000315000LL, 5000, 1);
         pulse_event_record(&g_watch_log, PULSE_EVENT_SUSPECTED,
                            "127.0.0.1:17903", 2, 1700000001);
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -4906,8 +4915,9 @@ int main(void) {
                                " seed_rejoin_failures=2"
                                " seed_rejoin_backoff_ms=15000"
                                " seed_last_rejoin_ms=1700000300000"
-                               " seed_last_rejoin_age_ms=45000"
+                               " seed_last_rejoin_age_ms=40000"
                                " seed_rejoin_next_due_ms=1700000315000"
+                               " seed_rejoin_next_due_in_ms=5000"
                                " seed_rejoin_pending=1\n",
                                3000));
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,

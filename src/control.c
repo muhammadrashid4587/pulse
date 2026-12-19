@@ -7048,10 +7048,21 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
              * seed_last_rejoin_age_ms, frozen at the event
              * (0 once the seed answered, no retry pending);
              * same gate and absence rule. Pending
+             * seed-rejoin next-due-in countdown (1.72.0):
+             * an event whose member seed had a retry
+             * pending carries how long remained until it
+             * fired as trailing
+             * " seed_rejoin_next_due_in_ms=<n>" after
+             * seed_rejoin_next_due_ms, frozen at the
+             * event (clamped to 0 past the deadline;
+             * absent for a healed seed, never a due-now
+             * 0); same narrower pending-only gate as
+             * SNAPSHOT (1.58.0). Pending
              * seed-retry count (1.71.0): every event the
              * node records carries the cluster-wide count
              * as trailing " seed_rejoin_pending=<n>" after
-             * seed_rejoin_next_due_ms when it is present,
+             * seed_rejoin_next_due_in_ms /
+             * seed_rejoin_next_due_ms when present,
              * frozen at the event (0 a real nothing-pending
              * reading, self included); absent only on an
              * event recorded through an older entry point
@@ -7363,6 +7374,13 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                 snprintf(line + used, sizeof line - used,
                          " seed_rejoin_next_due_ms=%lld",
                          (long long)ev.seed_rejoin_next_due_ms);
+                used = strlen(line);
+            }
+            if (ev.seed_rejoin_next_due_in_ms >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " seed_rejoin_next_due_in_ms=%lld",
+                         (long long)
+                             ev.seed_rejoin_next_due_in_ms);
                 used = strlen(line);
             }
             if (ev.seed_rejoin_pending >= 0) {

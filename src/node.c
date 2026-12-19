@@ -690,6 +690,18 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * re-joined, has none: -1, never a fabricated zero
      * (0 is real once answered). */
     int64_t seed_rejoin_next_due_ms = -1;
+    /* Seed-rejoin next-due-in countdown at record time
+     * (1.72.0): the per-seed remaining wait METRICS/
+     * JSON/PROMETHEUS report (1.57.0) and SNAPSHOT
+     * carries live (1.58.0) — next-due minus wall-clock
+     * now, clamped to 0 past the deadline — frozen
+     * under a narrower gate than the count above: only
+     * while a retry is pending. A healed seed, self, a
+     * member that is not a re-joined seed, or a seed
+     * never re-joined has none: -1, never a fabricated
+     * due-now zero (0 is real once the deadline has
+     * passed and the retry is imminent). */
+    int64_t seed_rejoin_next_due_in_ms = -1;
     /* Pending seed-retry count at record time (1.71.0):
      * the cluster-wide count STATUS/METRICS/JSON/
      * PROMETHEUS report (1.59.0), frozen on every event
@@ -1063,6 +1075,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                         wall_now - sr->last_rejoin_unix_ms;
                     if (seed_last_rejoin_age_ms < 0)
                         seed_last_rejoin_age_ms = 0;
+                    seed_rejoin_next_due_in_ms =
+                        metrics_seed_rejoin_next_due_in_ms(
+                            sr, wall_now);
                 }
                 seed_rejoin_next_due_ms =
                     metrics_seed_rejoin_next_due_ms(sr);
@@ -1090,7 +1105,7 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     seed_rejoin_pending =
         metrics_seed_rejoin_pending_count(&g_metrics);
     pthread_mutex_unlock(&g_lock);
-    uint64_t seq = pulse_event_record_seed_rejoin_pending(
+    uint64_t seq = pulse_event_record_seed_rejoin_next_due_in_ms(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1119,7 +1134,8 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                                      : NULL,
         seed_rejoin_failures, seed_rejoin_backoff_ms,
         seed_last_rejoin_ms, seed_last_rejoin_age_ms,
-        seed_rejoin_next_due_ms, seed_rejoin_pending);
+        seed_rejoin_next_due_ms, seed_rejoin_next_due_in_ms,
+        seed_rejoin_pending);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
     FILE *f = fopen(g_events_path, "a");
@@ -1402,6 +1418,9 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         if (seed_rejoin_next_due_ms >= 0)
             fprintf(f, " seed_rejoin_next_due_ms=%lld",
                     (long long)seed_rejoin_next_due_ms);
+        if (seed_rejoin_next_due_in_ms >= 0)
+            fprintf(f, " seed_rejoin_next_due_in_ms=%lld",
+                    (long long)seed_rejoin_next_due_in_ms);
         if (seed_rejoin_pending >= 0)
             fprintf(f, " seed_rejoin_pending=%lld",
                     (long long)seed_rejoin_pending);

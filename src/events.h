@@ -755,6 +755,33 @@ typedef struct {
      * after seed_last_rejoin_age_ms, and the persisted log
      * carries the same trailing field. */
     int64_t seed_rejoin_next_due_ms;
+    /* Seed-rejoin next-due-in countdown at record time
+     * (1.72.0): how long remained until the member
+     * seed's next re-JOIN when the event was recorded --
+     * seed_rejoin_next_due_ms minus wall-clock now,
+     * clamped to 0 past the deadline, the same countdown
+     * METRICS/JSON/PROMETHEUS report per seed (1.57.0)
+     * and SNAPSHOT carries live (1.58.0) -- frozen at
+     * the event instead of recomputed at replay time, so
+     * a replayed SUSPECTED/DEAD for a down seed still
+     * shows how soon its next retry was due to fire
+     * when the transition happened, without subtracting
+     * the event time from the deadline client-side.
+     * Narrower gate than the per-seed fields above,
+     * matching SNAPSHOT: a value only while a retry was
+     * pending; -1 for a healed seed (no retry pending,
+     * never a fabricated due-now 0), self, a member
+     * that is not a re-joined seed, a seed never
+     * re-joined, an event recorded through an older
+     * entry point, or a persisted line written before
+     * 1.72.0 (0 itself is real: the deadline had passed
+     * and the retry was imminent). A WATCH consumer
+     * reads it as trailing
+     * " seed_rejoin_next_due_in_ms=<n>" on the EVENT
+     * line, after seed_rejoin_next_due_ms and before
+     * seed_rejoin_pending, and the persisted log carries
+     * the same trailing field. */
+    int64_t seed_rejoin_next_due_in_ms;
     /* Pending seed-retry count at record time (1.71.0): how
      * many seeds had a re-JOIN retry pending cluster-wide
      * when the event was recorded -- the same count
@@ -772,7 +799,8 @@ typedef struct {
      * a persisted line written before 1.71.0. A WATCH
      * consumer reads it as trailing
      * " seed_rejoin_pending=<n>" on the EVENT line, after
-     * seed_rejoin_next_due_ms when that is present, and
+     * seed_rejoin_next_due_in_ms / seed_rejoin_next_due_ms
+     * when present, and
      * the persisted log carries the same trailing field. */
     int64_t seed_rejoin_pending;
 } pulse_event_t;
@@ -2336,6 +2364,81 @@ uint64_t pulse_event_record_seed_rejoin_pending(pulse_event_log_t *log,
                                   int64_t seed_rejoin_next_due_ms,
                                   int64_t seed_rejoin_pending);
 
+/* Same plus the seed-rejoin next-due-in countdown
+ * (1.72.0), ms remaining until the member seed's next
+ * re-JOIN at record time (clamped to 0 past the
+ * deadline), or -1 when no retry was pending / the
+ * caller has no countdown to freeze; the pending
+ * count (1.71.0) still rides last. */
+uint64_t pulse_event_record_seed_rejoin_next_due_in_ms(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins,
+                                  const int64_t *probe_rate_hist_list_ms,
+                                  const double *probe_rate_hist_list_rate,
+                                  int64_t probe_rate_hist_list_count,
+                                  int64_t refute_ms,
+                                  int64_t refute_mean_ms,
+                                  int64_t refute_max_ms,
+                                  int64_t refute_samples,
+                                  const int64_t *refute_hist,
+                                  const int64_t *detect_hist,
+                                  const int64_t *suspect_dead_hist,
+                                  const int64_t *phi_hist_buckets,
+                                  const int64_t *probe_rate_hist_buckets,
+                                  int64_t seed_rejoin_failures,
+                                  int64_t seed_rejoin_backoff_ms,
+                                  int64_t seed_last_rejoin_ms,
+                                  int64_t seed_last_rejoin_age_ms,
+                                  int64_t seed_rejoin_next_due_ms,
+                                  int64_t seed_rejoin_next_due_in_ms,
+                                  int64_t seed_rejoin_pending);
+
 /* Write every event the ring currently holds, in sequence order,
  * to path (one "<seq> <TYPE> <id> <incarnation> <unix_ts>" line per
  * event, with a trailing " phi=<value>" on a phi-mode SUSPECTED
@@ -2453,9 +2556,18 @@ uint64_t pulse_event_record_seed_rejoin_pending(pulse_event_log_t *log,
  * the age in ms of that most recent re-JOIN at record
  * time, the same age the per-seed age breakdown reports
  * (kept ageing, not reset, once the seed answered) —
+ * and trailing " seed_rejoin_next_due_ms=<n>" under the
+ * same gate — 1.54.0, after seed_last_rejoin_age_ms:
+ * when the next re-JOIN was due (0 once the seed
+ * answered) — and trailing
+ * " seed_rejoin_next_due_in_ms=<n>" only while a retry
+ * was pending — 1.72.0, after seed_rejoin_next_due_ms:
+ * how long remained until that deadline at record time,
+ * clamped to 0 past it, absent for a healed seed —
  * and trailing " seed_rejoin_pending=<n>" on every event
  * the node recorded — 1.71.0, after
- * seed_rejoin_next_due_ms when it is present: the
+ * seed_rejoin_next_due_in_ms / seed_rejoin_next_due_ms
+ * when present: the
  * cluster-wide pending seed-retry count at record time,
  * the same count seed_rejoin_pending reports (0 when
  * nothing was pending, self included),
