@@ -1136,6 +1136,44 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)raw[4], (long long)raw[5], n);
         if (send_all(fd, effhistline) != 0) return;
     }
+    /* Cluster envelope-headroom histogram (1.77.0): how far
+     * above its own healthy envelope each peer is judged
+     * (effective bar minus envelope) as one distribution --
+     * "PHIENVELOPEHEADROOMHIST [a,b,c,d,e,f] <members>", raw
+     * six-bucket counts (<=2, (2,3], (3,4], (4,6], (6,8],
+     * >8; <=2 is the 2.0 margin itself, an envelope-driven
+     * bar, bound in its own bucket) summing to <members>,
+     * every non-self member (no heartbeat history needed,
+     * envelope 0 reading the floor; DEAD keeps its last
+     * envelope until GC; self excluded), after the
+     * PHITHRESHOLDEFFECTIVEHIST line and before
+     * CLUSTERPHIHIST. Always present like the line above,
+     * all zeros / 0 members when not adapting, a snapshot
+     * of current headroom, not a lifetime counter, so a
+     * cluster piling into <=2 is judged by its own peaks
+     * while one sitting right is floor-driven with spare
+     * to burn. Same raw counts JSON reports as
+     * metrics.phi_envelope_headroom and PROMETHEUS as
+     * cumulative pulse_phi_envelope_headroom. */
+    {
+        int adapting = hooks->phi_adaptive &&
+            hooks->phi_adaptive(hooks->ctx) &&
+            hooks->phi_enabled && hooks->phi_enabled(hooks->ctx);
+        int64_t raw[PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+        int n = adapting
+            ? member_phi_envelope_headroom_hist(
+                  &t, hooks->self_id,
+                  phi_threshold_or_default(hooks), raw, NULL)
+            : (memset(raw, 0, sizeof raw), 0);
+        char headhistline[160];
+        snprintf(headhistline, sizeof headhistline,
+                 "\nPHIENVELOPEHEADROOMHIST "
+                 "[%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, headhistline) != 0) return;
+    }
     /* Cluster phi histogram (1.35.0): the current per-member
      * live phi values above as one distribution --
      * "CLUSTERPHIHIST [a,b,c,d,e,f] <members>", raw six-bucket
@@ -3277,6 +3315,33 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)ceff_raw[0], (long long)ceff_raw[1],
              (long long)ceff_raw[2], (long long)ceff_raw[3],
              (long long)ceff_raw[4], (long long)ceff_raw[5]);
+    /* Cluster envelope-headroom histogram (1.77.0): the
+     * per-member headroom (effective bar minus healthy
+     * envelope) as one distribution in the metrics object
+     * -- raw six-bucket counts (<=2, (2,3], (3,4], (4,6],
+     * (6,8], >8; <=2 the 2.0 margin itself) summing to
+     * "members", every non-self member (no heartbeat
+     * history needed, envelope 0 reading the floor; DEAD
+     * keeps its last envelope until GC; self excluded).
+     * Always present, all zeros with 0 members when not
+     * adapting, like phi_threshold_effective above; a
+     * snapshot of current headroom, not a lifetime
+     * counter. Same raw counts METRICS reports as
+     * PHIENVELOPEHEADROOMHIST and PROMETHEUS as cumulative
+     * pulse_phi_envelope_headroom. */
+    int64_t chead_raw[PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+    int chead_members = (phi_on && hooks->phi_adaptive &&
+                         hooks->phi_adaptive(hooks->ctx))
+        ? member_phi_envelope_headroom_hist(
+              &t, hooks->self_id, phi_threshold_or_default(hooks),
+              chead_raw, NULL)
+        : (memset(chead_raw, 0, sizeof chead_raw), 0);
+    char cheadhist[96];
+    snprintf(cheadhist, sizeof cheadhist,
+             "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)chead_raw[0], (long long)chead_raw[1],
+             (long long)chead_raw[2], (long long)chead_raw[3],
+             (long long)chead_raw[4], (long long)chead_raw[5]);
     /* Cluster probe-rate histogram (1.34.0): the per-member
      * live windowed "probe_rate" values as one distribution in
      * the metrics object -- raw six-bucket counts (<=0.5,
@@ -3522,6 +3587,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi_threshold_effective\":{\"members\":%d,\"hist\":[%s]},"
+        "\"phi_envelope_headroom\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
         "\"suspect_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_seen_age_ms\":{\"members\":%d,\"hist\":[%s]},"
@@ -3575,6 +3641,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         rm_members, rmhist,
         cphi_members, cphihist,
         ceff_members, ceffhist,
+        chead_members, cheadhist,
         prate_members, pratehist, sa_members, sahist,
         ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
@@ -5204,6 +5271,53 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
             "pulse_phi_threshold_effective_bucket{le=\"+Inf\"} %lld\n"
             "pulse_phi_threshold_effective_sum %.2f\n"
             "pulse_phi_threshold_effective_count %d\n",
+            (long long)cum, sum, n) == 0;
+    }
+    /* Cluster envelope-headroom histogram (1.77.0): the
+     * per-member headroom (effective bar minus healthy
+     * envelope) as one cumulative histogram --
+     * pulse_phi_envelope_headroom, le 2/3/4/6/8/+Inf (<=2
+     * the 2.0 margin itself, an envelope-driven bar; >8 a
+     * floor configured above the default), _sum the
+     * headrooms summed to two decimals, _count the members
+     * counted (every non-self member, no heartbeat history
+     * needed, DEAD until GC), so a scraper can alert on
+     * the share of the cluster judged at its own margin
+     * without aggregating every member series. Always
+     * emitted like pulse_phi_threshold_effective above,
+     * all zeros when not adapting; raw buckets are
+     * successive differences, matching JSON/METRICS.
+     * Snapshot at scrape time, not lifetime observations. */
+    {
+        static const double bounds[] =
+            PULSE_PHI_ENVELOPE_HEADROOM_HIST_BOUNDS;
+        int64_t raw[PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+        double sum = 0.0;
+        int n = (phi_on && hooks->phi_adaptive &&
+                 hooks->phi_adaptive(hooks->ctx))
+            ? member_phi_envelope_headroom_hist(
+                  &t, hooks->self_id,
+                  phi_threshold_or_default(hooks), raw, &sum)
+            : (memset(raw, 0, sizeof raw), 0);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_phi_envelope_headroom Current "
+            "envelope headroom (effective phi threshold minus "
+            "healthy envelope) across members.\n"
+            "# TYPE pulse_phi_envelope_headroom histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0;
+             b < PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS; b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_phi_envelope_headroom_bucket{le=\"%g\"} "
+                "%lld\n",
+                bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_phi_envelope_headroom_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_phi_envelope_headroom_sum %.2f\n"
+            "pulse_phi_envelope_headroom_count %d\n",
             (long long)cum, sum, n) == 0;
     }
     /* Cluster phi histogram (1.35.0): the per-member gauges

@@ -219,10 +219,12 @@ else
     note ok "plain PROMETHEUS carries no effective threshold"
 fi
 
-# 3e. Cluster effective-threshold histogram (1.76.0): A1's
-# one bar buckets on all three surfaces (METRICS raw hist,
-# JSON metrics.phi_threshold_effective, PROMETHEUS cumulative
-# count), while B1 carries the always-present zero shape.
+# 3e. Cluster effective-threshold histogram (1.76.0) and
+# cluster envelope-headroom histogram (1.77.0): A1's one
+# bar / headroom buckets on all three surfaces (METRICS
+# raw hist, JSON metrics.phi_threshold_effective /
+# phi_envelope_headroom, PROMETHEUS cumulative count),
+# while B1 carries the always-present zero shape.
 if python3 - "$CTL" <<'PYEOF'
 import json, re, subprocess, sys
 ctl = sys.argv[1]
@@ -246,11 +248,28 @@ d = json.loads(run(18333, "JSON").splitlines()[0])
 h = d["metrics"]["phi_threshold_effective"]
 assert h == {"members": 0, "hist": [0, 0, 0, 0, 0, 0]}, h
 assert "pulse_phi_threshold_effective_count 0\n" in run(18333, "PROMETHEUS")
+m = re.search(r"^PHIENVELOPEHEADROOMHIST \[([0-9,]+)\] (\d+)$",
+              run(18331, "METRICS"), re.M)
+assert m and int(m.group(2)) == 1, m
+assert sum(int(x) for x in m.group(1).split(",")) == 1
+d = json.loads(run(18331, "JSON").splitlines()[0])
+h = d["metrics"]["phi_envelope_headroom"]
+assert h["members"] == 1 and sum(h["hist"]) == 1, h
+p = run(18331, "PROMETHEUS")
+assert "pulse_phi_envelope_headroom_count 1\n" in p
+assert 'pulse_phi_envelope_headroom_bucket{le="+Inf"} 1' in p
+m = re.search(r"^PHIENVELOPEHEADROOMHIST \[([0-9,]+)\] (\d+)$",
+              run(18333, "METRICS"), re.M)
+assert m and m.group(1) == "0,0,0,0,0,0" and m.group(2) == "0", m
+d = json.loads(run(18333, "JSON").splitlines()[0])
+h = d["metrics"]["phi_envelope_headroom"]
+assert h == {"members": 0, "hist": [0, 0, 0, 0, 0, 0]}, h
+assert "pulse_phi_envelope_headroom_count 0\n" in run(18333, "PROMETHEUS")
 PYEOF
 then
-    note ok "cluster effective-threshold histogram on METRICS/JSON/PROMETHEUS (adaptive 1 member, plain zero)"
+    note ok "cluster effective-threshold + envelope-headroom histograms on METRICS/JSON/PROMETHEUS (adaptive 1 member, plain zero)"
 else
-    note fail "cluster effective-threshold histogram on METRICS/JSON/PROMETHEUS"
+    note fail "cluster effective-threshold + envelope-headroom histograms on METRICS/JSON/PROMETHEUS"
     ctl 18331 METRICS | grep -i phi || true
     ctl 18333 METRICS | grep -i phi || true
 fi

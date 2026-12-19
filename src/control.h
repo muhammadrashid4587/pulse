@@ -593,6 +593,27 @@
  *       (the per-member lines/gauge are absent then).
  *       Snapshot of current bars, not a lifetime counter;
  *       cluster-level, no per-member SNAPSHOT/EVENT field.
+ *       Cluster envelope-headroom histogram (1.77.0): the
+ *       current per-member envelope headroom (effective bar
+ *       minus healthy envelope) as one distribution -- raw
+ *       six buckets (<=2, (2,3], (3,4], (4,6], (6,8], >8;
+ *       <=2 is the 2.0 adaptive margin itself, an
+ *       envelope-driven bar, >8 a floor above the default,
+ *       bound in its own bucket) summing to every non-self
+ *       member (no heartbeat history needed, envelope 0
+ *       reading the floor; SUSPECT/DEAD keep their last
+ *       envelope until GC; self excluded) -- as a
+ *       "PHIENVELOPEHEADROOMHIST [a,b,c,d,e,f] <members>"
+ *       line after the PHITHRESHOLDEFFECTIVEHIST line in
+ *       METRICS, "phi_envelope_headroom":{"members":N,
+ *       "hist":[...]} in the JSON metrics object (after
+ *       phi_threshold_effective, before probe_rate), and
+ *       the cumulative pulse_phi_envelope_headroom
+ *       histogram (_sum/_count) in PROMETHEUS after
+ *       pulse_phi_threshold_effective. Always present, all
+ *       zeros / 0 members when not adapting. Snapshot of
+ *       current headroom, not a lifetime counter;
+ *       cluster-level, no per-member SNAPSHOT/EVENT field.
  *       Cluster RTT-mean histogram (1.36.0): the current
  *       per-member mean probe RTTs as one distribution -- raw
  *       six buckets (<=1, (1,5], (5,10], (10,50], (50,100],

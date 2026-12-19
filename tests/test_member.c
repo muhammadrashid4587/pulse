@@ -1031,6 +1031,44 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
     }
 
+    /* Cluster envelope-headroom histogram (1.77.0): current
+     * headroom (bar minus envelope) bucketed on 2/3/4/6/8.
+     * Floor 10 with envelopes 8/7.5/6.5/5/3/0 gives bars
+     * 10/10/10/10/10/10 and headrooms 2/2.5/3.5/5/7/10, one
+     * per bucket (bound in its own bucket; <=2 is the 2.0
+     * margin itself). Self (even with an envelope) excluded;
+     * no heartbeat history needed (envelope 0 reads the
+     * floor); SUSPECT and DEAD keep their envelope. */
+    {
+        member_table_t thead;
+        member_table_init(&thead);
+        static const double env[] = {8, 7.5, 6.5, 5, 3, 0};
+        member_t *self = member_add(&thead, "127.0.0.1:17454", &a4, 1);
+        self->phi.healthy_max = 99;
+        for (int i = 0; i < 6; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17455 + i);
+            member_t *mm = member_add(&thead, id, &a4, 1);
+            mm->phi.healthy_max = env[i];
+            if (i == 4) mm->state = MEMBER_SUSPECT;
+            if (i == 5) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS];
+        double sum = -1.0;
+        int n = member_phi_envelope_headroom_hist(
+            &thead, "127.0.0.1:17454", 10.0, raw, &sum);
+        CHECK(n == 6);
+        CHECK(raw[0] == 1 && raw[1] == 1 && raw[2] == 1 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 30.0);
+        CHECK(member_phi_envelope_headroom_hist(
+                  &thead, "127.0.0.1:17454", 10.0, raw, NULL) == 6);
+        sum = -1.0;
+        CHECK(member_phi_envelope_headroom_hist(
+                  NULL, NULL, 10.0, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
+    }
+
     /* Cluster RTT-mean histogram (1.36.0): current per-member
      * means bucketed on 1/5/10/50/100. Means 0/1/5/10/50/100/101
      * give [2,1,1,1,1,1] (bound in its own bucket). Self (even

@@ -134,6 +134,35 @@ building block, not a production service mesh.
   `tests/test_member.c`/`tests/test_control.c` and
   integration in `tests/test_phi_adaptive.sh`. See
   "Cluster effective-threshold histogram" below.
+- Cluster envelope-headroom histogram (1.77.0): how far
+  above its own healthy envelope each peer is judged
+  (effective bar minus envelope) as one cluster
+  distribution — raw six-bucket counts (<=2, (2,3], (3,4],
+  (4,6], (6,8], >8; <=2 is the 2.0 adaptive margin itself,
+  an envelope-driven bar, a peer with no envelope yet
+  reading the floor — 8 at the default, in (6,8] — and >8
+  a floor configured above the default; a headroom exactly
+  at a bound in that bound's bucket; buckets summing to
+  every non-self member, no heartbeat history needed, DEAD
+  keeping its last envelope until GC, self excluded) as
+  `metrics.phi_envelope_headroom`
+  (`{"members":N,"hist":[...]}`) in `JSON` (after
+  `phi_threshold_effective`, before `probe_rate`), one
+  `PHIENVELOPEHEADROOMHIST [a,b,c,d,e,f] <members>` line
+  after the `PHITHRESHOLDEFFECTIVEHIST` line in `METRICS`,
+  and the cumulative `pulse_phi_envelope_headroom`
+  histogram (`_sum`/`_count`) in `PROMETHEUS` after
+  `pulse_phi_threshold_effective`. Always present (all
+  zeros, 0 members, when not adapting), a snapshot of
+  current headroom rather than a lifetime counter, so a
+  cluster piling into <=2 is judged by its own peaks while
+  one sitting right is floor-driven with spare to burn,
+  without subtracting envelope from bar per member
+  client-side. Cluster-level, so no per-member
+  `SNAPSHOT`/`EVENT` field. Covered by unit tests in
+  `tests/test_member.c`/`tests/test_control.c` and
+  integration in `tests/test_phi_adaptive.sh`. See
+  "Cluster envelope-headroom histogram" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -4709,6 +4738,54 @@ distribution onto each member's event would duplicate it;
 the per-member frozen `phi_threshold_effective` already
 rides there (1.73.0).
 
+## Cluster envelope-headroom histogram
+
+Since 1.77.0 the spare each peer is judged with — its
+effective bar (`phi_threshold_effective`, 1.76.0) minus
+its healthy envelope, the highest phi it showed while
+answering — also rides as one cluster-wide distribution,
+so "how much of the cluster is judged at its own margin
+right now, and how much is floor-driven with spare to
+burn" is one read instead of subtracting envelope from
+bar per member client-side (the envelope itself rides on
+no surface, so the subtraction was not even possible
+from outside). One sample per non-self member, no
+heartbeat history needed (a peer with none yet has
+envelope 0, so its headroom reads the floor — exactly
+the spare the floor gives a peer that never peaked;
+`SUSPECT`/`DEAD` members keep their last envelope until
+GC, a reset envelope reading the floor again; self
+excluded), in six buckets: <=2, (2,3], (3,4], (4,6],
+(6,8], >8. The headroom is never below the 2.0 adaptive
+margin, so <=2 is that margin itself — an
+envelope-driven bar, a peer judged just above its own
+peak — while a peer sitting right is floor-driven, its
+envelope far below the floor; a peer with no envelope
+yet reads the floor itself, 8 at the default in (6,8],
+and >8 means a floor configured above the default. A
+headroom exactly at a bound lands in that bound's
+bucket, the Prometheus `le` rule. `JSON` reports it in
+the metrics object as `phi_envelope_headroom`
+(`{"members":N,"hist":[a,b,c,d,e,f]}`, raw counts
+summing to `members`, after `phi_threshold_effective`,
+before `probe_rate`); `METRICS` carries one
+`PHIENVELOPEHEADROOMHIST [a,b,c,d,e,f] <members>` line
+after the `PHITHRESHOLDEFFECTIVEHIST` line and before
+`CLUSTERPHIHIST`, same raw counts; `PROMETHEUS` carries
+the cumulative `pulse_phi_envelope_headroom` histogram
+(`le="2"` … `le="8"`, `le="+Inf"`, `_sum` the headrooms
+summed to two decimals, `_count` the members counted)
+after `pulse_phi_threshold_effective` and before
+`pulse_phi`, so each raw count is the difference of
+successive cumulative counts. Always present on all
+three — all zeros with 0 members when not adapting,
+like `phi_threshold_effective` beside it. It is a
+snapshot of current headroom at read/scrape time, not a
+lifetime counter: members walk left as their envelopes
+climb toward the floor and back right as the envelope
+decays or resets. Cluster-level, so it carries no
+per-member `WATCH` `SNAPSHOT`/`EVENT` field.
+
 ## Cluster RTT-mean histogram
 
 Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
@@ -8822,3 +8899,5 @@ Done in 0.50.0.
 - ~~Effective phi threshold in METRICS: `phi_threshold_effective` rode per member in JSON (1.1.0) and on WATCH SNAPSHOT/EVENT (1.73.0), but METRICS showed each peer's PHI line against only the flat `phi_threshold=` floor; METRICS now carries one `PHITHRESHOLDEFFECTIVE <id> <value>` line per non-self member after the PHI lines, same value/gate as JSON/WATCH (--phi-adaptive only, floor before any envelope is learned, DEAD keeps its last bar until GC, absent when not adapting); covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.74.0.~~ Done in 1.74.0.
 - ~~Effective phi threshold in PROMETHEUS: `phi_threshold_effective` rode per member in JSON (1.1.0), on WATCH SNAPSHOT/EVENT (1.73.0) and in METRICS (1.74.0), but a scraper alerting on `pulse_member_phi` had only the flat `pulse_phi_threshold` floor; PROMETHEUS now carries a `pulse_member_phi_threshold_effective{member}` gauge per non-self member after `pulse_member_phi`, same value/gate as JSON/WATCH/METRICS (--phi-adaptive only, floor before any envelope is learned, DEAD keeps its last bar until GC, absent entirely HELP/TYPE included when not adapting); covered by unit tests in tests/test_control.c and integration in tests/test_phi_adaptive.sh; 1.75.0.~~ Done in 1.75.0.
 - ~~Cluster effective-threshold histogram: the adaptive bar rode per member on every surface (JSON 1.1.0, WATCH 1.73.0, METRICS 1.74.0, PROMETHEUS gauge 1.75.0) but the cluster shape (how much of the cluster is judged above the floor right now) needed client-side bucketing of every member, and the cluster phi histogram (1.35.0) had no threshold-side sibling; current bars across every non-self member (no heartbeat history needed, floor before any envelope is learned, DEAD until GC, self excluded) now bucket raw into <=2, (2,4], (4,6], (6,8], (8,10], >10 (8 the default floor, (8,10] a lifted bar, >10 a floor above the default, bound in its own bucket, summing to members) as `metrics.phi_threshold_effective` in `JSON` (after `phi`), `PHITHRESHOLDEFFECTIVEHIST` in `METRICS` (after the per-member lines), and cumulative `pulse_phi_threshold_effective` in `PROMETHEUS` (after the per-member gauge), always present all-zero/0 when not adapting, a snapshot of current bars not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.76.0.~~ Done in 1.76.0.
+- ~~Cluster envelope-headroom histogram: the cluster effective-threshold histogram (1.76.0) showed where the bars sit but not how much spare each peer is judged with, and the healthy envelope rides on no surface so bar-minus-envelope could not even be derived client-side; current headroom across every non-self member (no heartbeat history needed, envelope 0 reading the floor, DEAD until GC, self excluded) now buckets raw into <=2, (2,3], (3,4], (4,6], (6,8], >8 (<=2 the 2.0 margin itself, an envelope-driven bar, bound in its own bucket, summing to members) as `metrics.phi_envelope_headroom` in `JSON` (after `phi_threshold_effective`), `PHIENVELOPEHEADROOMHIST` in `METRICS` (after `PHITHRESHOLDEFFECTIVEHIST`), and cumulative `pulse_phi_envelope_headroom` in `PROMETHEUS` (after `pulse_phi_threshold_effective`), always present all-zero/0 when not adapting, a snapshot of current headroom not a lifetime counter, no per-member SNAPSHOT/EVENT field; covered by unit tests in `tests/test_member.c`/`tests/test_control.c` and integration in `tests/test_phi_adaptive.sh`; 1.77.0.~~ Done in 1.77.0.
+- Per-member effective-threshold history: the bar rides live per member on every surface and freezes on EVENT lines, but how a peer's bar climbed and decayed over the last probe cycles (the sampled-history treatment phi 0.47.0 and probe rate 0.71.0 already have) is not kept, so a bar that only just lifted reads the same as one lifted for a minute; sample the effective threshold into the same 16-sample ring shape under the adaptive gate and ride it as a history list/summary beside `phi_history`.

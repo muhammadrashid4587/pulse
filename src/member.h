@@ -66,6 +66,23 @@
 #define PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS 5
 #define PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS 6
 
+/* Cluster envelope-headroom histogram (1.77.0): bucket bounds
+ * for the distribution of current per-member envelope headroom
+ * (phi_threshold_effective minus the healthy envelope). The
+ * headroom is never below the 2.0 adaptive margin -- a peer
+ * whose envelope lifted its bar sits at exactly 2.0 -- so the
+ * first bucket is that margin itself: <=2 (envelope-driven,
+ * judged at the margin above its own peak), (2,3], (3,4],
+ * (4,6], (6,8], >8 (floor-driven with the envelope far
+ * below the floor; a peer with no envelope yet reads the
+ * floor itself, 8 at the default, in (6,8], and >8 needs a
+ * floor configured above the default). A headroom exactly at
+ * a bound lands in that bound's bucket, the Prometheus le
+ * rule the other cluster histograms use. */
+#define PULSE_PHI_ENVELOPE_HEADROOM_HIST_BOUNDS { 2.0, 3.0, 4.0, 6.0, 8.0 }
+#define PULSE_PHI_ENVELOPE_HEADROOM_HIST_NBOUNDS 5
+#define PULSE_PHI_ENVELOPE_HEADROOM_HIST_BUCKETS 6
+
 /* Cluster flap-count histogram (1.37.0): bucket bounds for the
  * distribution of current per-member lifetime flap counts.
  * Six buckets: <=0 (never flapped), (0,1] (once), (1,3],
@@ -997,6 +1014,31 @@ int member_phi_threshold_effective_hist(const member_table_t *t,
                                         const char *self_id,
                                         double floor_threshold,
                                         int64_t *raw, double *sum);
+/* Cluster envelope-headroom histogram (1.77.0): the
+ * distribution of the current per-member envelope headroom
+ * (phi_adaptive_threshold(floor_threshold, healthy_max)
+ * minus healthy_max -- how far above its own healthy peak a
+ * peer is judged) across the table -- one sample per
+ * non-self member, no heartbeat history needed (a peer with
+ * none yet has envelope 0, so its headroom reads the floor,
+ * exactly the spare the floor gives a peer that never
+ * peaked; SUSPECT and DEAD members keep their last envelope
+ * until GC, a reset envelope reading the floor again; self
+ * excluded) -- as raw counts in
+ * PULSE_PHI_ENVELOPE_HEADROOM_HIST_BOUNDS buckets (<=2,
+ * (2,3], (3,4], (4,6], (6,8], >8; <=2 is the 2.0 margin
+ * itself, an envelope-driven bar), a headroom exactly at a
+ * bound in that bound's bucket (the Prometheus le rule).
+ * The adaptive/phi-mode gate is the caller's, like
+ * member_phi_threshold_effective_hist. Snapshot of current
+ * headroom, not a lifetime counter: buckets sum to the
+ * returned member count, and *sum (when non-NULL) is the
+ * sum of those headrooms for the PROMETHEUS _sum. 0 and
+ * all-zero raw for a NULL table. */
+int member_phi_envelope_headroom_hist(const member_table_t *t,
+                                      const char *self_id,
+                                      double floor_threshold,
+                                      int64_t *raw, double *sum);
 /* Cluster RTT-mean histogram (1.36.0): the distribution of the
  * current per-member mean probe RTTs across the table -- one
  * sample per non-self member that has answered at least one

@@ -2500,7 +2500,7 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int neffhist = 0, ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
+        int neffhist = 0, nheadhist = 0, ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nseedhist = 0, nseedbackoffhist = 0, nseedfailureshist = 0, nseedagehist = 0, nseeddueinhist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
@@ -2517,6 +2517,17 @@ int main(void) {
                              "PHITHRESHOLDEFFECTIVEHIST "
                              "[0,0,0,0,0,0] 0") == 0);
                 neffhist++;
+            } else if (nheadhist < 1) {
+                /* Cluster envelope-headroom histogram
+                 * (1.77.0): one PHIENVELOPEHEADROOMHIST line
+                 * after PHITHRESHOLDEFFECTIVEHIST, all zeros
+                 * / 0 members -- not adapting in this canned
+                 * reply, always present like the other
+                 * cluster histograms. */
+                CHECK(strcmp(line,
+                             "PHIENVELOPEHEADROOMHIST "
+                             "[0,0,0,0,0,0] 0") == 0);
+                nheadhist++;
             } else if (ncphihist < 1) {
                 /* Cluster phi histogram (1.35.0): one
                  * CLUSTERPHIHIST line after the (absent, phi
@@ -4391,6 +4402,13 @@ int main(void) {
         CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"+Inf\"} 0\n") != NULL);
         CHECK(strstr(preply, "pulse_phi_threshold_effective_sum 0.00\n") != NULL);
         CHECK(strstr(preply, "pulse_phi_threshold_effective_count 0\n") != NULL);
+        /* Cluster envelope-headroom histogram (1.77.0):
+         * always present like the line above, all zeros /
+         * count 0 while not adapting. */
+        CHECK(strstr(preply, "# TYPE pulse_phi_envelope_headroom histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_bucket{le=\"+Inf\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_sum 0.00\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_count 0\n") != NULL);
         g_phi_adaptive = 1;
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "# TYPE pulse_member_phi_threshold_effective gauge\n") != NULL);
@@ -4424,10 +4442,31 @@ int main(void) {
             CHECK(eff != NULL && ehist != NULL && hist != NULL &&
                   ehist > eff && hist > ehist);
         }
+        /* Cluster envelope-headroom histogram (1.77.0):
+         * three envelopes at 0 under the 5.50 floor, so
+         * headroom 5.50 each in (4,6] -- cumulative
+         * 0/0/0/3/3/3, sum 16.50, count 3 -- after
+         * pulse_phi_threshold_effective, before pulse_phi. */
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_bucket{le=\"2\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_bucket{le=\"3\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_bucket{le=\"4\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_bucket{le=\"6\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_bucket{le=\"8\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_sum 16.50\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_count 3\n") != NULL);
+        {
+            const char *ehist = strstr(preply, "# TYPE pulse_phi_threshold_effective histogram\n");
+            const char *hhist = strstr(preply, "# TYPE pulse_phi_envelope_headroom histogram\n");
+            const char *hist = strstr(preply, "# TYPE pulse_phi histogram\n");
+            CHECK(ehist != NULL && hhist != NULL && hist != NULL &&
+                  hhist > ehist && hist > hhist);
+        }
         g_phi_mode = 0;
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
         CHECK(strstr(preply, "pulse_phi_threshold_effective_count 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_envelope_headroom_count 0\n") != NULL);
         g_phi_mode = 1;
         g_phi_adaptive = 0;
     }
@@ -4494,6 +4533,9 @@ int main(void) {
     /* Cluster effective-threshold histogram (1.76.0): always
      * present, all zeros / 0 members while not adapting. */
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
+    /* Cluster envelope-headroom histogram (1.77.0): always
+     * present, all zeros / 0 members while not adapting. */
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHIST [0,0,0,0,0,0] 0\n") != NULL);
     g_phi_adaptive = 1;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE 127.0.0.1:17901 5.50\n") != NULL);
@@ -4519,16 +4561,30 @@ int main(void) {
         CHECK(eff != NULL && ehist != NULL && cphi != NULL &&
               ehist > eff && cphi > ehist);
     }
+    /* Cluster envelope-headroom histogram (1.77.0): three
+     * envelopes at 0 under the 5.50 floor, headroom 5.50
+     * each in (4,6], after PHITHRESHOLDEFFECTIVEHIST and
+     * before CLUSTERPHIHIST; JSON mirrors it after
+     * phi_threshold_effective, before probe_rate. */
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHIST [0,0,0,3,0,0] 3\n") != NULL);
+    {
+        const char *ehist = strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST ");
+        const char *hhist = strstr(reply, "\nPHIENVELOPEHEADROOMHIST ");
+        const char *cphi = strstr(reply, "\nCLUSTERPHIHIST ");
+        CHECK(ehist != NULL && hhist != NULL && cphi != NULL &&
+              hhist > ehist && cphi > hhist);
+    }
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
-    CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"phi_envelope_headroom\":{\"members\":3,\"hist\":[0,0,0,3,0,0]},\"probe_rate\"") != NULL);
     g_phi_mode = 0;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
+    CHECK(strstr(reply, "\nPHIENVELOPEHEADROOMHIST [0,0,0,0,0,0] 0\n") != NULL);
     g_phi_mode = 1;
     g_phi_adaptive = 0;
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
-    CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     /* JSON phi buckets (1.29.0): canned [0.08,0.30,0.80] ->
      * [2,1,0,0,0,0] after phi_history; self/no-history null. */
@@ -4550,7 +4606,7 @@ int main(void) {
     /* JSON cluster phi histogram (1.35.0): phi mode off, so
      * members 0 / all-zero hist, before probe_rate; METRICS
      * above likewise carried the zero CLUSTERPHIHIST line. */
-    CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_envelope_headroom\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
     /* JSON cluster flap-count histogram (1.37.0): members 3
      * (canned counts 2 / DEAD 1 / never-flapped 0; self
      * excluded), raw hist, before rtt_mean_ms. */
