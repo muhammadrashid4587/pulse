@@ -2241,6 +2241,25 @@ int main(void) {
     CHECK(strcmp(reply, "END seed_rejoin_pending=1\n") == 0);
     CHECK(send_cmd(18991, "PEERS\n", reply, sizeof reply) > 0);
     CHECK(strcmp(reply, "END seed_rejoin_pending=1\n") == 0);
+
+    /* Pending seed retries on the STATUS/METRICS/JSON/
+     * PROMETHEUS END lines (1.70.0): the same canned seed
+     * mid-retry, so each one-shot summary reply closes
+     * END seed_rejoin_pending=1 read fresh, END keeping
+     * its position as the prefix. The =0 forms are checked
+     * where each reply is exercised below. */
+    {
+        static const char *cmds[4] = {"STATUS\n", "METRICS\n",
+                                      "JSON\n", "PROMETHEUS\n"};
+        const char *tail = "END seed_rejoin_pending=1\n";
+        size_t tlen = strlen(tail);
+        for (int i = 0; i < 4; i++) {
+            CHECK(send_cmd(18991, cmds[i], reply, sizeof reply) > 0);
+            size_t rlen = strlen(reply);
+            CHECK(rlen >= tlen &&
+                  strcmp(reply + rlen - tlen, tail) == 0);
+        }
+    }
     g_metrics_mode = 0;
 
     /* PEERS on an empty table is just the END line too,
@@ -2443,7 +2462,7 @@ int main(void) {
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
         while (line) {
-            if (strcmp(line, "END") == 0) break;
+            if (strcmp(line, "END seed_rejoin_pending=0") == 0) break;
             if (ncphihist < 1) {
                 /* Cluster phi histogram (1.35.0): one
                  * CLUSTERPHIHIST line after the (absent, phi
@@ -2698,7 +2717,8 @@ int main(void) {
         CHECK(nseedfailureshist == 1);
         CHECK(nseedagehist == 1);
         CHECK(nseeddueinhist == 1);
-        CHECK(line != NULL && strcmp(line, "END") == 0);
+        CHECK(line != NULL &&
+              strcmp(line, "END seed_rejoin_pending=0") == 0);
     }
 
     /* Phi suspicion threshold in METRICS (0.45.0): the fake hook
@@ -2777,7 +2797,7 @@ int main(void) {
         char sreply[512];
         CHECK(send_cmd(18991, "STATUS\n", sreply, sizeof sreply) > 0);
         CHECK(strstr(sreply, " total=") != NULL);
-        CHECK(strstr(sreply, " seed_rejoin_pending=0\nEND\n") != NULL);
+        CHECK(strstr(sreply, " seed_rejoin_pending=0\nEND seed_rejoin_pending=0\n") != NULL);
     }
     /* Per-member seed fields in JSON (1.55.0, countdown
      * 1.58.0): with canned metrics all zero, every member
@@ -3554,7 +3574,7 @@ int main(void) {
             CHECK(send_cmd(18991, "STATUS\n", sreply,
                            sizeof sreply) > 0);
             CHECK(strstr(sreply,
-                         " seed_rejoin_pending=1\nEND\n") != NULL);
+                         " seed_rejoin_pending=1\nEND seed_rejoin_pending=1\n") != NULL);
         }
         CHECK(strstr(preply, "pulse_adaptive_fast_cycles_total 5\n") != NULL);
         CHECK(strstr(preply, "pulse_suspect_refuted_total 1\n") != NULL);
@@ -4192,9 +4212,12 @@ int main(void) {
         CHECK(strstr(preply, "pulse_peer_file_bad 0\n") != NULL);
         CHECK(strstr(preply, "pulse_peer_file_last_reload_seconds 1700000000\n") != NULL);
         CHECK(strstr(preply, "pulse_peer_file_last_mtime_seconds 1699999000\n") != NULL);
-        /* The reply ends with END, like every other one-shot. */
+        /* The reply ends with END trailing the pending
+         * count (1.70.0), like every other one-shot. */
         size_t plen = strlen(preply);
-        CHECK(plen >= 4 && strcmp(preply + plen - 4, "END\n") == 0);
+        const char *ptail = "END seed_rejoin_pending=1\n";
+        CHECK(plen >= strlen(ptail) &&
+              strcmp(preply + plen - strlen(ptail), ptail) == 0);
     }
     /* Full 64-member table in PROMETHEUS (0.82.0): the reply is
      * built in a buffer that grows as needed, so 64
@@ -4245,9 +4268,12 @@ int main(void) {
             }
             CHECK(n == 63);
         }
-        /* The reply ends with END, like every other one-shot. */
+        /* The reply ends with END trailing the pending
+         * count (1.70.0), like every other one-shot. */
         size_t blen = strlen(bigreply);
-        CHECK(blen >= 4 && strcmp(bigreply + blen - 4, "END\n") == 0);
+        const char *btail = "END seed_rejoin_pending=1\n";
+        CHECK(blen >= strlen(btail) &&
+              strcmp(bigreply + blen - strlen(btail), btail) == 0);
     }
     g_full_table = 0;
     g_phi_mode = 0;
@@ -4311,7 +4337,7 @@ int main(void) {
     {
         const char *metrics = strstr(reply, "METRICS ");
         const char *phi = strstr(reply, "\nPHI 127.0.0.1:17901 30.00\n");
-        const char *end = strstr(reply, "\nEND\n");
+        const char *end = strstr(reply, "\nEND seed_rejoin_pending=1\n");
         CHECK(metrics != NULL && phi != NULL && end != NULL &&
               phi > metrics && end > phi);
     }
@@ -4330,7 +4356,7 @@ int main(void) {
         const char *phi = strstr(reply, "\nPHI 127.0.0.1:17901 30.00\n");
         const char *phihist =
             strstr(reply, "\nPHIHIST 127.0.0.1:17901 0.80 0.80 3 [2,1,0,0,0,0]\n");
-        const char *end = strstr(reply, "\nEND\n");
+        const char *end = strstr(reply, "\nEND seed_rejoin_pending=1\n");
         CHECK(phi != NULL && phihist != NULL && end != NULL &&
               phihist > phi && end > phihist);
     }

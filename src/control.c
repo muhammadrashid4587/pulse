@@ -453,7 +453,8 @@ static int json_escape(const char *s, char *dst, size_t cap) {
 }
 
 /* Pending seed retries on the MEMBERS/PEERS END lines
- * (1.68.0) and the WATCH snapshot END line (1.69.0): the
+ * (1.68.0), the WATCH snapshot END line (1.69.0) and the
+ * STATUS/METRICS/JSON/PROMETHEUS END lines (1.70.0): the
  * OK LEAVE/META/RELOAD replies got the count in 1.67.0
  * and every ERR reply in 1.66.0, but the two plain
  * listing replies still ended in a bare END, so an
@@ -462,7 +463,11 @@ static int json_escape(const char *s, char *dst, size_t cap) {
  * to learn it; the WATCH snapshot likewise closed with a
  * bare END, so a consumer that keys off the snapshot
  * terminator (rather than retaining the 1.62.0 header)
- * got no seed-health reading at the bracket's close.
+ * got no seed-health reading at the bracket's close; and
+ * the four one-shot summary replies likewise closed with
+ * a bare END, so a consumer keying off their terminator
+ * (rather than the count each body already carries) got
+ * no seed-health reading at the reply's close.
  * The END line now trails the fresh count:
  * "END seed_rejoin_pending=<n>", END keeping its position
  * as the line's prefix, so parsers matching it are
@@ -900,14 +905,14 @@ static void handle_status(int fd, const control_hooks_t *hooks) {
     char line[256];
     snprintf(line, sizeof line,
              "STATUS id=%s uptime=%lld alive=%d suspect=%d dead=%d total=%d"
-             " seed_rejoin_pending=%d\n"
-             "END\n",
+             " seed_rejoin_pending=%d\n",
              hooks->self_id, (long long)uptime,
              member_count_state(&t, MEMBER_ALIVE),
              member_count_state(&t, MEMBER_SUSPECT),
              member_count_state(&t, MEMBER_DEAD), t.count,
              metrics_seed_rejoin_pending_count(&m));
-    send_all(fd, line);
+    if (send_all(fd, line) != 0) return;
+    send_end(fd, hooks);
 }
 
 static void handle_metrics(int fd, const control_hooks_t *hooks) {
@@ -2144,11 +2149,12 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
                  (long long)raw[4], (long long)raw[5], n);
         if (send_all(fd, srdihline) != 0) return;
     }
-    send_all(fd, "\nEND\n");
+    if (send_all(fd, "\n") != 0) return;
+    send_end(fd, hooks);
 }
 
 /* JSON: one machine-readable line combining STATUS, MEMBERS and
- * METRICS, then END. Member ids are host:port (IPv6 bracketed), so
+ * METRICS, then END seed_rejoin_pending=<n> (1.70.0). Member ids are host:port (IPv6 bracketed), so
  * they contain no quote or backslash and need no escaping. Phi is a
  * number when phi-accrual is on and the peer has heartbeat history,
  * null otherwise (including self). Latency means are null when there
@@ -3417,7 +3423,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"watch\":{\"subscribers\":%d,\"sessions\":%llu,"
         "\"delivered\":%llu,\"filtered\":%llu,\"dropped\":%llu,"
         "\"paused\":%d,\"event_log_cap\":%d,\"streams\":%s},"
-        "\"gossip_digest_size\":%d,\"phi_threshold\":%.2f}\nEND\n",
+        "\"gossip_digest_size\":%d,\"phi_threshold\":%.2f}\n",
         (long long)m.suspected, (long long)m.dead, (long long)m.refutes,
         (long long)m.joins, (long long)m.seed_rejoins, srjson, srljson,
         srbjson, srfjson, srajson, srdjson, srdijson,
@@ -3473,12 +3479,14 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         gossip_digest_size_or_default(hooks),
         phi_threshold_or_default(hooks));
     if (w < 0 || (size_t)w >= sizeof buf - used) return;
-    send_all(fd, buf);
+    if (send_all(fd, buf) != 0) return;
+    send_end(fd, hooks);
 }
 
 /* Prometheus exposition format (0.35.0): the same values METRICS and
  * JSON report, as Prometheus text format — one "# HELP" / "# TYPE"
- * pair per metric family, then "name value" lines, then END (the
+ * pair per metric family, then "name value" lines, then
+ * END seed_rejoin_pending=<n> (1.70.0; the
  * control plane's usual trailer; this is the exposition format, not
  * an HTTP endpoint — scrape it with pulse-ctl, or point a scraper
  * at a tiny exporter that forwards the command). Counters are the
@@ -6036,7 +6044,7 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
     if (!ok) { free(buf); return; } /* allocation failed: send nothing, as in handle_json */
     if (send_all(fd, buf) != 0) { free(buf); return; }
     free(buf);
-    send_all(fd, "END\n");
+    send_end(fd, hooks);
 }
 
 static void handle_leave(int fd, const control_hooks_t *hooks,

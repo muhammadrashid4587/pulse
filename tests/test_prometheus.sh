@@ -157,7 +157,7 @@ if [ -n "$P1" ] \
    && ! printf '%s' "$P1" | grep -q 'pulse_member_phi_history_bucket{member=' \
    && ! printf '%s' "$P1" | grep -q 'pulse_member_phi_history_sum{member=' \
    && ! printf '%s' "$P1" | grep -q 'pulse_member_phi_history_count{member=' \
-   && printf '%s' "$P1" | tail -n 1 | grep -q '^END$'; then
+   && printf '%s' "$P1" | tail -n 1 | grep -q '^END seed_rejoin_pending=0$'; then
     note ok "PROMETHEUS exposes the converged cluster (gauges, counters, member info, per-member RTT, peer-file gauges, END)"
 else
     note fail "PROMETHEUS exposes the converged cluster (gauges, counters, member info, per-member RTT, peer-file gauges, END)"

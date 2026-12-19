@@ -13,7 +13,8 @@
  * " seed_rejoin_pending=N" (1.66.0, the ERR gap line since
  * 1.65.0), so do the OK LEAVE/META/RELOAD replies
  * (1.67.0), and so do the MEMBERS/PEERS END lines
- * (1.68.0) and the WATCH snapshot END line (1.69.0):
+ * (1.68.0), the WATCH snapshot END line (1.69.0) and the
+ * STATUS/METRICS/JSON/PROMETHEUS END lines (1.70.0):
  * seeds with a re-JOIN retry pending, read fresh at
  * reply time, same gate as STATUS, always present, 0 a real
  * nothing-pending reading; the existing reply text keeps its
@@ -65,7 +66,9 @@
  *       is kept. See "Live peer-file reload".
  *   STATUS
  *       STATUS id=<self-id> uptime=<seconds> alive=N suspect=N dead=N
- *       total=N seed_rejoin_pending=N, then END. The trailing
+ *       total=N seed_rejoin_pending=N, then
+ *       END seed_rejoin_pending=N (pending count 1.70.0, read
+ *       fresh). The trailing
  *       pending count (1.60.0) is the 1.59.0 seed-retry count:
  *       seeds with a re-JOIN retry pending, GC'd included, 0 a
  *       real nothing-pending reading.
@@ -79,7 +82,9 @@
  *       Unknown member: ERR unknown member <id>. Self: ERR cannot
  *       leave self. Missing id: ERR usage: LEAVE <member-id>.
  *   METRICS
- *       One line of failure-detector metrics, then END:
+ *       One line of failure-detector metrics, then
+ *       END seed_rejoin_pending=N (pending count 1.70.0, read
+ *       fresh):
  *       METRICS suspected=N dead=N refutes=N joins=N
  *           adaptive_fast_cycles=N
  *           detect_latency_ms mean=X max=Y samples=N
@@ -710,7 +715,9 @@
  *       field.
  *   JSON
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
- *       JSON object on a single line, then END. Member phi is a number
+ *       JSON object on a single line, then
+ *       END seed_rejoin_pending=N (pending count 1.70.0, read
+ *       fresh). Member phi is a number
  *       when phi-accrual is on and the peer has heartbeat history,
  *       null otherwise (including self). Latency means are null when
  *       there are no samples; max is 0 then. Each member also carries
@@ -891,7 +898,9 @@
  *       rides only in the per-seed maps.
  *   PROMETHEUS
  *       The same values METRICS and JSON report, as Prometheus text
- *       exposition format, then END. Each metric family carries a
+ *       exposition format, then END seed_rejoin_pending=N
+ *       (pending count 1.70.0, read fresh). Each metric family
+ *       carries a
  *       "# HELP" and "# TYPE" line: membership counts, slow peers,
  *       uptime and current watch subscribers as gauges; the
  *       lifetime transition totals (suspected, dead, refutes,

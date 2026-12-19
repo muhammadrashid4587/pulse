@@ -84,7 +84,8 @@ else
 fi
 
 status="$(ctl 18401 STATUS)"
-if echo "$status" | grep -q "STATUS id=127.0.0.1:17401 .* total=1"; then
+if echo "$status" | grep -q "STATUS id=127.0.0.1:17401 .* total=1" \
+   && echo "$status" | grep -q "^END seed_rejoin_pending=0$"; then
     note ok "STATUS reports id and total=1"
 else
     note fail "STATUS reports id and total=1"
@@ -98,7 +99,7 @@ metrics="$(ctl 18401 METRICS)"
 if echo "$metrics" | grep -q "METRICS suspected=0 dead=0" \
    && echo "$metrics" | grep -q "detect_latency_ms mean=- max=- samples=0" \
    && echo "$metrics" | grep -q "slow_peers=0" \
-   && echo "$metrics" | grep -q "^END$"; then
+   && echo "$metrics" | grep -q "^END seed_rejoin_pending=0$"; then
     note ok "METRICS on a fresh node reports zero counts and no samples"
 else
     note fail "METRICS on a fresh node reports zero counts and no samples"
@@ -117,7 +118,7 @@ if echo "$json" | head -n 1 | python3 -c "import json,sys; json.load(sys.stdin)"
    && echo "$json" | grep -q '"low_probe_rate_peers":0' \
    && echo "$json" | grep -q '"peer_file":null' \
    && echo "$json" | grep -q '"detect_latency_ms":{"mean":null,"max":0,"samples":0,"hist":\[0,0,0,0,0\]}' \
-   && echo "$json" | grep -q "^END$"; then
+   && echo "$json" | grep -q "^END seed_rejoin_pending=0$"; then
     note ok "JSON on a fresh node is valid JSON with self member and zeroed metrics"
 else
     note fail "JSON on a fresh node is valid JSON with self member and zeroed metrics"
@@ -282,7 +283,7 @@ if echo "$json" | head -n 1 | python3 -c "import json,sys; json.load(sys.stdin)"
    && echo "$json" | grep -qE '"suspected":[1-9][0-9]*' \
    && echo "$json" | grep -qE '"detect_latency_ms":\{"mean":[0-9]+,"max":[0-9]+,"samples":[1-9][0-9]*,"hist":\[[0-9,]+\]\}' \
    && echo "$json" | grep -qE '"suspect_to_dead_ms":\{"mean":[0-9]+,"max":[0-9]+,"samples":[1-9][0-9]*,"hist":\[[0-9,]+\]\}' \
-   && echo "$json" | grep -q "^END$"; then
+   && echo "$json" | grep -q "^END seed_rejoin_pending=0$"; then
     note ok "JSON after the kill lists the dead member with measured latencies"
 else
     note fail "JSON after the kill lists the dead member with measured latencies"
