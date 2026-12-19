@@ -51,6 +51,21 @@
 #define PULSE_RTT_MEAN_HIST_NBOUNDS 5
 #define PULSE_RTT_MEAN_HIST_BUCKETS 6
 
+/* Cluster effective-threshold histogram (1.76.0): bucket bounds
+ * for the distribution of current per-member adaptive bars
+ * (phi_threshold_effective). Six buckets: <=2, (2,4], (4,6],
+ * (6,8], (8,10], >10 -- 8 is the default configured floor, so
+ * an unadapted peer at the default lands in (6,8], a peer whose
+ * healthy envelope lifted its bar (envelope below the floor,
+ * plus the 2.0 margin) lands in (8,10], and >10 means a floor
+ * configured above the default; the 2/4/6 bounds split the
+ * low floors a LAN deployment might configure. A bar exactly
+ * at a bound lands in that bound's bucket, the Prometheus le
+ * rule the other cluster histograms use. */
+#define PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BOUNDS { 2.0, 4.0, 6.0, 8.0, 10.0 }
+#define PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS 5
+#define PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS 6
+
 /* Cluster flap-count histogram (1.37.0): bucket bounds for the
  * distribution of current per-member lifetime flap counts.
  * Six buckets: <=0 (never flapped), (0,1] (once), (1,3],
@@ -960,6 +975,28 @@ int member_probe_rate_hist(const member_table_t *t,
  * for the PROMETHEUS _sum. 0 and all-zero raw for a NULL table. */
 int member_phi_hist(const member_table_t *t, const char *self_id,
                     int64_t now, int64_t *raw, double *sum);
+/* Cluster effective-threshold histogram (1.76.0): the
+ * distribution of the current per-member adaptive bars
+ * (phi_adaptive_threshold(floor_threshold, healthy_max), the
+ * JSON/WATCH/METRICS/PROMETHEUS per-member value) across the
+ * table -- one sample per non-self member, no heartbeat
+ * history needed (a peer with none yet carries the configured
+ * floor, the threshold that would fire, exactly as the
+ * per-member value reports it; SUSPECT and DEAD members keep
+ * their last bar until GC; self excluded) -- as raw counts in
+ * PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BOUNDS buckets (<=2,
+ * (2,4], (4,6], (6,8], (8,10], >10), a bar exactly at a bound
+ * in that bound's bucket (the Prometheus le rule). The
+ * adaptive/phi-mode gate is the caller's, like member_phi_hist
+ * leaves the phi-mode flag to its caller. Snapshot of current
+ * bars, not a lifetime counter: buckets sum to the returned
+ * member count, and *sum (when non-NULL) is the sum of those
+ * bars for the PROMETHEUS _sum. 0 and all-zero raw for a NULL
+ * table. */
+int member_phi_threshold_effective_hist(const member_table_t *t,
+                                        const char *self_id,
+                                        double floor_threshold,
+                                        int64_t *raw, double *sum);
 /* Cluster RTT-mean histogram (1.36.0): the distribution of the
  * current per-member mean probe RTTs across the table -- one
  * sample per non-self member that has answered at least one

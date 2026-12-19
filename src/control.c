@@ -1099,6 +1099,43 @@ static void handle_metrics(int fd, const control_hooks_t *hooks) {
             if (send_all(fd, effline) != 0) return;
         }
     }
+    /* Cluster effective-threshold histogram (1.76.0): the
+     * per-member adaptive bars above as one distribution --
+     * "PHITHRESHOLDEFFECTIVEHIST [a,b,c,d,e,f] <members>", raw
+     * six-bucket counts (<=2, (2,4], (4,6], (6,8], (8,10],
+     * >10; 8 the default floor, (8,10] a lifted bar, bound in
+     * its own bucket) summing to <members>, every non-self
+     * member (no heartbeat history needed, the floor before
+     * any envelope is learned; DEAD keeps its last bar until
+     * GC; self excluded), after the PHITHRESHOLDEFFECTIVE
+     * lines and before CLUSTERPHIHIST. Always present like
+     * CLUSTERPHIHIST, all zeros / 0 members when not adapting
+     * (the per-member lines above are absent then; the zero
+     * histogram is how the cluster shape says the same), a
+     * snapshot of current bars, not a lifetime counter, so a
+     * cluster of jittery peers walks right of the floor bucket
+     * without bucketing every member line client-side. Same
+     * raw counts JSON reports as metrics.phi_threshold_effective
+     * and PROMETHEUS as cumulative pulse_phi_threshold_effective. */
+    {
+        int adapting = hooks->phi_adaptive &&
+            hooks->phi_adaptive(hooks->ctx) &&
+            hooks->phi_enabled && hooks->phi_enabled(hooks->ctx);
+        int64_t raw[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+        int n = adapting
+            ? member_phi_threshold_effective_hist(
+                  &t, hooks->self_id,
+                  phi_threshold_or_default(hooks), raw, NULL)
+            : (memset(raw, 0, sizeof raw), 0);
+        char effhistline[160];
+        snprintf(effhistline, sizeof effhistline,
+                 "\nPHITHRESHOLDEFFECTIVEHIST "
+                 "[%lld,%lld,%lld,%lld,%lld,%lld] %d",
+                 (long long)raw[0], (long long)raw[1],
+                 (long long)raw[2], (long long)raw[3],
+                 (long long)raw[4], (long long)raw[5], n);
+        if (send_all(fd, effhistline) != 0) return;
+    }
     /* Cluster phi histogram (1.35.0): the current per-member
      * live phi values above as one distribution --
      * "CLUSTERPHIHIST [a,b,c,d,e,f] <members>", raw six-bucket
@@ -3215,6 +3252,31 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
              (long long)cphi_raw[0], (long long)cphi_raw[1],
              (long long)cphi_raw[2], (long long)cphi_raw[3],
              (long long)cphi_raw[4], (long long)cphi_raw[5]);
+    /* Cluster effective-threshold histogram (1.76.0): the
+     * per-member "phi_threshold_effective" bars as one
+     * distribution in the metrics object -- raw six-bucket
+     * counts (<=2, (2,4], (4,6], (6,8], (8,10], >10; 8 the
+     * default floor, (8,10] a lifted bar) summing to
+     * "members", every non-self member (no heartbeat history
+     * needed, the floor before any envelope is learned; DEAD
+     * keeps its last bar until GC; self excluded). Always
+     * present, all zeros with 0 members when not adapting,
+     * like metrics.phi with phi mode off; a snapshot of
+     * current bars, not a lifetime counter. Same raw counts
+     * METRICS reports as PHITHRESHOLDEFFECTIVEHIST and
+     * PROMETHEUS as cumulative pulse_phi_threshold_effective. */
+    int64_t ceff_raw[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+    int ceff_members = (phi_on && hooks->phi_adaptive &&
+                        hooks->phi_adaptive(hooks->ctx))
+        ? member_phi_threshold_effective_hist(
+              &t, hooks->self_id, phi_threshold_or_default(hooks),
+              ceff_raw, NULL)
+        : (memset(ceff_raw, 0, sizeof ceff_raw), 0);
+    char ceffhist[96];
+    snprintf(ceffhist, sizeof ceffhist, "%lld,%lld,%lld,%lld,%lld,%lld",
+             (long long)ceff_raw[0], (long long)ceff_raw[1],
+             (long long)ceff_raw[2], (long long)ceff_raw[3],
+             (long long)ceff_raw[4], (long long)ceff_raw[5]);
     /* Cluster probe-rate histogram (1.34.0): the per-member
      * live windowed "probe_rate" values as one distribution in
      * the metrics object -- raw six-bucket counts (<=0.5,
@@ -3459,6 +3521,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         "\"seed_rejoin_next_due_in_ms_hist\":{\"members\":%d,\"hist\":[%s]},"
         "\"rtt_mean_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"phi\":{\"members\":%d,\"hist\":[%s]},"
+        "\"phi_threshold_effective\":{\"members\":%d,\"hist\":[%s]},"
         "\"probe_rate\":{\"members\":%d,\"hist\":[%s]},"
         "\"suspect_age_ms\":{\"members\":%d,\"hist\":[%s]},"
         "\"last_seen_age_ms\":{\"members\":%d,\"hist\":[%s]},"
@@ -3511,6 +3574,7 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
         seed_due_in_members, srdihist,
         rm_members, rmhist,
         cphi_members, cphihist,
+        ceff_members, ceffhist,
         prate_members, pratehist, sa_members, sahist,
         ls_members, lshist, lg_members, lghist,
         pfjson, ws.current,
@@ -5096,6 +5160,51 @@ static void handle_prometheus(int fd, const control_hooks_t *hooks) {
                     phi_threshold_or_default(hooks),
                     t.members[i].phi.healthy_max)) == 0;
         }
+    }
+    /* Cluster effective-threshold histogram (1.76.0): the
+     * per-member gauges above as one cumulative histogram over
+     * current adaptive bars -- pulse_phi_threshold_effective,
+     * le 2/4/6/8/10/+Inf (8 the default floor, (8,10] a lifted
+     * bar, >10 a floor configured above the default), _sum the
+     * bars summed to two decimals like the gauges, _count the
+     * members counted (every non-self member, no heartbeat
+     * history needed, DEAD until GC), so a scraper can alert
+     * on the share of the cluster judged above the floor
+     * without aggregating every member series. Always emitted
+     * like pulse_phi below, all zeros when not adapting (the
+     * per-member gauge above is absent then); raw buckets are
+     * successive differences, matching JSON/METRICS. Snapshot
+     * at scrape time, not lifetime observations. */
+    {
+        static const double bounds[] =
+            PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BOUNDS;
+        int64_t raw[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+        double sum = 0.0;
+        int n = (phi_on && hooks->phi_adaptive &&
+                 hooks->phi_adaptive(hooks->ctx))
+            ? member_phi_threshold_effective_hist(
+                  &t, hooks->self_id,
+                  phi_threshold_or_default(hooks), raw, &sum)
+            : (memset(raw, 0, sizeof raw), 0);
+        ok &= prom_add(&buf, &cap, &used,
+            "# HELP pulse_phi_threshold_effective Current "
+            "effective (adaptive) phi thresholds across members.\n"
+            "# TYPE pulse_phi_threshold_effective histogram\n") == 0;
+        int64_t cum = 0;
+        for (int b = 0; b < PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS;
+             b++) {
+            cum += raw[b];
+            ok &= prom_add(&buf, &cap, &used,
+                "pulse_phi_threshold_effective_bucket{le=\"%g\"} "
+                "%lld\n",
+                bounds[b], (long long)cum) == 0;
+        }
+        cum += raw[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_NBOUNDS];
+        ok &= prom_add(&buf, &cap, &used,
+            "pulse_phi_threshold_effective_bucket{le=\"+Inf\"} %lld\n"
+            "pulse_phi_threshold_effective_sum %.2f\n"
+            "pulse_phi_threshold_effective_count %d\n",
+            (long long)cum, sum, n) == 0;
     }
     /* Cluster phi histogram (1.35.0): the per-member gauges
      * above as one cumulative histogram over current live phi

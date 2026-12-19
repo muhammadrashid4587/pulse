@@ -195,7 +195,7 @@ else
     note fail "adaptive METRICS reports C1's effective threshold (got '$EFF_M')"
     ctl 18331 METRICS | grep -i phi || true
 fi
-if ctl 18333 METRICS | grep -q "PHITHRESHOLDEFFECTIVE"; then
+if ctl 18333 METRICS | grep -q "^PHITHRESHOLDEFFECTIVE "; then
     note fail "plain METRICS carries no effective threshold"
 else
     note ok "plain METRICS carries no effective threshold"
@@ -217,6 +217,42 @@ if ctl 18333 PROMETHEUS | grep -q "pulse_member_phi_threshold_effective"; then
     note fail "plain PROMETHEUS carries no effective threshold"
 else
     note ok "plain PROMETHEUS carries no effective threshold"
+fi
+
+# 3e. Cluster effective-threshold histogram (1.76.0): A1's
+# one bar buckets on all three surfaces (METRICS raw hist,
+# JSON metrics.phi_threshold_effective, PROMETHEUS cumulative
+# count), while B1 carries the always-present zero shape.
+if python3 - "$CTL" <<'PYEOF'
+import json, re, subprocess, sys
+ctl = sys.argv[1]
+def run(port, cmd):
+    return subprocess.check_output([ctl, f"127.0.0.1:{port}", cmd],
+                                   text=True)
+m = re.search(r"^PHITHRESHOLDEFFECTIVEHIST \[([0-9,]+)\] (\d+)$",
+              run(18331, "METRICS"), re.M)
+assert m and int(m.group(2)) == 1, m
+assert sum(int(x) for x in m.group(1).split(",")) == 1
+d = json.loads(run(18331, "JSON").splitlines()[0])
+h = d["metrics"]["phi_threshold_effective"]
+assert h["members"] == 1 and sum(h["hist"]) == 1, h
+p = run(18331, "PROMETHEUS")
+assert "pulse_phi_threshold_effective_count 1\n" in p
+assert 'pulse_phi_threshold_effective_bucket{le="+Inf"} 1' in p
+m = re.search(r"^PHITHRESHOLDEFFECTIVEHIST \[([0-9,]+)\] (\d+)$",
+              run(18333, "METRICS"), re.M)
+assert m and m.group(1) == "0,0,0,0,0,0" and m.group(2) == "0", m
+d = json.loads(run(18333, "JSON").splitlines()[0])
+h = d["metrics"]["phi_threshold_effective"]
+assert h == {"members": 0, "hist": [0, 0, 0, 0, 0, 0]}, h
+assert "pulse_phi_threshold_effective_count 0\n" in run(18333, "PROMETHEUS")
+PYEOF
+then
+    note ok "cluster effective-threshold histogram on METRICS/JSON/PROMETHEUS (adaptive 1 member, plain zero)"
+else
+    note fail "cluster effective-threshold histogram on METRICS/JSON/PROMETHEUS"
+    ctl 18331 METRICS | grep -i phi || true
+    ctl 18333 METRICS | grep -i phi || true
 fi
 
 # 5. A real death is still detected by the adaptive node: SIGKILL

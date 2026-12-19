@@ -995,6 +995,42 @@ int main(void) {
         CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
     }
 
+    /* Cluster effective-threshold histogram (1.76.0): current
+     * adaptive bars bucketed on 2/4/6/8/10. Floor 2.0 with
+     * healthy envelopes 0/2/4/6/8/9 gives bars 2/4/6/8/10/11,
+     * one per bucket (bound in its own bucket). Self (even
+     * with an envelope) excluded; no heartbeat history needed
+     * (the floor bar counts); SUSPECT and DEAD keep their bar. */
+    {
+        member_table_t teff;
+        member_table_init(&teff);
+        static const double env[] = {0, 2, 4, 6, 8, 9};
+        member_t *self = member_add(&teff, "127.0.0.1:17444", &a4, 1);
+        self->phi.healthy_max = 99;
+        for (int i = 0; i < 6; i++) {
+            char id[64];
+            snprintf(id, sizeof id, "127.0.0.1:%d", 17445 + i);
+            member_t *mm = member_add(&teff, id, &a4, 1);
+            mm->phi.healthy_max = env[i];
+            if (i == 4) mm->state = MEMBER_SUSPECT;
+            if (i == 5) mm->state = MEMBER_DEAD;
+        }
+        int64_t raw[PULSE_PHI_THRESHOLD_EFFECTIVE_HIST_BUCKETS];
+        double sum = -1.0;
+        int n = member_phi_threshold_effective_hist(
+            &teff, "127.0.0.1:17444", 2.0, raw, &sum);
+        CHECK(n == 6);
+        CHECK(raw[0] == 1 && raw[1] == 1 && raw[2] == 1 &&
+              raw[3] == 1 && raw[4] == 1 && raw[5] == 1);
+        CHECK(sum == 41.0);
+        CHECK(member_phi_threshold_effective_hist(
+                  &teff, "127.0.0.1:17444", 2.0, raw, NULL) == 6);
+        sum = -1.0;
+        CHECK(member_phi_threshold_effective_hist(
+                  NULL, NULL, 2.0, raw, &sum) == 0);
+        CHECK(raw[0] == 0 && raw[5] == 0 && sum == 0.0);
+    }
+
     /* Cluster RTT-mean histogram (1.36.0): current per-member
      * means bucketed on 1/5/10/50/100. Means 0/1/5/10/50/100/101
      * give [2,1,1,1,1,1] (bound in its own bucket). Self (even

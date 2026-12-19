@@ -572,6 +572,27 @@
  *       of current phi, not the sampled history and not a
  *       lifetime counter; cluster-level, no per-member
  *       SNAPSHOT/EVENT field.
+ *       Cluster effective-threshold histogram (1.76.0): the
+ *       current per-member adaptive bars
+ *       (phi_threshold_effective) as one distribution -- raw
+ *       six buckets (<=2, (2,4], (4,6], (6,8], (8,10], >10;
+ *       8 the default floor, (8,10] a lifted bar, >10 a floor
+ *       above the default, bound in its own bucket) summing
+ *       to every non-self member (no heartbeat history
+ *       needed, the floor before any envelope is learned;
+ *       SUSPECT/DEAD keep their last bar until GC; self
+ *       excluded) -- as a "PHITHRESHOLDEFFECTIVEHIST
+ *       [a,b,c,d,e,f] <members>" line after the
+ *       PHITHRESHOLDEFFECTIVE lines in METRICS,
+ *       "phi_threshold_effective":{"members":N,"hist":[...]}
+ *       in the JSON metrics object (after phi, before
+ *       probe_rate), and the cumulative
+ *       pulse_phi_threshold_effective histogram (_sum/_count)
+ *       in PROMETHEUS after the per-member gauge. Always
+ *       present, all zeros / 0 members when not adapting
+ *       (the per-member lines/gauge are absent then).
+ *       Snapshot of current bars, not a lifetime counter;
+ *       cluster-level, no per-member SNAPSHOT/EVENT field.
  *       Cluster RTT-mean histogram (1.36.0): the current
  *       per-member mean probe RTTs as one distribution -- raw
  *       six buckets (<=1, (1,5], (5,10], (10,50], (50,100],

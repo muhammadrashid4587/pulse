@@ -934,15 +934,17 @@ static int metrics_wait_contains(int port, const char *needle,
  * racing a single read. Returns 1 when found. */
 static int json_wait_contains(int port, const char *needle,
                               int timeout_ms) {
-    /* 8 KB, not 4: the reply holds every member object whole —
+    /* 16 KB, not 4: the reply holds every member object whole —
      * each with its phi history, probe-rate history and traffic —
      * plus the metrics and the watch streams at the end, and the
      * needles here live in that trailing watch object. A per-member
      * field (1.1.0 added "phi_threshold_effective", ~30 bytes a
      * member) pushed the reply past 4 KB, so send_cmd stopped
      * reading before the watch object and these polls timed out
-     * looking for sessions that were there all along. */
-    char reply[8192];
+     * looking for sessions that were there all along; the cluster
+     * effective-threshold histogram (1.76.0) then pushed it past
+     * 8 KB the same way. */
+    char reply[16384];
     int64_t deadline = pulse_now_ms() + timeout_ms;
     for (;;) {
         if (send_cmd(port, "JSON\n", reply, sizeof reply) > 0 &&
@@ -2498,14 +2500,24 @@ int main(void) {
         const char *want_relay[2] = {
             "RELAY 127.0.0.1:17901 4 1 2",
             "RELAY 127.0.0.1:17903 0 0 5"};
-        int ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
+        int neffhist = 0, ncphihist = 0, nsushist = 0, nprhist = 0, nseen = 0, nseenhist = 0, ngossip = 0, ngossiphist = 0, nrtt = 0, nrttmean = 0, nrtthist = 0, nprobes = 0, nprobehist = 0, nratehist = 0, nflap = 0;
         int ntraffic = 0, ndetect = 0, nsuspectdead = 0, nrefute = 0, nindirect = 0, nindirecthist = 0, nrelay = 0, nrelayhist = 0, nseedhist = 0, nseedbackoffhist = 0, nseedfailureshist = 0, nseedagehist = 0, nseeddueinhist = 0, nflaphist = 0, nflaps10mhist = 0, ntraffichist = 0;
         char *save = NULL;
         char *line = strtok_r(reply + sizeof metrics_line - 1, "\n",
                               &save);
         while (line) {
             if (strcmp(line, "END seed_rejoin_pending=0") == 0) break;
-            if (ncphihist < 1) {
+            if (neffhist < 1) {
+                /* Cluster effective-threshold histogram
+                 * (1.76.0): one PHITHRESHOLDEFFECTIVEHIST line
+                 * before CLUSTERPHIHIST, all zeros / 0 members
+                 * -- not adapting in this canned reply, always
+                 * present like the other cluster histograms. */
+                CHECK(strcmp(line,
+                             "PHITHRESHOLDEFFECTIVEHIST "
+                             "[0,0,0,0,0,0] 0") == 0);
+                neffhist++;
+            } else if (ncphihist < 1) {
                 /* Cluster phi histogram (1.35.0): one
                  * CLUSTERPHIHIST line after the (absent, phi
                  * mode off) PHI lines, all zeros / 0 members --
@@ -4372,6 +4384,13 @@ int main(void) {
          * pulse_member_phi and before the pulse_phi
          * histogram. Phi mode off: absent again. */
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
+        /* Cluster effective-threshold histogram (1.76.0):
+         * always present like pulse_phi, all zeros / count 0
+         * while not adapting. */
+        CHECK(strstr(preply, "# TYPE pulse_phi_threshold_effective histogram\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"+Inf\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_sum 0.00\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_count 0\n") != NULL);
         g_phi_adaptive = 1;
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "# TYPE pulse_member_phi_threshold_effective gauge\n") != NULL);
@@ -4386,9 +4405,29 @@ int main(void) {
             CHECK(phi != NULL && eff != NULL && hist != NULL &&
                   eff > phi && hist > eff);
         }
+        /* Cluster effective-threshold histogram (1.76.0):
+         * three bars at the 5.50 floor, in (4,6] -- cumulative
+         * 0/0/3/3/3/3, sum 16.50, count 3 -- after the
+         * per-member gauge and before pulse_phi. */
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"2\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"4\"} 0\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"6\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"8\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"10\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_bucket{le=\"+Inf\"} 3\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_sum 16.50\n") != NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_count 3\n") != NULL);
+        {
+            const char *eff = strstr(preply, "pulse_member_phi_threshold_effective{member=");
+            const char *ehist = strstr(preply, "# TYPE pulse_phi_threshold_effective histogram\n");
+            const char *hist = strstr(preply, "# TYPE pulse_phi histogram\n");
+            CHECK(eff != NULL && ehist != NULL && hist != NULL &&
+                  ehist > eff && hist > ehist);
+        }
         g_phi_mode = 0;
         CHECK(send_cmd(18991, "PROMETHEUS\n", preply, sizeof preply) > 0);
         CHECK(strstr(preply, "pulse_member_phi_threshold_effective") == NULL);
+        CHECK(strstr(preply, "pulse_phi_threshold_effective_count 0\n") != NULL);
         g_phi_mode = 1;
         g_phi_adaptive = 0;
     }
@@ -4451,7 +4490,10 @@ int main(void) {
      * bar kept until GC) -- self carries none, and the
      * lines sit after PHI and before CLUSTERPHIHIST.
      * Phi mode off with adaptive still on: absent again. */
-    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVE") == NULL);
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
+    /* Cluster effective-threshold histogram (1.76.0): always
+     * present, all zeros / 0 members while not adapting. */
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
     g_phi_adaptive = 1;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE 127.0.0.1:17901 5.50\n") != NULL);
@@ -4465,13 +4507,28 @@ int main(void) {
         CHECK(phi != NULL && eff != NULL && cphi != NULL &&
               eff > phi && cphi > eff);
     }
+    /* Cluster effective-threshold histogram (1.76.0): three
+     * bars at the 5.50 floor in (4,6], after the per-member
+     * lines and before CLUSTERPHIHIST; JSON mirrors it after
+     * metrics.phi, before probe_rate. */
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,3,0,0,0] 3\n") != NULL);
+    {
+        const char *eff = strstr(reply, "\nPHITHRESHOLDEFFECTIVE ");
+        const char *ehist = strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST ");
+        const char *cphi = strstr(reply, "\nCLUSTERPHIHIST ");
+        CHECK(eff != NULL && ehist != NULL && cphi != NULL &&
+              ehist > eff && cphi > ehist);
+    }
+    CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
+    CHECK(strstr(reply, "\"phi_threshold_effective\":{\"members\":3,\"hist\":[0,0,3,0,0,0]},\"probe_rate\"") != NULL);
     g_phi_mode = 0;
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
-    CHECK(strstr(reply, "PHITHRESHOLDEFFECTIVE") == NULL);
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVE ") == NULL);
+    CHECK(strstr(reply, "\nPHITHRESHOLDEFFECTIVEHIST [0,0,0,0,0,0] 0\n") != NULL);
     g_phi_mode = 1;
     g_phi_adaptive = 0;
     CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
-    CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi\":{\"members\":1,\"hist\":[0,0,0,0,0,1]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
     CHECK(send_cmd(18991, "METRICS\n", reply, sizeof reply) > 0);
     /* JSON phi buckets (1.29.0): canned [0.08,0.30,0.80] ->
      * [2,1,0,0,0,0] after phi_history; self/no-history null. */
@@ -4493,7 +4550,7 @@ int main(void) {
     /* JSON cluster phi histogram (1.35.0): phi mode off, so
      * members 0 / all-zero hist, before probe_rate; METRICS
      * above likewise carried the zero CLUSTERPHIHIST line. */
-    CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
+    CHECK(strstr(reply, "\"phi\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"phi_threshold_effective\":{\"members\":0,\"hist\":[0,0,0,0,0,0]},\"probe_rate\"") != NULL);
     /* JSON cluster flap-count histogram (1.37.0): members 3
      * (canned counts 2 / DEAD 1 / never-flapped 0; self
      * excluded), raw hist, before rtt_mean_ms. */
