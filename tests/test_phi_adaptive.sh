@@ -474,7 +474,8 @@ fi
 
 # 3h. Threshold-history summary and list (1.80.0/1.81.0),
 # headroom-history summary and list (1.84.0/1.85.0) and
-# time at margin (1.88.0) on WATCH: A1's
+# time at margin (1.88.0) and cluster time at margin
+# (1.90.0) on WATCH: A1's
 # SNAPSHOT for C1 trails phi_threshold_effective_hist
 # (latest above the 0.3 floor, max >= latest, buckets
 # summing to samples) after the live bar, while B1's
@@ -529,9 +530,28 @@ assert "phi_threshold_effective_hist_list=" not in b, b
 assert "phi_envelope_headroom_hist=" not in b, b
 assert "phi_envelope_headroom_hist_list=" not in b, b
 assert "phi_envelope_headroom_margin=" not in b, b
+# Cluster time at margin on WATCH (1.90.0): the header
+# trails the aggregate after seed_rejoin_pending -- A1's
+# one sampled window, so it agrees with the SNAPSHOT
+# margin above -- and the snapshot END reads it fresh;
+# exactly those two lines carry it, plain B1 neither.
+cm = re.findall(r"^(?:OK watching|END) seed_rejoin_pending=\d+ "
+                r"phi_envelope_headroom_margin_cluster="
+                r"(\d+) (\d+) (\d+) ([0-9.]+)$", a, re.M)
+assert len(cm) == 2, a
+assert a.count("phi_envelope_headroom_margin_cluster=") == 2, a
+hmem, hmargin, hsamp, hshare = (int(cm[0][0]), int(cm[0][1]),
+                                int(cm[0][2]), float(cm[0][3]))
+assert (hmem, hmargin, hsamp) == (1, msamp, hn), cm
+assert abs(hshare - hmargin / hsamp) < 0.0001, cm
+emem, emargin, esamp, eshare = (int(cm[1][0]), int(cm[1][1]),
+                                int(cm[1][2]), float(cm[1][3]))
+assert emem == 1 and 1 <= esamp <= 16 and emargin <= esamp, cm
+assert abs(eshare - emargin / esamp) < 0.0001, cm
+assert "phi_envelope_headroom_margin_cluster=" not in b, b
 WATCHEOF
 then
-    note ok "adaptive SNAPSHOT trails C1's threshold/headroom history summaries, lists and time at margin, plain carries none"
+    note ok "adaptive SNAPSHOT trails C1's threshold/headroom history summaries, lists and time at margin, header/END trail the cluster aggregate, plain carries none"
 else
     note fail "adaptive SNAPSHOT trails C1's threshold/headroom history summaries, lists and time at margin"
     cat "$TMP/watch-a.out"

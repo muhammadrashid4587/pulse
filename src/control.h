@@ -1235,7 +1235,16 @@
  *       seed_rejoin_pending=N" (pending count 1.62.0: seeds
  *       with a re-JOIN retry pending at connect time, the
  *       STATUS/JSON-header count, always present, 0 a real
- *       nothing-pending reading), then one
+ *       nothing-pending reading; 1.90.0 trails the cluster
+ *       time-at-margin aggregate JSON/METRICS/PROMETHEUS
+ *       carry, 1.89.0, as
+ *       phi_envelope_headroom_margin_cluster=<members>
+ *       <margin_samples> <samples> <share> after the count
+ *       -- cluster state once on the header, not per
+ *       SNAPSHOT/EVENT line, --phi-adaptive only, sampled
+ *       members only, SUSPECT/DEAD frozen until GC, self
+ *       excluded, all-zero while adapting before any
+ *       sample, absent when not adapting), then one
  *       SNAPSHOT line per member — id, incarnation, state,
  *       last-seen-ms (or '-') and source, the PEERS shape, plus
  *       the member's live counters as trailing key=value fields
@@ -1354,7 +1363,10 @@
  *       EVENT log freezes them in) — then
  *       END seed_rejoin_pending=N (pending count 1.69.0, read
  *       fresh at the snapshot bracket's close, like the
- *       MEMBERS/PEERS END lines, 1.68.0), then one EVENT line
+ *       MEMBERS/PEERS END lines, 1.68.0; 1.90.0 trails the
+ *       same cluster time-at-margin aggregate after the
+ *       count, read fresh at the close, same gate), then
+ *       one EVENT line
  *       per membership event as it happens:
  *       EVENT <seq> <JOINED|SUSPECTED|DEAD|REVIVED|DROPPED|REFUTED|QUIET|LOWRATE|RATEOK|QUIETOK|SLOW|SLOWOK|FLAPRATE|FLAPOK|FLAP>
  *       <id> <incarnation> <unix-seconds>. JOINED is a peer

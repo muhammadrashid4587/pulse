@@ -482,6 +482,58 @@ static int send_end(int fd, const control_hooks_t *hooks) {
     return send_all(fd, line);
 }
 
+/* Cluster time at margin on WATCH (1.90.0): the aggregate
+ * JSON/METRICS/PROMETHEUS carry (1.89.0) as a trailing
+ * " phi_envelope_headroom_margin_cluster=<members>
+ * <margin_samples> <samples> <share>" field, so a watcher
+ * learns how much of the cluster is judged at its margin
+ * without summing the per-member SNAPSHOT fields itself.
+ * Cluster state, so once on the WATCH header at connect
+ * time and read fresh on the snapshot END line -- not
+ * repeated on every SNAPSHOT/EVENT line, like the pending
+ * seed-retry count (1.62.0/1.69.0). Same adaptive gate as
+ * the per-member WATCH margin field (1.88.0): absent --
+ * never a fabricated zero -- when not adapting, unlike
+ * the always-present JSON/METRICS/PROMETHEUS aggregate;
+ * all-zero while adapting before any sample lands is a
+ * real reading. Sampled members only, SUSPECT/DEAD frozen
+ * until GC, self excluded. Formats into buf (empty when
+ * not adapting) and returns buf. */
+static const char *format_cluster_margin(
+    char *buf, size_t cap, const control_hooks_t *hooks,
+    const member_table_t *t) {
+    buf[0] = '\0';
+    if (!(hooks->phi_adaptive &&
+          hooks->phi_adaptive(hooks->ctx) &&
+          hooks->phi_enabled && hooks->phi_enabled(hooks->ctx)))
+        return buf;
+    int margin_samples = 0, samples = 0;
+    double share = 0.0;
+    int members = member_phi_envelope_headroom_margin_cluster(
+        t, hooks->self_id, &margin_samples, &samples, &share);
+    snprintf(buf, cap,
+             " phi_envelope_headroom_margin_cluster=%d %d %d %.4f",
+             members, margin_samples, samples, share);
+    return buf;
+}
+
+/* WATCH snapshot END (1.90.0): send_end plus the cluster
+ * time-at-margin aggregate read fresh at the bracket's
+ * close, so it can differ from the connect-time header
+ * reading only if a sample landed while the snapshot was
+ * being sent. One-shot END lines keep the plain shape. */
+static int send_watch_end(int fd, const control_hooks_t *hooks) {
+    member_table_t t;
+    hooks->snapshot(hooks->ctx, &t);
+    char cluster[96];
+    char line[192];
+    snprintf(line, sizeof line, "END seed_rejoin_pending=%d%s\n",
+             control_seed_rejoin_pending(hooks),
+             format_cluster_margin(cluster, sizeof cluster, hooks,
+                                   &t));
+    return send_all(fd, line);
+}
+
 static void handle_members(int fd, const control_hooks_t *hooks) {
     member_table_t t;
     hooks->snapshot(hooks->ctx, &t);
@@ -7638,12 +7690,15 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * never-re-joined seeds not counting). A snapshot of
      * connect time: later changes arrive as events / a fresh
      * WATCH, like the SNAPSHOT lines below. */
-    char header[64];
+    char cluster[96];
+    char header[192];
     snprintf(header, sizeof header,
-             "OK watching seed_rejoin_pending=%d\n",
+             "OK watching seed_rejoin_pending=%d%s\n",
              snap_metrics_p
                  ? metrics_seed_rejoin_pending_count(snap_metrics_p)
-                 : 0);
+                 : 0,
+             format_cluster_margin(cluster, sizeof cluster, hooks,
+                                   &t));
     if (send_all(fd, header) != 0) {
         close(fd);
         return;
@@ -7678,8 +7733,10 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
      * bracket's close, like the MEMBERS/PEERS END lines
      * (1.68.0) -- it can differ from the connect-time
      * header count (1.62.0) only if a retry started or
-     * healed while the snapshot was being sent. */
-    if (send_end(fd, hooks) != 0) {
+     * healed while the snapshot was being sent. The
+     * cluster time-at-margin aggregate (1.90.0) rides
+     * the same fresh read after the count. */
+    if (send_watch_end(fd, hooks) != 0) {
         close(fd);
         return;
     }

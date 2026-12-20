@@ -5074,14 +5074,36 @@ int main(void) {
         char wbuf[4096];
         size_t wlen = 0;
         wbuf[0] = '\0';
-        CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen, "END seed_rejoin_pending=1\n",
+        CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
+                               "END seed_rejoin_pending=1"
+                               " phi_envelope_headroom_margin_cluster="
+                               "1 1 2 0.5000\n",
                                3000));
         /* Pending seed retries on the WATCH header (1.62.0):
          * canned metrics mode 2 has one seed backing off, so
          * the header trails the same 1 STATUS/JSON carry,
-         * before the SNAPSHOT lines. */
-        CHECK(strncmp(wbuf, "OK watching seed_rejoin_pending=1\n",
-                      34) == 0);
+         * before the SNAPSHOT lines. Cluster time at margin
+         * (1.90.0) trails the count on the header and read
+         * fresh on the snapshot END (the needle above): the
+         * one sampled canned window (1 of 2 at the margin)
+         * aggregated -- exactly twice in the bracket, never
+         * on a SNAPSHOT line. */
+        CHECK(strncmp(wbuf, "OK watching seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n",
+                      84) == 0);
+        {
+            int ncluster = 0;
+            const char *scan = wbuf;
+            while ((scan = strstr(
+                        scan,
+                        " phi_envelope_headroom_margin_cluster="))
+                   != NULL) {
+                ncluster++;
+                scan++;
+            }
+            CHECK(ncluster == 2);
+        }
         /* Snapshot END trailer (1.69.0): the bracket closes
          * with the same canned 1, read fresh -- the needle
          * above already waited for the whole line. */
