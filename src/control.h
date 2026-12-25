@@ -1416,7 +1416,17 @@
  *       frozen like every other EVENT field and carried in
  *       the persisted events file, cluster-level so self
  *       carries it too, 0 a real nothing-pending reading;
- *       absent only on a pre-1.71.0 persisted line. An
+ *       absent only on a pre-1.71.0 persisted line.
+ *       While --phi-adaptive is on, every EVENT line
+ *       also freezes the cluster time-at-margin
+ *       aggregate (1.91.0) as
+ *       phi_envelope_headroom_margin_cluster=<members>
+ *       <margin_samples> <samples> <share> after the
+ *       per-member margin field when present and before
+ *       seed_rejoin_pending -- sampled members only,
+ *       SUSPECT/DEAD frozen until GC, self excluded,
+ *       all-zero before any sample, absent when not
+ *       adapting or on a pre-1.91.0 persisted line. An
  *       EVENT whose member seed had a re-JOIN retry
  *       pending also trails
  *       " seed_rejoin_next_due_in_ms=N" (1.72.0, after

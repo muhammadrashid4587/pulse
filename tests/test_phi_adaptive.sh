@@ -534,12 +534,19 @@ assert "phi_envelope_headroom_margin=" not in b, b
 # trails the aggregate after seed_rejoin_pending -- A1's
 # one sampled window, so it agrees with the SNAPSHOT
 # margin above -- and the snapshot END reads it fresh;
-# exactly those two lines carry it, plain B1 neither.
+# those two bracket lines carry it (1.91.0: an EVENT
+# arriving during the capture may freeze it too, but
+# never a SNAPSHOT line), plain B1 none.
 cm = re.findall(r"^(?:OK watching|END) seed_rejoin_pending=\d+ "
                 r"phi_envelope_headroom_margin_cluster="
                 r"(\d+) (\d+) (\d+) ([0-9.]+)$", a, re.M)
 assert len(cm) == 2, a
-assert a.count("phi_envelope_headroom_margin_cluster=") == 2, a
+assert all("phi_envelope_headroom_margin_cluster=" not in l
+           for l in a.splitlines() if l.startswith("SNAPSHOT")), a
+assert a.count("phi_envelope_headroom_margin_cluster=") == \
+    2 + sum(1 for l in a.splitlines()
+            if l.startswith("EVENT ")
+            and "phi_envelope_headroom_margin_cluster=" in l), a
 hmem, hmargin, hsamp, hshare = (int(cm[0][0]), int(cm[0][1]),
                                 int(cm[0][2]), float(cm[0][3]))
 assert (hmem, hmargin, hsamp) == (1, msamp, hn), cm
@@ -585,8 +592,8 @@ fi
 # 5c. The persisted SUSPECTED event freezes the
 # threshold-history summary and list (1.80.0/1.81.0)
 # the headroom-history summary and list
-# (1.84.0/1.85.0) and the time at margin (1.88.0)
-# too:
+# (1.84.0/1.85.0), the time at margin (1.88.0) and
+# the cluster time at margin (1.91.0) too:
 # latest above
 # the 0.3 floor, buckets summing to samples, after the
 # firing threshold -- sampling froze at suspicion, so
@@ -606,6 +613,8 @@ m = re.search(r"phi_threshold_effective=([0-9.]+) "
               r"phi_envelope_headroom_hist_list=\["
               r"((?:\[\d+,[0-9.]+\],?)+)\] "
               r"phi_envelope_headroom_margin=(\d+) ([0-9.]+) "
+              r"phi_envelope_headroom_margin_cluster="
+              r"(\d+) (\d+) (\d+) ([0-9.]+) "
               r"seed_rejoin_pending=\d+",
               sus[0])
 assert m, sus[0]
@@ -627,11 +636,17 @@ assert hpairs[-1][1] == hlatest and min(y for _, y in hpairs) == hmin, hpairs
 msamp, mshare = int(m.group(12)), float(m.group(13))
 assert msamp == sum(1 for _, y in hpairs if y == 2.0), (msamp, hpairs)
 assert abs(mshare - msamp / hn) < 0.0001, (mshare, msamp, hn)
+cmem, cmargin, csamp, cshare = (int(m.group(14)), int(m.group(15)),
+                                int(m.group(16)), float(m.group(17)))
+# Cluster aggregate frozen at the event: C1's window is in
+# it, so it covers at least C1's samples/margin samples.
+assert 1 <= cmem <= 2 and csamp >= hn and cmargin >= msamp, m.groups()
+assert cmargin <= csamp and abs(cshare - cmargin / csamp) < 0.0001, m.groups()
 EVEOF
 then
-    note ok "persisted SUSPECTED freezes the threshold/headroom history summaries, lists and time at margin"
+    note ok "persisted SUSPECTED freezes the threshold/headroom history summaries, lists, time at margin and cluster aggregate"
 else
-    note fail "persisted SUSPECTED freezes the threshold/headroom history summaries, lists and time at margin"
+    note fail "persisted SUSPECTED freezes the threshold/headroom history summaries, lists, time at margin and cluster aggregate"
     grep "SUSPECTED" "$TMP/a1/events" 2>/dev/null | tail -3
 fi
 

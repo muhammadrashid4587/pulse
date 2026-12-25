@@ -1299,7 +1299,7 @@ static void test_event_log(void) {
         int64_t pehh_buckets[6] = {2, 0, 0, 0, 0, 0};
         int64_t pehh_list_ms[2] = {3000, 4000};
         double pehh_list_hr[2] = {2.00, 2.00};
-        pulse_event_record_phi_envelope_headroom_margin(
+        pulse_event_record_phi_envelope_headroom_margin_cluster(
                                        &saved, PULSE_EVENT_FLAP,
                                        "127.0.0.1:17904", 1,
                                        1700000313, -1, 5, 71, 68,
@@ -1323,7 +1323,7 @@ static void test_event_log(void) {
                                        2, 2.00, 2.00, 2,
                                        pehh_buckets,
                                        pehh_list_ms, pehh_list_hr,
-                                       2, 2, 1.0, 2);
+                                       2, 2, 1.0, 2, 3, 4, 0.75, 2);
     }
     /* Gossip-stall warning (0.89.0): a STALL event recorded with
      * the last-gossip age at the crossing — 1250 ms since gossip
@@ -1381,6 +1381,12 @@ static void test_event_log(void) {
     /* Likewise no time at margin (1.88.0). */
     CHECK(ev.phi_envelope_headroom_margin_samples == -1);
     CHECK(ev.phi_envelope_headroom_margin_share == -1);
+    /* Likewise no cluster time at margin (1.91.0). */
+    CHECK(ev.phi_envelope_headroom_margin_cluster_members == -1);
+    CHECK(ev.phi_envelope_headroom_margin_cluster_margin_samples ==
+          -1);
+    CHECK(ev.phi_envelope_headroom_margin_cluster_samples == -1);
+    CHECK(ev.phi_envelope_headroom_margin_cluster_share == -1);
     CHECK(ev.rtt_ms == -1);
     CHECK(ev.rtt_mean_ms == -1);
     CHECK(ev.rtt_max_ms == -1);
@@ -1778,6 +1784,18 @@ static void test_event_log(void) {
     CHECK(ev.phi_envelope_headroom_margin_samples == 2);
     CHECK(ev.phi_envelope_headroom_margin_share > 0.9999 &&
           ev.phi_envelope_headroom_margin_share < 1.0001);
+    /* The cluster time at margin recorded with it
+     * comes back too (1.91.0): 2 sampled members, 3 of
+     * 4 samples at the margin, share 0.7500, after the
+     * per-member field and before the pending count --
+     * distinct from the member's own 2/1.0000, so the
+     * aggregate is really the aggregate. */
+    CHECK(ev.phi_envelope_headroom_margin_cluster_members == 2);
+    CHECK(ev.phi_envelope_headroom_margin_cluster_margin_samples ==
+          3);
+    CHECK(ev.phi_envelope_headroom_margin_cluster_samples == 4);
+    CHECK(ev.phi_envelope_headroom_margin_cluster_share > 0.7499 &&
+          ev.phi_envelope_headroom_margin_cluster_share < 0.7501);
     CHECK(ev.probe_rate == -1);
     CHECK(ev.phi == -1);
     CHECK(ev.suspect_ms == -1);
@@ -5524,7 +5542,7 @@ int main(void) {
         CHECK(send_cmd(18991, "MEMBERS\n", reply, sizeof reply) > 0);
         CHECK(strstr(reply, "MEMBER 127.0.0.1:17999 1 ALIVE") != NULL);
         /* Events recorded after the snapshot stream live. */
-        pulse_event_record_phi_envelope_headroom_margin(
+        pulse_event_record_phi_envelope_headroom_margin_cluster(
             &g_watch_log, PULSE_EVENT_JOINED, "127.0.0.1:17901",
             1, 1700000000, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, NULL, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -5538,7 +5556,7 @@ int main(void) {
             (int64_t[]){1000, 2000}, (double[]){5.50, 7.25},
             2, 2.00, 2.00, 2, (int64_t[]){1, 0, 0, 1, 0, 0},
             (int64_t[]){1000, 2000}, (double[]){5.50, 2.00},
-            2, 1, 0.5, 1);
+            2, 1, 0.5, 1, 1, 2, 0.5, 1);
         pulse_event_record(&g_watch_log, PULSE_EVENT_SUSPECTED,
                            "127.0.0.1:17903", 2, 1700000001);
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,
@@ -5562,6 +5580,8 @@ int main(void) {
                                " phi_envelope_headroom_hist_list="
                                "[[1000,5.50],[2000,2.00]]"
                                " phi_envelope_headroom_margin=1 0.5000"
+                               " phi_envelope_headroom_margin_cluster="
+                               "1 1 2 0.5000"
                                " seed_rejoin_pending=1\n",
                                3000));
         CHECK(watch_read_until(wfd, wbuf, sizeof wbuf, &wlen,

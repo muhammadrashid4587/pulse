@@ -8512,6 +8512,23 @@ static void handle_watch(int fd, const control_hooks_t *hooks,
                          ev.phi_envelope_headroom_margin_share);
                 used = strlen(line);
             }
+            /* Cluster time at margin (1.91.0): the aggregate
+             * frozen at the event, after the per-member
+             * margin field and before seed_rejoin_pending;
+             * absent on non-adaptive / pre-1.91.0 events. */
+            if (ev.phi_envelope_headroom_margin_cluster_members >= 0) {
+                snprintf(line + used, sizeof line - used,
+                         " phi_envelope_headroom_margin_cluster="
+                         "%lld %lld %lld %.4f",
+                         (long long)ev
+                             .phi_envelope_headroom_margin_cluster_members,
+                         (long long)ev
+                             .phi_envelope_headroom_margin_cluster_margin_samples,
+                         (long long)ev
+                             .phi_envelope_headroom_margin_cluster_samples,
+                         ev.phi_envelope_headroom_margin_cluster_share);
+                used = strlen(line);
+            }
             if (ev.seed_rejoin_pending >= 0) {
                 snprintf(line + used, sizeof line - used,
                          " seed_rejoin_pending=%lld",

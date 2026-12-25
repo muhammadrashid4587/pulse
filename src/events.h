@@ -943,6 +943,36 @@ typedef struct {
      * carries the same trailing field. */
     int64_t phi_envelope_headroom_margin_samples;
     double phi_envelope_headroom_margin_share;
+    /* Cluster time at margin at record time (1.91.0):
+     * the sampled windows above aggregated cluster-wide
+     * -- sampled members, exact-margin samples summed
+     * over their windows, every sampled headroom summed,
+     * and the margin share -- the aggregate JSON/
+     * METRICS/PROMETHEUS report (1.89.0) and the WATCH
+     * header/END trail at connect time (1.90.0), frozen
+     * at the event like the pending seed-retry count
+     * below (1.71.0) so a replayed SUSPECTED/DEAD shows
+     * how much of the cluster was judged at its margin
+     * when the transition happened, not just the event
+     * member's own window. Cluster-level, so while
+     * --phi-adaptive is on it rides every event whoever
+     * its member is, self and gone included, all-zero
+     * before any sample lands (a real reading, like
+     * the header); sampled members only, SUSPECT/DEAD
+     * frozen until GC, self excluded from the sums.
+     * -1 in every field when not adapting, recorded
+     * through an older entry point, or on a persisted
+     * line written before 1.91.0: absent, never a
+     * fabricated zero. A WATCH consumer reads it as
+     * trailing " phi_envelope_headroom_margin_cluster=
+     * <members> <margin_samples> <samples> <share>" on
+     * the EVENT line, after the per-member margin field
+     * when present and before seed_rejoin_pending, and
+     * the persisted log carries the same field. */
+    int64_t phi_envelope_headroom_margin_cluster_members;
+    int64_t phi_envelope_headroom_margin_cluster_margin_samples;
+    int64_t phi_envelope_headroom_margin_cluster_samples;
+    double phi_envelope_headroom_margin_cluster_share;
     /* Pending seed-retry count at record time (1.71.0): how
      * many seeds had a re-JOIN retry pending cluster-wide
      * when the event was recorded -- the same count
@@ -3098,6 +3128,102 @@ uint64_t pulse_event_record_phi_envelope_headroom_margin(pulse_event_log_t *log,
                                   int64_t phi_envelope_headroom_hist_list_count,
                                   int64_t phi_envelope_headroom_margin_samples,
                                   double phi_envelope_headroom_margin_share,
+                                  int64_t seed_rejoin_pending);
+
+/* Same plus the cluster time at margin (1.91.0):
+ * sampled members, margin samples, samples and share
+ * aggregated cluster-wide, or -1 in every field when
+ * not adapting; rides every event while adapting
+ * (all-zero before any sample), the pending count
+ * (1.71.0) still last. */
+uint64_t pulse_event_record_phi_envelope_headroom_margin_cluster(pulse_event_log_t *log,
+                                  pulse_event_type_t type,
+                                  const char *id,
+                                  uint32_t incarnation,
+                                  int64_t unix_ts, double phi,
+                                  int64_t last_seen_ms,
+                                  int64_t probes_sent,
+                                  int64_t probes_answered,
+                                  double probe_rate,
+                                  int64_t suspect_ms,
+                                  int64_t rtt_mean_ms,
+                                  int64_t flaps_10m,
+                                  int64_t flap_count,
+                                  int64_t traffic_sent,
+                                  int64_t traffic_recv,
+                                  const int64_t *rtt_hist,
+                                  double probe_rate_hist_latest,
+                                  double probe_rate_hist_min,
+                                  int64_t probe_rate_hist_samples,
+                                  int64_t last_gossip_ms,
+                                  int64_t rtt_ms,
+                                  int64_t rtt_max_ms,
+                                  int64_t detect_ms,
+                                  int64_t suspect_dead_ms,
+                                  double phi_hist_latest,
+                                  double phi_hist_max,
+                                  int64_t phi_hist_samples,
+                                  const int64_t *traffic_sent_kinds,
+                                  const int64_t *traffic_recv_kinds,
+                                  const int64_t *phi_hist_list_ms,
+                                  const double *phi_hist_list_phi,
+                                  int64_t phi_hist_list_count,
+                                  int64_t detect_mean_ms,
+                                  int64_t detect_max_ms,
+                                  int64_t detect_samples,
+                                  int64_t suspect_dead_mean_ms,
+                                  int64_t suspect_dead_max_ms,
+                                  int64_t suspect_dead_samples,
+                                  const char *source,
+                                  const meta_kv_t *meta,
+                                  int meta_count,
+                                  int64_t indirect_requested,
+                                  int64_t indirect_answered,
+                                  int64_t indirect_unanswered,
+                                  int64_t indirect_relayless,
+                                  int64_t relay_forwarded,
+                                  int64_t relay_expired,
+                                  int64_t relay_dropped,
+                                  int64_t seed_rejoins,
+                                  const int64_t *probe_rate_hist_list_ms,
+                                  const double *probe_rate_hist_list_rate,
+                                  int64_t probe_rate_hist_list_count,
+                                  int64_t refute_ms,
+                                  int64_t refute_mean_ms,
+                                  int64_t refute_max_ms,
+                                  int64_t refute_samples,
+                                  const int64_t *refute_hist,
+                                  const int64_t *detect_hist,
+                                  const int64_t *suspect_dead_hist,
+                                  const int64_t *phi_hist_buckets,
+                                  const int64_t *probe_rate_hist_buckets,
+                                  int64_t seed_rejoin_failures,
+                                  int64_t seed_rejoin_backoff_ms,
+                                  int64_t seed_last_rejoin_ms,
+                                  int64_t seed_last_rejoin_age_ms,
+                                  int64_t seed_rejoin_next_due_ms,
+                                  int64_t seed_rejoin_next_due_in_ms,
+                                  double phi_threshold_effective,
+                                  double phi_threshold_effective_hist_latest,
+                                  double phi_threshold_effective_hist_max,
+                                  int64_t phi_threshold_effective_hist_samples,
+                                  const int64_t *phi_threshold_effective_hist_buckets,
+                                  const int64_t *phi_threshold_effective_hist_list_ms,
+                                  const double *phi_threshold_effective_hist_list_bar,
+                                  int64_t phi_threshold_effective_hist_list_count,
+                                  double phi_envelope_headroom_hist_latest,
+                                  double phi_envelope_headroom_hist_min,
+                                  int64_t phi_envelope_headroom_hist_samples,
+                                  const int64_t *phi_envelope_headroom_hist_buckets,
+                                  const int64_t *phi_envelope_headroom_hist_list_ms,
+                                  const double *phi_envelope_headroom_hist_list_headroom,
+                                  int64_t phi_envelope_headroom_hist_list_count,
+                                  int64_t phi_envelope_headroom_margin_samples,
+                                  double phi_envelope_headroom_margin_share,
+                                  int64_t phi_envelope_headroom_margin_cluster_members,
+                                  int64_t phi_envelope_headroom_margin_cluster_margin_samples,
+                                  int64_t phi_envelope_headroom_margin_cluster_samples,
+                                  double phi_envelope_headroom_margin_cluster_share,
                                   int64_t seed_rejoin_pending);
 
 

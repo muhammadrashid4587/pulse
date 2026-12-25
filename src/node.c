@@ -803,6 +803,19 @@ static void record_event_phi_suspect(pulse_event_type_t type,
      * -1/-1 when none. */
     int64_t phi_envelope_headroom_margin_samples = -1;
     double phi_envelope_headroom_margin_share = -1;
+    /* Cluster time at margin at record time (1.91.0):
+     * the sampled windows aggregated cluster-wide,
+     * frozen on every event while --phi-adaptive is
+     * on, whoever its member is (self/gone included,
+     * all-zero before any sample), like the pending
+     * seed-retry count; -1 in every field when not
+     * adapting. Read over the whole table under
+     * g_lock just before the record call below. */
+    int64_t phi_envelope_headroom_margin_cluster_members = -1;
+    int64_t phi_envelope_headroom_margin_cluster_margin_samples =
+        -1;
+    int64_t phi_envelope_headroom_margin_cluster_samples = -1;
+    double phi_envelope_headroom_margin_cluster_share = -1;
     /* Per-kind gossip traffic counts at record time (0.96.0):
      * how many messages of each kind — PING, ACK, PING_REQ,
      * JOIN, GOSSIP, SYNC, in PULSE_TRAFFIC_KINDS order — this
@@ -1251,8 +1264,22 @@ static void record_event_phi_suspect(pulse_event_type_t type,
     pthread_mutex_lock(&g_lock);
     seed_rejoin_pending =
         metrics_seed_rejoin_pending_count(&g_metrics);
+    if (g_cfg.phi_adaptive) {
+        int cluster_margin, cluster_samples;
+        double cluster_share;
+        phi_envelope_headroom_margin_cluster_members =
+            member_phi_envelope_headroom_margin_cluster(
+                &g_table, g_self_id, &cluster_margin,
+                &cluster_samples, &cluster_share);
+        phi_envelope_headroom_margin_cluster_margin_samples =
+            cluster_margin;
+        phi_envelope_headroom_margin_cluster_samples =
+            cluster_samples;
+        phi_envelope_headroom_margin_cluster_share = cluster_share;
+    }
     pthread_mutex_unlock(&g_lock);
-    uint64_t seq = pulse_event_record_phi_envelope_headroom_margin(
+    uint64_t seq =
+        pulse_event_record_phi_envelope_headroom_margin_cluster(
         &g_event_log, type, id, incarnation, ts, phi,
         last_seen_age, probes_sent, probes_answered, probe_rate,
         suspect_ms, rtt_mean_ms, flaps_10m, flap_count,
@@ -1305,6 +1332,10 @@ static void record_event_phi_suspect(pulse_event_type_t type,
         phi_envelope_headroom_hist_list_count,
         phi_envelope_headroom_margin_samples,
         phi_envelope_headroom_margin_share,
+        phi_envelope_headroom_margin_cluster_members,
+        phi_envelope_headroom_margin_cluster_margin_samples,
+        phi_envelope_headroom_margin_cluster_samples,
+        phi_envelope_headroom_margin_cluster_share,
         seed_rejoin_pending);
     if (g_events_path[0] == '\0') return;
     pthread_mutex_lock(&g_events_file_lock);
@@ -1657,6 +1688,17 @@ static void record_event_phi_suspect(pulse_event_type_t type,
                     (long long)
                         phi_envelope_headroom_margin_samples,
                     phi_envelope_headroom_margin_share);
+        if (phi_envelope_headroom_margin_cluster_members >= 0)
+            fprintf(f,
+                    " phi_envelope_headroom_margin_cluster="
+                    "%lld %lld %lld %.4f",
+                    (long long)
+                        phi_envelope_headroom_margin_cluster_members,
+                    (long long)
+                        phi_envelope_headroom_margin_cluster_margin_samples,
+                    (long long)
+                        phi_envelope_headroom_margin_cluster_samples,
+                    phi_envelope_headroom_margin_cluster_share);
         if (seed_rejoin_pending >= 0)
             fprintf(f, " seed_rejoin_pending=%lld",
                     (long long)seed_rejoin_pending);
