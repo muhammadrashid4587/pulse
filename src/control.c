@@ -517,20 +517,34 @@ static const char *format_cluster_margin(
     return buf;
 }
 
+/* The same aggregate read fresh from a new snapshot, for
+ * the stream-control lines that fire after connect time --
+ * the snapshot END (1.90.0), the idle HEARTBEAT and the
+ * GAP lines (1.92.0) -- so a watcher already connected
+ * sees the cluster drift to (or away from) its margin
+ * without reconnecting or polling. Empty when not
+ * adapting, like format_cluster_margin. */
+static const char *format_cluster_margin_fresh(
+    char *buf, size_t cap, const control_hooks_t *hooks) {
+    buf[0] = '\0';
+    if (!hooks->snapshot) return buf;
+    member_table_t t;
+    hooks->snapshot(hooks->ctx, &t);
+    return format_cluster_margin(buf, cap, hooks, &t);
+}
+
 /* WATCH snapshot END (1.90.0): send_end plus the cluster
  * time-at-margin aggregate read fresh at the bracket's
  * close, so it can differ from the connect-time header
  * reading only if a sample landed while the snapshot was
  * being sent. One-shot END lines keep the plain shape. */
 static int send_watch_end(int fd, const control_hooks_t *hooks) {
-    member_table_t t;
-    hooks->snapshot(hooks->ctx, &t);
     char cluster[96];
     char line[192];
     snprintf(line, sizeof line, "END seed_rejoin_pending=%d%s\n",
              control_seed_rejoin_pending(hooks),
-             format_cluster_margin(cluster, sizeof cluster, hooks,
-                                   &t));
+             format_cluster_margin_fresh(cluster, sizeof cluster,
+                                         hooks));
     return send_all(fd, line);
 }
 
@@ -7438,12 +7452,28 @@ static void handle_watch_pause(int fd, const control_hooks_t *hooks,
  * when the client went away or a heartbeat send failed. */
 /* Pending seed retries on the WATCH heartbeat (1.63.0):
  * format_watch_heartbeat trails the fresh count (helper above)
- * on the idle line, paused streams included. */
+ * on the idle line, paused streams included. Cluster time
+ * at margin on the heartbeat (1.92.0): the aggregate trails
+ * the header/END at connect time (1.90.0) and freezes on
+ * EVENT lines (1.91.0), but an idle watcher between events
+ * still could not tell whether the cluster had drifted to
+ * its margin without polling or reconnecting -- the same
+ * aggregate now trails the pending count here, read fresh
+ * at heartbeat time, same adaptive gate (absent, never a
+ * fabricated zero, when not adapting; all-zero while
+ * adapting before any sample lands; sampled members only,
+ * SUSPECT/DEAD frozen until GC, self excluded), like the
+ * pending count on this line (1.63.0). Paused streams send
+ * the same line. */
 static void format_watch_heartbeat(char *line, size_t cap,
                                    const control_hooks_t *hooks) {
-    snprintf(line, cap, "HEARTBEAT %lld seed_rejoin_pending=%d\n",
+    char cluster[96];
+    snprintf(line, cap,
+             "HEARTBEAT %lld seed_rejoin_pending=%d%s\n",
              (long long)time(NULL),
-             control_seed_rejoin_pending(hooks));
+             control_seed_rejoin_pending(hooks),
+             format_cluster_margin_fresh(cluster, sizeof cluster,
+                                         hooks));
 }
 
 /* Pending seed retries on the WATCH GAP line (1.64.0): the GAP
@@ -7458,15 +7488,29 @@ static void format_watch_heartbeat(char *line, size_t cap,
  * as 1.59.0 (GC'd seeds included, healed and never-re-joined
  * not counting, 0 always present). The two seq fields keep
  * their positions, so a parser reading the first two numbers
- * is unaffected. */
+ * is unaffected. Cluster time at margin on the GAP line
+ * (1.92.0): the aggregate trails the header/END (1.90.0),
+ * freezes on EVENT lines (1.91.0) and trails the idle
+ * heartbeat read fresh (above), but a reconnecting watcher
+ * whose resume point was evicted is catching up
+ * mid-incident and should learn how much of the cluster is
+ * judged at its margin from the line that tells it how
+ * much it lost -- the same aggregate now trails the
+ * pending count here, read fresh at GAP time (both GAP
+ * sites share this formatter), same adaptive gate as the
+ * heartbeat, like the pending count on this line
+ * (1.64.0). */
 static void format_watch_gap(char *line, size_t cap,
                              uint64_t requested, uint64_t oldest,
                              const control_hooks_t *hooks) {
+    char cluster[96];
     snprintf(line, cap,
-             "GAP %llu %llu seed_rejoin_pending=%d\n",
+             "GAP %llu %llu seed_rejoin_pending=%d%s\n",
              (unsigned long long)requested,
              (unsigned long long)oldest,
-             control_seed_rejoin_pending(hooks));
+             control_seed_rejoin_pending(hooks),
+             format_cluster_margin_fresh(cluster, sizeof cluster,
+                                         hooks));
 }
 
 /* Pending seed retries on the ERR gap line (1.65.0): the GAP
@@ -7568,10 +7612,12 @@ static int watch_wait_paused(int fd, const control_hooks_t *hooks,
  * after a "GAP <requested> <oldest> seed_rejoin_pending=<n>"
  * line (pending count 1.64.0, read fresh at GAP time, always
  * present -- the header/heartbeat count, 1.62.0/1.63.0, on the
- * line that tells a reconnecting watcher how much it lost)
- * that says how much was lost; the stream stays open, unlike
- * the mid-stream gap below. The first-wait GAP below carries
- * the same trailing count.
+ * line that tells a reconnecting watcher how much it lost;
+ * 1.92.0 trails the cluster time-at-margin aggregate after
+ * the count, read fresh, --phi-adaptive only) that says how
+ * much was lost; the stream stays open, unlike the
+ * mid-stream gap below. The first-wait GAP below carries
+ * the same trailing fields.
  * FROM composes with the type/id filters, in any order, and the
  * filter applies to replayed events exactly as to live ones.
  *
@@ -7580,7 +7626,9 @@ static int watch_wait_paused(int fd, const control_hooks_t *hooks,
  * count 1.63.0, read fresh at heartbeat time — unlike the
  * connect-time header count, 1.62.0 — so a watcher on a quiet
  * stream learns a seed became unreachable or healed without
- * reconnecting; same gate, 0 always present), so a client on a
+ * reconnecting; same gate, 0 always present; 1.92.0 trails
+ * the cluster time-at-margin aggregate after the count,
+ * read fresh, --phi-adaptive only), so a client on a
  * quiet cluster can tell "nothing happened" from "the connection
  * died silently" — a half-open TCP connection otherwise looks
  * exactly like a quiet cluster. The heartbeat carries no sequence

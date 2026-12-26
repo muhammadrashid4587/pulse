@@ -5783,10 +5783,17 @@ int main(void) {
      * replayed. Pending seed retries on the GAP line (1.64.0):
      * canned metrics mode 2 has one seed backing off, so the
      * header and the GAP line both trail seed_rejoin_pending=1,
-     * read fresh at GAP time. Mode restored after. */
+     * read fresh at GAP time. Cluster time at margin on the
+     * GAP line (1.92.0): adaptive on for this stream, so the
+     * header, the snapshot END and the GAP line all trail the
+     * one sampled canned window aggregated (1 member, 1 of 2
+     * at the margin), the GAP reading read fresh at GAP time
+     * after the pending count. Modes restored after. */
     for (int i = 0; i < 130; i++)
         pulse_event_record(&g_watch_log, PULSE_EVENT_JOINED,
                            "127.0.0.1:17901", 1, 1700000200 + i);
+    g_phi_mode = 1;
+    g_phi_adaptive = 1;
     g_metrics_mode = 2;
     int gfd = watch_connect(18991);
     CHECK(gfd >= 0);
@@ -5796,12 +5803,19 @@ int main(void) {
         char gbuf[8192];
         size_t glen = 0;
         gbuf[0] = '\0';
-        CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen, "END seed_rejoin_pending=1\n",
-                               3000));
-        CHECK(strncmp(gbuf, "OK watching seed_rejoin_pending=1\n",
-                      34) == 0);
         CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen,
-                               "GAP 2 13 seed_rejoin_pending=1\n",
+                               "END seed_rejoin_pending=1"
+                               " phi_envelope_headroom_margin_cluster="
+                               "1 1 2 0.5000\n",
+                               3000));
+        CHECK(strncmp(gbuf, "OK watching seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n",
+                      84) == 0);
+        CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen,
+                               "GAP 2 13 seed_rejoin_pending=1"
+                               " phi_envelope_headroom_margin_cluster="
+                               "1 1 2 0.5000\n",
                                3000));
         CHECK(watch_read_until(gfd, gbuf, sizeof gbuf, &glen,
                                "EVENT 13 JOINED 127.0.0.1:17901 1 1700000202\n",
@@ -5810,6 +5824,8 @@ int main(void) {
         CHECK(strstr(gbuf, "EVENT 12 ") == NULL);
         close(gfd);
     }
+    g_phi_mode = 0;
+    g_phi_adaptive = 0;
     g_metrics_mode = 0;
     int zfd = watch_connect(18991);
     CHECK(zfd >= 0);
@@ -5823,6 +5839,11 @@ int main(void) {
                                3000));
         CHECK(strncmp(zbuf, "OK watching seed_rejoin_pending=", 32) == 0);
         CHECK(strstr(zbuf, "GAP ") == NULL);
+        /* Not adapting: no cluster time at margin on the
+         * header/END either (1.90.0/1.92.0 gate). */
+        CHECK(strstr(zbuf,
+                     "phi_envelope_headroom_margin_cluster=")
+              == NULL);
         CHECK(watch_read_until(zfd, zbuf, sizeof zbuf, &zlen,
                                "EVENT 13 JOINED 127.0.0.1:17901 1 1700000202\n",
                                3000));
@@ -5862,7 +5883,14 @@ int main(void) {
      * Pending seed retries on the heartbeat (1.63.0): canned
      * metrics mode 2 has one seed backing off, so the header
      * and both heartbeats trail seed_rejoin_pending=1, read
-     * fresh at heartbeat time. Mode restored after. */
+     * fresh at heartbeat time. Cluster time at margin on the
+     * heartbeat (1.92.0): adaptive on for this stream, so
+     * both heartbeats also trail the one sampled canned
+     * window aggregated (1 member, 1 of 2 at the margin)
+     * after the pending count, read fresh each time. Modes
+     * restored after. */
+    g_phi_mode = 1;
+    g_phi_adaptive = 1;
     g_metrics_mode = 2;
     int hfd = watch_connect(18991);
     CHECK(hfd >= 0);
@@ -5872,10 +5900,15 @@ int main(void) {
         char hbuf[4096];
         size_t hlen = 0;
         hbuf[0] = '\0';
-        CHECK(watch_read_until(hfd, hbuf, sizeof hbuf, &hlen, "END seed_rejoin_pending=1\n",
+        CHECK(watch_read_until(hfd, hbuf, sizeof hbuf, &hlen,
+                               "END seed_rejoin_pending=1"
+                               " phi_envelope_headroom_margin_cluster="
+                               "1 1 2 0.5000\n",
                                3000));
-        CHECK(strncmp(hbuf, "OK watching seed_rejoin_pending=1\n",
-                      34) == 0);
+        CHECK(strncmp(hbuf, "OK watching seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n",
+                      84) == 0);
         /* The read waits for the whole HEARTBEAT line, not just
          * its prefix: a partial line would parse as a truncated
          * timestamp. */
@@ -5890,13 +5923,20 @@ int main(void) {
         if (hb != NULL) {
             long long ts = 0;
             int pending = -1;
+            int cmembers = -1, cmargin = -1, csamples = -1;
+            double cshare = -1;
             int n = 0;
             CHECK(sscanf(hb,
-                         "HEARTBEAT %lld seed_rejoin_pending=%d%n",
-                         &ts, &pending, &n) == 2);
+                         "HEARTBEAT %lld seed_rejoin_pending=%d"
+                         " phi_envelope_headroom_margin_cluster="
+                         "%d %d %d %lf%n",
+                         &ts, &pending, &cmembers, &cmargin,
+                         &csamples, &cshare, &n) == 6);
             CHECK(ts > 1700000000LL);
             CHECK(ts <= (long long)time(NULL) + 60);
             CHECK(pending == 1);
+            CHECK(cmembers == 1 && cmargin == 1 &&
+                  csamples == 2 && cshare == 0.5);
             CHECK(hb[n] == '\n');
         }
         /* A second heartbeat follows about 5 s later: the buffer
@@ -5908,9 +5948,14 @@ int main(void) {
                                           "HEARTBEAT ", 8000));
         CHECK(strstr(hbuf, "EVENT ") == NULL);
         CHECK(strstr(hbuf, "HEARTBEAT ") != NULL);
-        CHECK(strstr(hbuf, " seed_rejoin_pending=1\n") != NULL);
+        CHECK(strstr(hbuf,
+                     " seed_rejoin_pending=1"
+                     " phi_envelope_headroom_margin_cluster="
+                     "1 1 2 0.5000\n") != NULL);
         close(hfd);
     }
+    g_phi_mode = 0;
+    g_phi_adaptive = 0;
     g_metrics_mode = 0;
 
     /* WATCH delivery / drop counts (0.34.0): each stream counts

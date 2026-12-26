@@ -564,6 +564,48 @@ else
     cat "$TMP/watch-a.out"
 fi
 
+# 4b. Cluster time at margin on HEARTBEAT (1.92.0): an idle
+# WATCH on A1 heartbeats after 5 s with nothing sent (the
+# DEAD filter keeps A1's REFUTED chatter from resetting
+# the idle clock; the heartbeat ignores the filter), and
+# the line trails the aggregate after seed_rejoin_pending,
+# read fresh -- C1's sampled window is in it, so members
+# >= 1 and the share agrees with the counts. B1's watch
+# runs alongside: no HEARTBEAT line there carries the
+# field (not adapting, absent never a fabricated zero).
+# (The GAP line shares the formatter; its adaptive shape
+# is covered by the unit tests, a live GAP needing an
+# evicted resume point this cluster never reaches.)
+timeout 9 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18331" WATCH DEAD > "$TMP/watch-hb-a.out" 2>&1 &
+HB_A=$!
+timeout 8 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18333" WATCH DEAD > "$TMP/watch-hb-b.out" 2>&1 &
+HB_B=$!
+wait "$HB_A" "$HB_B" 2>/dev/null
+if python3 - "$TMP/watch-hb-a.out" "$TMP/watch-hb-b.out" <<'HBEOF'
+import re, sys
+a = open(sys.argv[1]).read()
+b = open(sys.argv[2]).read()
+hb = [l for l in a.splitlines() if l.startswith("HEARTBEAT ")]
+assert hb, a
+m = re.match(r"HEARTBEAT \d+ seed_rejoin_pending=\d+ "
+             r"phi_envelope_headroom_margin_cluster="
+             r"(\d+) (\d+) (\d+) ([0-9.]+)$", hb[0])
+assert m, hb[0]
+mem, margin, samp, share = (int(m.group(1)), int(m.group(2)),
+                            int(m.group(3)), float(m.group(4)))
+assert mem >= 1 and 1 <= samp and margin <= samp, m.groups()
+assert abs(share - margin / samp) < 0.0001, m.groups()
+assert all("phi_envelope_headroom_margin_cluster=" not in l
+           for l in b.splitlines()
+           if l.startswith("HEARTBEAT ")), b
+HBEOF
+then
+    note ok "idle adaptive HEARTBEAT trails the cluster time at margin, plain carries none"
+else
+    note fail "idle adaptive HEARTBEAT trails the cluster time at margin"
+    grep '^HEARTBEAT' "$TMP/watch-hb-a.out" "$TMP/watch-hb-b.out" || true
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

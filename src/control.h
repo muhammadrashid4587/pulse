@@ -1574,7 +1574,14 @@
  *       at GAP time, read fresh — the header/heartbeat count,
  *       1.62.0/1.63.0 — same gate, always present, 0 a real
  *       nothing-pending reading; the first-wait GAP carries it
- *       too) that says how much was lost. FROM composes with the type/id filters, in any
+ *       too; 1.92.0 trails the cluster time-at-margin
+ *       aggregate after the count as
+ *       phi_envelope_headroom_margin_cluster=<members>
+ *       <margin_samples> <samples> <share>, read fresh at GAP
+ *       time, --phi-adaptive only, sampled members only,
+ *       SUSPECT/DEAD frozen until GC, self excluded, all-zero
+ *       while adapting before any sample, absent when not
+ *       adapting) that says how much was lost. FROM composes with the type/id filters, in any
  *       order ("WATCH FROM 5 JOINED,DEAD"); a bad FROM is refused
  *       up front: ERR invalid watch filter <reason>.
  *       Heartbeat (0.32.0): a stream that has sent nothing for 5 s
@@ -1582,7 +1589,15 @@
  *       (pending count 1.63.0: seeds with a re-JOIN retry pending
  *       at heartbeat time, read fresh — the header count, 1.62.0,
  *       is connect time — same gate, always present, 0 a real
- *       nothing-pending reading), so a client on a quiet cluster
+ *       nothing-pending reading; 1.92.0 trails the cluster
+ *       time-at-margin aggregate after the count as
+ *       phi_envelope_headroom_margin_cluster=<members>
+ *       <margin_samples> <samples> <share>, read fresh at
+ *       heartbeat time, --phi-adaptive only, sampled members
+ *       only, SUSPECT/DEAD frozen until GC, self excluded,
+ *       all-zero while adapting before any sample, absent
+ *       when not adapting, paused streams included), so a
+ *       client on a quiet cluster
  *       can tell "nothing happened" from "the connection died
  *       silently" and whether any seed is still unreachable. The
  *       heartbeat carries no sequence number and is sent
