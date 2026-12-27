@@ -606,6 +606,69 @@ else
     grep '^HEARTBEAT' "$TMP/watch-hb-a.out" "$TMP/watch-hb-b.out" || true
 fi
 
+# 4c. Cluster time at margin on the OK paused/resumed
+# replies (1.93.0): open a WATCH on each observer, find its
+# session in JSON, and pause/resume it from a separate
+# connection -- A1's replies trail the aggregate after
+# seed_rejoin_pending, read fresh (C1's sampled window is
+# in it, so members >= 1 and the share agrees with the
+# counts), B1's carry no field (not adapting, absent never
+# a fabricated zero). (The ERR gap line shares the fresh
+# formatter; its adaptive shape is covered by the unit
+# tests, a live ERR gap needing a resume point scrolled
+# past the ring, and its plain shape by
+# tests/test_watch_backpressure.sh.)
+timeout 15 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18331" WATCH DEAD > "$TMP/watch-pause-a.out" 2>&1 &
+PAUSE_A=$!
+timeout 15 stdbuf -o0 -e0 "$CTL" "127.0.0.1:18333" WATCH DEAD > "$TMP/watch-pause-b.out" 2>&1 &
+PAUSE_B=$!
+session_of() {
+    ctl "$1" JSON | sed -n '1p' | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+ss=[s['session'] for s in d['watch']['streams']]
+print(max(ss) if ss else '')
+"
+}
+SA=""
+SB=""
+for i in $(seq 1 25); do
+    SA="$(session_of 18331)"
+    SB="$(session_of 18333)"
+    [ -n "$SA" ] && [ -n "$SB" ] && break
+    sleep 0.2
+done
+PAUSED_A="$(ctl 18331 WATCH PAUSE "$SA")"
+RESUMED_A="$(ctl 18331 WATCH RESUME "$SA")"
+PAUSED_B="$(ctl 18333 WATCH PAUSE "$SB")"
+RESUMED_B="$(ctl 18333 WATCH RESUME "$SB")"
+kill "$PAUSE_A" "$PAUSE_B" 2>/dev/null
+wait "$PAUSE_A" "$PAUSE_B" 2>/dev/null
+if python3 - "$SA" "$PAUSED_A" "$RESUMED_A" "$SB" "$PAUSED_B" "$RESUMED_B" <<'PAUSEEOF'
+import re, sys
+sa, paused_a, resumed_a, sb, paused_b, resumed_b = sys.argv[1:7]
+for verb, line in (("paused", paused_a), ("resumed", resumed_a)):
+    m = re.match(r"OK %s %s seed_rejoin_pending=\d+ "
+                 r"phi_envelope_headroom_margin_cluster="
+                 r"(\d+) (\d+) (\d+) ([0-9.]+)$" % (verb, sa), line)
+    assert m, line
+    mem, margin, samp, share = (int(m.group(1)), int(m.group(2)),
+                                int(m.group(3)), float(m.group(4)))
+    assert mem >= 1 and 1 <= samp and margin <= samp, m.groups()
+    assert abs(share - margin / samp) < 0.0001, m.groups()
+assert re.match(r"OK paused %s seed_rejoin_pending=\d+$" % sb,
+                paused_b), paused_b
+assert re.match(r"OK resumed %s seed_rejoin_pending=\d+$" % sb,
+                resumed_b), resumed_b
+PAUSEEOF
+then
+    note ok "adaptive OK paused/resumed trail the cluster time at margin, plain carry none"
+else
+    note fail "adaptive OK paused/resumed trail the cluster time at margin"
+    echo "A($SA): $PAUSED_A / $RESUMED_A"
+    echo "B($SB): $PAUSED_B / $RESUMED_B"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

@@ -520,7 +520,8 @@ static const char *format_cluster_margin(
 /* The same aggregate read fresh from a new snapshot, for
  * the stream-control lines that fire after connect time --
  * the snapshot END (1.90.0), the idle HEARTBEAT and the
- * GAP lines (1.92.0) -- so a watcher already connected
+ * GAP lines (1.92.0), the ERR gap line and the OK
+ * paused/resumed replies (1.93.0) -- so a watcher already connected
  * sees the cluster drift to (or away from) its margin
  * without reconnecting or polling. Empty when not
  * adapting, like format_cluster_margin. */
@@ -7399,7 +7400,23 @@ static int watch_filter_match_member(const watch_filter_t *f,
  * separate connection and may have no live heartbeat/GAP line
  * in front of them, so the reply itself says whether any seed
  * is still unreachable. Session field keeps its position. The
- * ERR replies trail the same fresh count (1.66.0, via send_err). */
+ * ERR replies trail the same fresh count (1.66.0, via send_err).
+ * Cluster time at margin on the OK replies (1.93.0): the
+ * aggregate trails the header/END (1.90.0), freezes on EVENT
+ * lines (1.91.0) and trails HEARTBEAT/GAP read fresh
+ * (1.92.0), but the operator pausing or resuming a stream on
+ * a separate connection -- the one-shot reply in front of
+ * them mid-incident -- still learned nothing about how much
+ * of the cluster is judged at its margin; the same aggregate
+ * now trails the pending count here, read fresh at reply
+ * time, same adaptive gate as the heartbeat (absent, never a
+ * fabricated zero, when not adapting; all-zero while
+ * adapting before any sample lands; sampled members only,
+ * SUSPECT/DEAD frozen until GC, self excluded), like the
+ * pending count on these replies (1.65.0). The ERR replies
+ * do not carry it: only the OK paused/resumed lines and the
+ * ERR gap line (below) are the remaining stream-control
+ * surfaces; a refused pause/resume is a plain ERR (1.66.0). */
 static void handle_watch_pause(int fd, const control_hooks_t *hooks,
                                const char *arg) {
     int pause = strncmp(arg, "PAUSE", 5) == 0;
@@ -7431,11 +7448,14 @@ static void handle_watch_pause(int fd, const control_hooks_t *hooks,
         send_err(fd, hooks, "ERR unknown watch session %llu", v);
         return;
     }
-    char line[96];
+    char cluster[96];
+    char line[192];
     snprintf(line, sizeof line,
-             "OK %s %llu seed_rejoin_pending=%d\n",
+             "OK %s %llu seed_rejoin_pending=%d%s\n",
              pause ? "paused" : "resumed", v,
-             control_seed_rejoin_pending(hooks));
+             control_seed_rejoin_pending(hooks),
+             format_cluster_margin_fresh(cluster, sizeof cluster,
+                                         hooks));
     send_all(fd, line);
 }
 
@@ -7521,13 +7541,25 @@ static void format_watch_gap(char *line, size_t cap,
  * trails the same fresh count: "ERR gap: events lost, reconnect
  * seed_rejoin_pending=<n>". The existing text keeps its prefix,
  * so a parser matching it is unaffected. Both ERR gap sites
- * share this formatter. */
+ * share this formatter. Cluster time at margin on the ERR
+ * gap line (1.93.0): the aggregate trails the header/END
+ * (1.90.0), freezes on EVENT lines (1.91.0) and trails
+ * HEARTBEAT/GAP read fresh (1.92.0), but this final line --
+ * the last thing a dropped or resumed-past-the-ring
+ * consumer reads before reconnecting -- said nothing about
+ * how much of the cluster is judged at its margin; the same
+ * aggregate now trails the pending count here, read fresh
+ * at gap time, same adaptive gate as the heartbeat, like
+ * the pending count on this line (1.65.0). */
 static void format_watch_err_gap(char *line, size_t cap,
                                  const control_hooks_t *hooks) {
+    char cluster[96];
     snprintf(line, cap,
              "ERR gap: events lost, reconnect"
-             " seed_rejoin_pending=%d\n",
-             control_seed_rejoin_pending(hooks));
+             " seed_rejoin_pending=%d%s\n",
+             control_seed_rejoin_pending(hooks),
+             format_cluster_margin_fresh(cluster, sizeof cluster,
+                                         hooks));
 }
 
 static int watch_wait_paused(int fd, const control_hooks_t *hooks,
@@ -7663,7 +7695,10 @@ static int watch_wait_paused(int fd, const control_hooks_t *hooks,
  * live stream does. When the ring has scrolled past the resume
  * point the same gap signal covers it: the stream ends with
  * "ERR gap: events lost, reconnect seed_rejoin_pending=<n>"
- * (pending count 1.65.0, read fresh) and the lost events count as
+ * (pending count 1.65.0, read fresh; 1.93.0 trails the
+ * cluster time-at-margin aggregate after the count, read
+ * fresh, --phi-adaptive only, as on the OK paused/resumed
+ * replies) and the lost events count as
  * dropped, as with any mid-stream gap. A paused stream still
  * sends its HEARTBEAT when 5 s pass with nothing sent — the
  * stream is alive, it is just not consuming — and a paused stream

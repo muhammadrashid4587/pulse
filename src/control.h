@@ -1441,7 +1441,15 @@
  *       stays open until the client closes it (or falls too far
  *       behind: the event log is a bounded ring, so a slow consumer
  *       gets "ERR gap: events lost, reconnect
- *       seed_rejoin_pending=N" (pending count 1.65.0, read fresh)
+ *       seed_rejoin_pending=N" (pending count 1.65.0, read fresh;
+ *       1.93.0 trails the cluster time-at-margin aggregate
+ *       after the count as
+ *       phi_envelope_headroom_margin_cluster=<members>
+ *       <margin_samples> <samples> <share>, read fresh at gap
+ *       time, --phi-adaptive only, sampled members only,
+ *       SUSPECT/DEAD frozen until GC, self excluded, all-zero
+ *       while adapting before any sample, absent when not
+ *       adapting)
  *       and must re-read the
  *       snapshot). Sequence numbers
  *       are 1-based and monotonic for the node's life; a jump in
@@ -1619,13 +1627,22 @@
  *       covers it — the stream ends with "ERR gap: events lost,
  *       reconnect seed_rejoin_pending=N" (pending count 1.65.0,
  *       read fresh — the GAP-line count, 1.64.0, on the final
- *       line before reconnect) and the lost events count as
+ *       line before reconnect; 1.93.0 trails the cluster
+ *       time-at-margin aggregate after the count, read fresh,
+ *       --phi-adaptive only, sampled members only, SUSPECT/DEAD
+ *       frozen until GC, self excluded, all-zero while
+ *       adapting before any sample, absent when not adapting)
+ *       and the lost events count as
  *       dropped. Both commands are idempotent (pausing an
  *       already-paused stream answers OK again) and answer
  *       "OK paused <session> seed_rejoin_pending=N" /
  *       "OK resumed <session> seed_rejoin_pending=N" (pending
  *       count 1.65.0, read fresh at reply time, always present,
- *       0 a real nothing-pending reading); a
+ *       0 a real nothing-pending reading; 1.93.0 trails the
+ *       cluster time-at-margin aggregate after the count as
+ *       phi_envelope_headroom_margin_cluster=<members>
+ *       <margin_samples> <samples> <share>, read fresh at reply
+ *       time, same adaptive gate as the ERR gap line); a
  *       session that is not a live stream answers "ERR unknown
  *       watch session <n>", a session that is not a number
  *       answers "ERR invalid watch session <arg>", and a missing

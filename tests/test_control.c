@@ -6133,14 +6133,27 @@ int main(void) {
          * ones included) trails seed_rejoin_pending=1, read
          * fresh at reply time. Mode 2 is set only around each
          * pause/resume command, so the METRICS/JSON waits
-         * between them keep reading the mode-0 ledger. */
+         * between them keep reading the mode-0 ledger.
+         * Cluster time at margin on the OK replies (1.93.0):
+         * adaptive on around each command too, so every reply
+         * also trails the one sampled canned window aggregated
+         * (1 member, 1 of 2 at the margin) after the pending
+         * count, read fresh at reply time; the plain resume
+         * after the idempotent one carries no field (not
+         * adapting, absent never a fabricated zero). */
         /* Pause it: the one-shot command answers OK, and the
          * paused state shows in METRICS and in the per-stream
          * JSON entry. */
+        g_phi_mode = 1;
+        g_phi_adaptive = 1;
         g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH PAUSE 14\n", reply,
                        sizeof reply) > 0);
-        CHECK(strcmp(reply, "OK paused 14 seed_rejoin_pending=1\n") == 0);
+        CHECK(strcmp(reply, "OK paused 14 seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n") == 0);
+        g_phi_mode = 0;
+        g_phi_adaptive = 0;
         g_metrics_mode = 0;
         CHECK(metrics_wait_contains(18991, "watch_paused=1", 5000));
         CHECK(json_wait_contains(
@@ -6149,10 +6162,16 @@ int main(void) {
             "\"dropped\":0,\"paused\":true",
             5000));
         /* Pausing again is idempotent: OK again, still paused. */
+        g_phi_mode = 1;
+        g_phi_adaptive = 1;
         g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH PAUSE 14\n", reply,
                        sizeof reply) > 0);
-        CHECK(strcmp(reply, "OK paused 14 seed_rejoin_pending=1\n") == 0);
+        CHECK(strcmp(reply, "OK paused 14 seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n") == 0);
+        g_phi_mode = 0;
+        g_phi_adaptive = 0;
         g_metrics_mode = 0;
         /* An event recorded while paused never reaches the
          * stream: a 1.5 s read for it times out, and the buffer
@@ -6167,10 +6186,16 @@ int main(void) {
         CHECK(strstr(wpbuf, "EVENT 146 ") == NULL);
         /* Resume it: the held event arrives, replayed from the
          * ring, and the stream is unpaused. */
+        g_phi_mode = 1;
+        g_phi_adaptive = 1;
         g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH RESUME 14\n", reply,
                        sizeof reply) > 0);
-        CHECK(strcmp(reply, "OK resumed 14 seed_rejoin_pending=1\n") == 0);
+        CHECK(strcmp(reply, "OK resumed 14 seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n") == 0);
+        g_phi_mode = 0;
+        g_phi_adaptive = 0;
         g_metrics_mode = 0;
         CHECK(watch_read_until(wpfd, wpbuf, sizeof wpbuf, &wplen,
                                "EVENT 146 JOINED 127.0.0.1:17901 1 1700000500\n",
@@ -6182,6 +6207,19 @@ int main(void) {
             "\"dropped\":0,\"paused\":false",
             5000));
         /* Resuming a running stream is idempotent too. */
+        g_phi_mode = 1;
+        g_phi_adaptive = 1;
+        g_metrics_mode = 2;
+        CHECK(send_cmd(18991, "WATCH RESUME 14\n", reply,
+                       sizeof reply) > 0);
+        CHECK(strcmp(reply, "OK resumed 14 seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n") == 0);
+        g_phi_mode = 0;
+        g_phi_adaptive = 0;
+        g_metrics_mode = 0;
+        /* Not adapting: the same idempotent resume trails the
+         * pending count only, no cluster field (1.93.0 gate). */
         g_metrics_mode = 2;
         CHECK(send_cmd(18991, "WATCH RESUME 14\n", reply,
                        sizeof reply) > 0);
@@ -6366,6 +6404,74 @@ int main(void) {
                    sizeof reply) > 0);
     CHECK(strcmp(reply,
                  "ERR invalid watch filter duplicate STATE seed_rejoin_pending=0\n") == 0);
+
+    /* Cluster time at margin on the ERR gap line (1.93.0):
+     * adaptive on, so a stream paused past the ring ends with
+     * the aggregate trailing the pending count, read fresh
+     * at gap time -- the one sampled canned window aggregated
+     * (1 member, 1 of 2 at the margin), like the OK
+     * paused/resumed replies above. Sessions 1-21 are streams
+     * and the three refused STATE filters above counted as
+     * sessions 22-24, so this stream is session 25; 130 more
+     * events recorded while it is paused scroll the ring
+     * (128) past its resume point, so the resume ends it
+     * with ERR gap instead of replaying. Modes restored
+     * after. (The plain, not-adapting ERR gap shape is the
+     * exact line tests/test_watch_backpressure.sh asserts.) */
+    g_phi_mode = 1;
+    g_phi_adaptive = 1;
+    g_metrics_mode = 2;
+    int egfd = watch_connect(18991);
+    CHECK(egfd >= 0);
+    if (egfd >= 0) {
+        const char *egcmd = "WATCH\n";
+        CHECK(send(egfd, egcmd, strlen(egcmd), 0) ==
+              (ssize_t)strlen(egcmd));
+        char egbuf[16384];
+        size_t eglen = 0;
+        egbuf[0] = '\0';
+        CHECK(watch_read_until(egfd, egbuf, sizeof egbuf, &eglen,
+                               "END seed_rejoin_pending=1"
+                               " phi_envelope_headroom_margin_cluster="
+                               "1 1 2 0.5000\n",
+                               3000));
+        CHECK(metrics_wait_contains(
+            18991, "watch_subscribers=1 watch_sessions=25", 5000));
+        CHECK(send_cmd(18991, "WATCH PAUSE 25\n", reply,
+                       sizeof reply) > 0);
+        CHECK(strcmp(reply, "OK paused 25 seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n") == 0);
+        /* Let the stream thread settle into the pause wait
+         * (its watch_next wait times out after 1 s): recording
+         * the burst while it is still inside that wait could
+         * hand it the gap before the resume, ending the
+         * stream early instead of on resume. */
+        {
+            struct timespec ts = {1, 200 * 1000000L};
+            nanosleep(&ts, NULL);
+        }
+        for (int i = 0; i < 130; i++)
+            pulse_event_record(&g_watch_log, PULSE_EVENT_JOINED,
+                               "127.0.0.1:17901", 1, 1700000700 + i);
+        CHECK(send_cmd(18991, "WATCH RESUME 25\n", reply,
+                       sizeof reply) > 0);
+        CHECK(strcmp(reply, "OK resumed 25 seed_rejoin_pending=1"
+                            " phi_envelope_headroom_margin_cluster="
+                            "1 1 2 0.5000\n") == 0);
+        CHECK(watch_read_until(egfd, egbuf, sizeof egbuf, &eglen,
+                               "ERR gap: events lost, reconnect"
+                               " seed_rejoin_pending=1"
+                               " phi_envelope_headroom_margin_cluster="
+                               "1 1 2 0.5000\n",
+                               3000));
+        close(egfd);
+        CHECK(metrics_wait_contains(
+            18991, "watch_subscribers=0 watch_sessions=25", 5000));
+    }
+    g_phi_mode = 0;
+    g_phi_adaptive = 0;
+    g_metrics_mode = 0;
 
     /* SNAPSHOT suspect_ms (1.19.0): with the peer-file peer
      * flipped SUSPECT 2500 ms ago, its snapshot line carries
