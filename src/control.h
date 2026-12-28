@@ -12,7 +12,14 @@
  * (netcat-friendly). Every ERR reply trails
  * " seed_rejoin_pending=N" (1.66.0, the ERR gap line since
  * 1.65.0), so do the OK LEAVE/META/RELOAD replies
- * (1.67.0), and so do the MEMBERS/PEERS END lines
+ * (1.67.0; 1.94.0 trails the cluster time-at-margin
+ * aggregate after the count as
+ * phi_envelope_headroom_margin_cluster=<members>
+ * <margin_samples> <samples> <share>, read fresh at reply
+ * time, --phi-adaptive only, sampled members only,
+ * SUSPECT/DEAD frozen until GC, self excluded, all-zero
+ * while adapting before any sample, absent when not
+ * adapting), and so do the MEMBERS/PEERS END lines
  * (1.68.0), the WATCH snapshot END line (1.69.0) and the
  * STATUS/METRICS/JSON/PROMETHEUS END lines (1.70.0):
  * seeds with a re-JOIN retry pending, read fresh at
@@ -54,7 +61,9 @@
  *   META <key=value>
  *       Set one annotation on this node itself (at most 8): OK
  *       <key=value> seed_rejoin_pending=N (pending count
- *       1.67.0, read fresh). The change is gossiped to the cluster with the
+ *       1.67.0, read fresh; 1.94.0 trails the cluster
+ *       time-at-margin aggregate after the count, read fresh,
+ *       --phi-adaptive only, absent when not adapting). The change is gossiped to the cluster with the
  *       next digest and persisted to the data dir, so it survives a
  *       restart. Bad syntax: ERR invalid meta <arg>; a ninth distinct
  *       key: ERR meta full (max 8); missing argument:
@@ -64,7 +73,9 @@
  *       same reload SIGHUP triggers, for an operator who cannot send
  *       the node a signal: OK peers=N added=A dropped=D kept=K
  *       bad=B seed_rejoin_pending=P (pending count 1.67.0,
- *       read fresh). peers is how many peers the file lists; added/dropped/
+ *       read fresh; 1.94.0 trails the cluster time-at-margin
+ *       aggregate after the count, read fresh,
+ *       --phi-adaptive only, absent when not adapting). peers is how many peers the file lists; added/dropped/
  *       kept are the merge outcome (a still-ALIVE peer removed from
  *       the file is kept, never dropped on the strength of a file
  *       edit alone); bad is how many lines were skipped as malformed.
@@ -82,7 +93,9 @@
  *   LEAVE <member-id>
  *       Force-remove a member from the table: OK <id>
  *       seed_rejoin_pending=N (pending count 1.67.0, read
- *       fresh). The removal is
+ *       fresh; 1.94.0 trails the cluster time-at-margin
+ *       aggregate after the count, read fresh,
+ *       --phi-adaptive only, absent when not adapting). The removal is
  *       recorded as a tombstone and gossiped as DEAD, so peers mark the
  *       member DEAD and GC it on their own retention timer; a live
  *       member refutes by bumping its incarnation and comes back.

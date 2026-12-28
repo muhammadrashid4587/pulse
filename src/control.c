@@ -352,6 +352,10 @@ static void send_err(int fd, const control_hooks_t *hooks,
     send_all(fd, line);
 }
 
+/* Defined below, with the WATCH cluster-margin formatters. */
+static const char *format_cluster_margin_fresh(
+    char *buf, size_t cap, const control_hooks_t *hooks);
+
 /* Pending seed retries on the OK LEAVE/META/RELOAD replies
  * (1.67.0): every ERR reply got the count in 1.66.0 and the
  * OK paused/resumed/watching lines in 1.62.0/1.65.0, but a
@@ -360,19 +364,36 @@ static void send_err(int fd, const control_hooks_t *hooks,
  * said nothing about seed health. send_ok mirrors send_err:
  * the existing OK text keeps its position as the line's
  * prefix and the fresh count trails it:
- * "OK <...> seed_rejoin_pending=<n>". */
+ * "OK <...> seed_rejoin_pending=<n>".
+ * Cluster time at margin on the OK replies (1.94.0): the
+ * aggregate trails every WATCH stream-control line
+ * (1.90.0-1.93.0), but these one-shot success replies still
+ * said nothing about how much of the cluster is judged at
+ * its margin; the same aggregate now trails the pending
+ * count here, read fresh at reply time, same adaptive gate
+ * as the OK paused/resumed replies (absent, never a
+ * fabricated zero, when not adapting; all-zero while
+ * adapting before any sample lands; sampled members only,
+ * SUSPECT/DEAD frozen until GC, self excluded), like the
+ * pending count on these replies (1.67.0). The buffer
+ * reserves room for both trailers. The ERR replies do not
+ * carry it: a refused LEAVE/META/RELOAD is a plain ERR
+ * (1.66.0), the ERR gap line aside (1.93.0). */
 static void send_ok(int fd, const control_hooks_t *hooks,
                     const char *fmt, ...) {
+    char cluster[96];
     char line[1024];
     va_list ap;
     va_start(ap, fmt);
-    int n = vsnprintf(line, sizeof line - 40, fmt, ap);
+    int n = vsnprintf(line, sizeof line - 128, fmt, ap);
     va_end(ap);
     if (n < 0) n = 0;
-    if (n > (int)sizeof line - 41) n = (int)sizeof line - 41;
+    if (n > (int)sizeof line - 129) n = (int)sizeof line - 129;
     snprintf(line + n, sizeof line - (size_t)n,
-             " seed_rejoin_pending=%d\n",
-             control_seed_rejoin_pending(hooks));
+             " seed_rejoin_pending=%d%s\n",
+             control_seed_rejoin_pending(hooks),
+             format_cluster_margin_fresh(cluster, sizeof cluster,
+                                         hooks));
     send_all(fd, line);
 }
 
@@ -521,7 +542,8 @@ static const char *format_cluster_margin(
  * the stream-control lines that fire after connect time --
  * the snapshot END (1.90.0), the idle HEARTBEAT and the
  * GAP lines (1.92.0), the ERR gap line and the OK
- * paused/resumed replies (1.93.0) -- so a watcher already connected
+ * paused/resumed replies (1.93.0), and the OK
+ * LEAVE/META/RELOAD replies (1.94.0) -- so a watcher already connected
  * sees the cluster drift to (or away from) its margin
  * without reconnecting or polling. Empty when not
  * adapting, like format_cluster_margin. */

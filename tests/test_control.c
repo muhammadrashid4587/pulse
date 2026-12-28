@@ -2391,6 +2391,45 @@ int main(void) {
                  "OK peers=3 added=1 dropped=0 kept=0 bad=0"
                  " seed_rejoin_pending=1\n") == 0);
 
+    /* Cluster time at margin on the OK LEAVE/META/RELOAD
+     * replies (1.94.0): adaptive on with the canned table
+     * back, so each success line also trails the one sampled
+     * canned window aggregated (1 member, 1 of 2 at the
+     * margin) after the pending count, read fresh at reply
+     * time, like the OK paused/resumed replies (1.93.0).
+     * The plain, not-adapting forms are the three checks
+     * just above (absent, never a fabricated zero). Table
+     * emptied again and modes restored after, so the END
+     * checks below keep reading the empty table. */
+    g_peers_empty = 0;
+    g_phi_mode = 1;
+    g_phi_adaptive = 1;
+    g_leave_mode = 1;
+    CHECK(send_cmd(18991, "LEAVE 127.0.0.1:17942\n", reply,
+                   sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "OK 127.0.0.1:17942 seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    g_leave_mode = 0;
+    g_hooks.set_meta = set_meta_hook;
+    CHECK(send_cmd(18991, "META k=v\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "OK k=v seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    g_hooks.set_meta = NULL;
+    g_reload_mode = 0;
+    CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "OK peers=3 added=1 dropped=0 kept=0 bad=0"
+                 " seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    g_phi_mode = 0;
+    g_phi_adaptive = 0;
+    g_peers_empty = 1;
+
     /* Pending seed retries on the MEMBERS/PEERS END lines
      * (1.68.0): the same canned seed mid-retry, table still
      * empty, so each listing is exactly its END line trailing

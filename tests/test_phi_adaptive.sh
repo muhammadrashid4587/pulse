@@ -669,6 +669,39 @@ else
     echo "B($SB): $PAUSED_B / $RESUMED_B"
 fi
 
+# 4d. Cluster time at margin on the OK LEAVE/META/RELOAD
+# replies (1.94.0): META is the one of the three this
+# cluster can drive live without disturbing it (LEAVE
+# would drop C1/C2, neither observer has a peer file to
+# RELOAD; all three share send_ok and their adaptive
+# shapes are covered by the unit tests) -- A1's reply
+# trails the aggregate after seed_rejoin_pending, read
+# fresh (C1's sampled window is in it, so members >= 1
+# and the share agrees with the counts), B1's carries no
+# field (not adapting, absent never a fabricated zero).
+META_A="$(ctl 18331 META margin=probe)"
+META_B="$(ctl 18333 META margin=probe)"
+if python3 - "$META_A" "$META_B" <<'METAEOF'
+import re, sys
+meta_a, meta_b = sys.argv[1:3]
+m = re.match(r"OK margin=probe seed_rejoin_pending=\d+ "
+             r"phi_envelope_headroom_margin_cluster="
+             r"(\d+) (\d+) (\d+) ([0-9.]+)$", meta_a)
+assert m, meta_a
+mem, margin, samp, share = (int(m.group(1)), int(m.group(2)),
+                            int(m.group(3)), float(m.group(4)))
+assert mem >= 1 and 1 <= samp and margin <= samp, m.groups()
+assert abs(share - margin / samp) < 0.0001, m.groups()
+assert re.match(r"OK margin=probe seed_rejoin_pending=\d+$",
+                meta_b), meta_b
+METAEOF
+then
+    note ok "adaptive OK META trails the cluster time at margin, plain carries none"
+else
+    note fail "adaptive OK META trails the cluster time at margin"
+    echo "A: $META_A / B: $META_B"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at
