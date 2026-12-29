@@ -2426,6 +2426,53 @@ int main(void) {
                  " seed_rejoin_pending=1"
                  " phi_envelope_headroom_margin_cluster="
                  "1 1 2 0.5000\n") == 0);
+
+    /* Cluster time at margin on the ERR replies (1.95.0):
+     * still adaptive with the canned table, so each refusal
+     * family through send_err -- unknown/empty commands,
+     * LEAVE/META/RELOAD errors, WATCH pause refusal --
+     * also trails the same canned aggregate after the
+     * pending count, read fresh at reply time, like the OK
+     * replies above. The plain, not-adapting forms are the
+     * 1.66.0 checks above (absent, never a fabricated
+     * zero); the ERR gap line keeps its own formatter and
+     * its single aggregate (1.93.0, checked below). */
+    CHECK(send_cmd(18991, "BOGUS\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR unknown command seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    CHECK(send_cmd(18991, "\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR empty command seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    CHECK(send_cmd(18991, "LEAVE 127.0.0.1:17942\n", reply,
+                   sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR unknown member 127.0.0.1:17942"
+                 " seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    CHECK(send_cmd(18991, "META k=v\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR meta not supported seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    g_reload_mode = 1;
+    CHECK(send_cmd(18991, "RELOAD\n", reply, sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR no peer file seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
+    g_reload_mode = 0;
+    CHECK(send_cmd(18991, "WATCH PAUSE 99\n", reply,
+                   sizeof reply) > 0);
+    CHECK(strcmp(reply,
+                 "ERR unknown watch session 99"
+                 " seed_rejoin_pending=1"
+                 " phi_envelope_headroom_margin_cluster="
+                 "1 1 2 0.5000\n") == 0);
     g_phi_mode = 0;
     g_phi_adaptive = 0;
     g_peers_empty = 1;

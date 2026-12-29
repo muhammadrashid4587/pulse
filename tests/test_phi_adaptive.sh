@@ -702,6 +702,38 @@ else
     echo "A: $META_A / B: $META_B"
 fi
 
+# 4e. Cluster time at margin on the ERR replies (1.95.0):
+# an unknown command is the refusal this cluster can drive
+# live on both observers (every ERR family shares send_err
+# and their adaptive shapes are covered by the unit tests;
+# the ERR gap line keeps its own formatter, 1.93.0) -- A1's
+# reply trails the aggregate after seed_rejoin_pending,
+# read fresh (C1's sampled window is in it, so members
+# >= 1 and the share agrees with the counts), B1's carries
+# no field (not adapting, absent never a fabricated zero).
+ERR_A="$(ctl 18331 BOGUS)"
+ERR_B="$(ctl 18333 BOGUS)"
+if python3 - "$ERR_A" "$ERR_B" <<'ERREOF'
+import re, sys
+err_a, err_b = sys.argv[1:3]
+m = re.match(r"ERR unknown command seed_rejoin_pending=\d+ "
+             r"phi_envelope_headroom_margin_cluster="
+             r"(\d+) (\d+) (\d+) ([0-9.]+)$", err_a)
+assert m, err_a
+mem, margin, samp, share = (int(m.group(1)), int(m.group(2)),
+                            int(m.group(3)), float(m.group(4)))
+assert mem >= 1 and 1 <= samp and margin <= samp, m.groups()
+assert abs(share - margin / samp) < 0.0001, m.groups()
+assert re.match(r"ERR unknown command seed_rejoin_pending=\d+$",
+                err_b), err_b
+ERREOF
+then
+    note ok "adaptive ERR trails the cluster time at margin, plain carries none"
+else
+    note fail "adaptive ERR trails the cluster time at margin"
+    echo "A: $ERR_A / B: $ERR_B"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

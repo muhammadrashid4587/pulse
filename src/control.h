@@ -11,7 +11,16 @@
  * separate TCP port, one command per connection, plain text in and out
  * (netcat-friendly). Every ERR reply trails
  * " seed_rejoin_pending=N" (1.66.0, the ERR gap line since
- * 1.65.0), so do the OK LEAVE/META/RELOAD replies
+ * 1.65.0; 1.95.0 trails the cluster time-at-margin
+ * aggregate after the count as
+ * phi_envelope_headroom_margin_cluster=<members>
+ * <margin_samples> <samples> <share>, read fresh at reply
+ * time, --phi-adaptive only, sampled members only,
+ * SUSPECT/DEAD frozen until GC, self excluded, all-zero
+ * while adapting before any sample, absent when not
+ * adapting -- the ERR gap line already trails it since
+ * 1.93.0 and does not gain it twice), so do the OK
+ * LEAVE/META/RELOAD replies
  * (1.67.0; 1.94.0 trails the cluster time-at-margin
  * aggregate after the count as
  * phi_envelope_headroom_margin_cluster=<members>
