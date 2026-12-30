@@ -734,6 +734,42 @@ else
     echo "A: $ERR_A / B: $ERR_B"
 fi
 
+# 4f. Cluster time at margin on the one-shot END lines
+# (1.96.0): MEMBERS is the listing this cluster can drive
+# live on both observers (every one-shot END shares
+# send_end and their adaptive shapes are covered by the
+# unit tests; the WATCH snapshot END keeps its single
+# aggregate, 1.90.0) -- A1's reply closes with the
+# aggregate after seed_rejoin_pending, read fresh (C1's
+# sampled window is in it, so members >= 1 and the share
+# agrees with the counts, exactly once in the reply),
+# B1's END carries no field (not adapting, absent never
+# a fabricated zero).
+END_A="$(ctl 18331 MEMBERS)"
+END_B="$(ctl 18333 MEMBERS)"
+if python3 - "$END_A" "$END_B" <<'ENDEOF'
+import re, sys
+end_a, end_b = sys.argv[1:3]
+assert end_a.count("phi_envelope_headroom_margin_cluster=") == 1, end_a
+m = re.match(r"END seed_rejoin_pending=\d+ "
+             r"phi_envelope_headroom_margin_cluster="
+             r"(\d+) (\d+) (\d+) ([0-9.]+)$",
+             end_a.splitlines()[-1])
+assert m, end_a
+mem, margin, samp, share = (int(m.group(1)), int(m.group(2)),
+                            int(m.group(3)), float(m.group(4)))
+assert mem >= 1 and 1 <= samp and margin <= samp, m.groups()
+assert abs(share - margin / samp) < 0.0001, m.groups()
+assert re.match(r"END seed_rejoin_pending=\d+$",
+                end_b.splitlines()[-1]), end_b
+ENDEOF
+then
+    note ok "adaptive MEMBERS END trails the cluster time at margin, plain carries none"
+else
+    note fail "adaptive MEMBERS END trails the cluster time at margin"
+    echo "A: $END_A / B: $END_B"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

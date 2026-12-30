@@ -2473,6 +2473,39 @@ int main(void) {
                  " seed_rejoin_pending=1"
                  " phi_envelope_headroom_margin_cluster="
                  "1 1 2 0.5000\n") == 0);
+
+    /* Cluster time at margin on the one-shot END lines
+     * (1.96.0): still adaptive with the canned table, so
+     * every one-shot listing -- MEMBERS/PEERS (1.68.0) and
+     * STATUS/METRICS/JSON/PROMETHEUS (1.70.0) -- closes
+     * with the same canned aggregate after the pending
+     * count, read fresh at reply close, exactly once on
+     * the END line (the WATCH snapshot END keeps its
+     * single aggregate, 1.90.0, checked below). The plain,
+     * not-adapting forms are the END checks just below
+     * (absent, never a fabricated zero). */
+    {
+        static const char *cmds[6] = {"MEMBERS\n", "PEERS\n",
+                                      "STATUS\n", "METRICS\n",
+                                      "JSON\n", "PROMETHEUS\n"};
+        const char *tail =
+            "END seed_rejoin_pending=1"
+            " phi_envelope_headroom_margin_cluster="
+            "1 1 2 0.5000\n";
+        size_t tlen = strlen(tail);
+        for (int i = 0; i < 6; i++) {
+            CHECK(send_cmd(18991, cmds[i], reply, sizeof reply) > 0);
+            size_t rlen = strlen(reply);
+            CHECK(rlen >= tlen &&
+                  strcmp(reply + rlen - tlen, tail) == 0);
+            const char *once =
+                strstr(reply, " phi_envelope_headroom_margin_cluster=");
+            CHECK(once != NULL &&
+                  strstr(once + 1,
+                         " phi_envelope_headroom_margin_cluster=") ==
+                      NULL);
+        }
+    }
     g_phi_mode = 0;
     g_phi_adaptive = 0;
     g_peers_empty = 1;

@@ -30,7 +30,15 @@
  * while adapting before any sample, absent when not
  * adapting), and so do the MEMBERS/PEERS END lines
  * (1.68.0), the WATCH snapshot END line (1.69.0) and the
- * STATUS/METRICS/JSON/PROMETHEUS END lines (1.70.0):
+ * STATUS/METRICS/JSON/PROMETHEUS END lines (1.70.0;
+ * 1.96.0 trails the cluster time-at-margin aggregate
+ * after the count on those one-shot END lines, read
+ * fresh at reply close, --phi-adaptive only, sampled
+ * members only, SUSPECT/DEAD frozen until GC, self
+ * excluded, all-zero while adapting before any sample,
+ * absent when not adapting -- the WATCH snapshot END
+ * already trails it since 1.90.0 and does not gain it
+ * twice):
  * seeds with a re-JOIN retry pending, read fresh at
  * reply time, same gate as STATUS, always present, 0 a real
  * nothing-pending reading; WATCH EVENT lines trail it too
@@ -45,7 +53,10 @@
  *
  *   MEMBERS
  *       One line per member, then END seed_rejoin_pending=N
- *       (pending count 1.68.0, read fresh):
+ *       (pending count 1.68.0, read fresh; 1.96.0 trails
+ *       the cluster time-at-margin aggregate after the
+ *       count, read fresh at reply close, --phi-adaptive
+ *       only, absent when not adapting):
  *       MEMBER <id> <incarnation> <ALIVE|SUSPECT|DEAD> <phi|'-'>
  *           <annotations|'-'>
  *       phi is the peer's current phi value (two decimals) when
@@ -55,7 +66,10 @@
  *       '-' when it carries none.
  *   PEERS
  *       One line per member, then END seed_rejoin_pending=N
- *       (pending count 1.68.0, read fresh):
+ *       (pending count 1.68.0, read fresh; 1.96.0 trails
+ *       the cluster time-at-margin aggregate after the
+ *       count, read fresh at reply close, --phi-adaptive
+ *       only, absent when not adapting):
  *       PEER <id> <incarnation> <ALIVE|SUSPECT|DEAD> <last-seen-ms|'-'>
  *           <seed|peer-file|discovered|self>
  *       last-seen-ms is how many ms since this node last heard
@@ -95,7 +109,10 @@
  *       STATUS id=<self-id> uptime=<seconds> alive=N suspect=N dead=N
  *       total=N seed_rejoin_pending=N, then
  *       END seed_rejoin_pending=N (pending count 1.70.0, read
- *       fresh). The trailing
+ *       fresh; 1.96.0 trails the cluster time-at-margin
+ *       aggregate after the count, read fresh at reply
+ *       close, --phi-adaptive only, absent when not
+ *       adapting). The trailing
  *       pending count (1.60.0) is the 1.59.0 seed-retry count:
  *       seeds with a re-JOIN retry pending, GC'd included, 0 a
  *       real nothing-pending reading.
@@ -113,7 +130,10 @@
  *   METRICS
  *       One line of failure-detector metrics, then
  *       END seed_rejoin_pending=N (pending count 1.70.0, read
- *       fresh):
+ *       fresh; 1.96.0 trails the cluster time-at-margin
+ *       aggregate after the count, read fresh at reply
+ *       close, --phi-adaptive only, absent when not
+ *       adapting):
  *       METRICS suspected=N dead=N refutes=N joins=N
  *           adaptive_fast_cycles=N
  *           detect_latency_ms mean=X max=Y samples=N
@@ -870,7 +890,10 @@
  *       STATUS, MEMBERS and METRICS combined into one machine-readable
  *       JSON object on a single line, then
  *       END seed_rejoin_pending=N (pending count 1.70.0, read
- *       fresh). Member phi is a number
+ *       fresh; 1.96.0 trails the cluster time-at-margin
+ *       aggregate after the count, read fresh at reply
+ *       close, --phi-adaptive only, absent when not
+ *       adapting). Member phi is a number
  *       when phi-accrual is on and the peer has heartbeat history,
  *       null otherwise (including self). Latency means are null when
  *       there are no samples; max is 0 then. Each member also carries
@@ -1080,7 +1103,10 @@
  *   PROMETHEUS
  *       The same values METRICS and JSON report, as Prometheus text
  *       exposition format, then END seed_rejoin_pending=N
- *       (pending count 1.70.0, read fresh). Each metric family
+ *       (pending count 1.70.0, read fresh; 1.96.0 trails
+ *       the cluster time-at-margin aggregate after the
+ *       count, read fresh at reply close, --phi-adaptive
+ *       only, absent when not adapting). Each metric family
  *       carries a
  *       "# HELP" and "# TYPE" line: membership counts, slow peers,
  *       uptime and current watch subscribers as gauges; the

@@ -514,12 +514,33 @@ static int json_escape(const char *s, char *dst, size_t cap) {
  * as the line's prefix, so parsers matching it are
  * unaffected. Same gate and reading as 1.59.0 (GC'd seeds
  * included, healed/never-re-joined not counting, 0 always
- * present). Returns send_all's result: one-shot callers
+ * present).
+ * Cluster time at margin on the one-shot END lines
+ * (1.96.0): the aggregate trails the WATCH stream-control
+ * lines (1.90.0-1.93.0), the OK LEAVE/META/RELOAD replies
+ * (1.94.0) and every ERR reply (1.95.0), but the one-shot
+ * listings still closed with a plain END, so a consumer
+ * keying off the terminator rather than the body got no
+ * margin reading at the reply's close, and MEMBERS/PEERS/
+ * STATUS carry no aggregate in their bodies at all; the
+ * same aggregate now trails the pending count here, read
+ * fresh at reply close, same adaptive gate as the WATCH
+ * header field (absent, never a fabricated zero, when not
+ * adapting; all-zero while adapting before any sample
+ * lands; sampled members only, SUSPECT/DEAD frozen until
+ * GC, self excluded), like the pending count on these
+ * lines (1.68.0/1.70.0). The WATCH snapshot END comes
+ * through here too (send_watch_end below), so it keeps
+ * its single aggregate (1.90.0) and does not gain it
+ * twice. Returns send_all's result: one-shot callers
  * ignore it, the WATCH stream ends when it fails. */
 static int send_end(int fd, const control_hooks_t *hooks) {
-    char line[64];
-    snprintf(line, sizeof line, "END seed_rejoin_pending=%d\n",
-             control_seed_rejoin_pending(hooks));
+    char cluster[96];
+    char line[192];
+    snprintf(line, sizeof line, "END seed_rejoin_pending=%d%s\n",
+             control_seed_rejoin_pending(hooks),
+             format_cluster_margin_fresh(cluster, sizeof cluster,
+                                         hooks));
     return send_all(fd, line);
 }
 
@@ -563,8 +584,9 @@ static const char *format_cluster_margin(
  * the snapshot END (1.90.0), the idle HEARTBEAT and the
  * GAP lines (1.92.0), the ERR gap line and the OK
  * paused/resumed replies (1.93.0), the OK
- * LEAVE/META/RELOAD replies (1.94.0) and every ERR reply
- * (1.95.0) -- so a watcher already connected
+ * LEAVE/META/RELOAD replies (1.94.0), every ERR reply
+ * (1.95.0) and the one-shot END lines (1.96.0) -- so a
+ * watcher already connected
  * sees the cluster drift to (or away from) its margin
  * without reconnecting or polling. Empty when not
  * adapting, like format_cluster_margin. */
@@ -577,19 +599,15 @@ static const char *format_cluster_margin_fresh(
     return format_cluster_margin(buf, cap, hooks, &t);
 }
 
-/* WATCH snapshot END (1.90.0): send_end plus the cluster
- * time-at-margin aggregate read fresh at the bracket's
- * close, so it can differ from the connect-time header
- * reading only if a sample landed while the snapshot was
- * being sent. One-shot END lines keep the plain shape. */
+/* WATCH snapshot END (1.90.0): the cluster time-at-margin
+ * aggregate read fresh at the bracket's close, so it can
+ * differ from the connect-time header reading only if a
+ * sample landed while the snapshot was being sent. Since
+ * 1.96.0 the one-shot END lines trail the same aggregate
+ * through send_end, so this is just send_end -- one
+ * aggregate, never two. */
 static int send_watch_end(int fd, const control_hooks_t *hooks) {
-    char cluster[96];
-    char line[192];
-    snprintf(line, sizeof line, "END seed_rejoin_pending=%d%s\n",
-             control_seed_rejoin_pending(hooks),
-             format_cluster_margin_fresh(cluster, sizeof cluster,
-                                         hooks));
-    return send_all(fd, line);
+    return send_end(fd, hooks);
 }
 
 static void handle_members(int fd, const control_hooks_t *hooks) {
