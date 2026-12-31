@@ -521,8 +521,9 @@ static int json_escape(const char *s, char *dst, size_t cap) {
  * (1.94.0) and every ERR reply (1.95.0), but the one-shot
  * listings still closed with a plain END, so a consumer
  * keying off the terminator rather than the body got no
- * margin reading at the reply's close, and MEMBERS/PEERS/
- * STATUS carry no aggregate in their bodies at all; the
+ * margin reading at the reply's close, and MEMBERS/PEERS
+ * carry no aggregate in their bodies at all (STATUS
+ * gained one on its body line in 1.97.0); the
  * same aggregate now trails the pending count here, read
  * fresh at reply close, same adaptive gate as the WATCH
  * header field (absent, never a fabricated zero, when not
@@ -544,7 +545,9 @@ static int send_end(int fd, const control_hooks_t *hooks) {
     return send_all(fd, line);
 }
 
-/* Cluster time at margin on WATCH (1.90.0): the aggregate
+/* Cluster time at margin on WATCH (1.90.0; the STATUS
+ * body line reuses this formatter on its own snapshot
+ * since 1.97.0): the aggregate
  * JSON/METRICS/PROMETHEUS carry (1.89.0) as a trailing
  * " phi_envelope_headroom_margin_cluster=<members>
  * <margin_samples> <samples> <share>" field, so a watcher
@@ -1148,19 +1151,37 @@ static void handle_status(int fd, const control_hooks_t *hooks) {
      * one-line health check an operator already polls also
      * answers "is any seed still unreachable" without a second
      * METRICS poll. Always present; 0 is a real
-     * nothing-pending reading. */
+     * nothing-pending reading.
+     * Cluster time at margin on the STATUS body line
+     * (1.97.0): the aggregate trails every one-shot END
+     * line (1.96.0), but the STATUS line itself -- the one
+     * line a health-check consumer parses -- still said
+     * nothing about how much of the cluster is judged at
+     * its margin, so a first-line-only consumer had to
+     * read to the terminator; the same aggregate now
+     * trails the pending count here, read from the same
+     * snapshot as the member counts, same adaptive gate
+     * as the END line (absent, never a fabricated zero,
+     * when not adapting; all-zero while adapting before
+     * any sample lands; sampled members only, SUSPECT/DEAD
+     * frozen until GC, self excluded), like the pending
+     * count on this line (1.60.0). The END line keeps its
+     * own copy (1.96.0), read fresh at reply close. */
     pulse_metrics_t m;
     hooks->metrics(hooks->ctx, &m);
     int64_t uptime = (pulse_now_ms() - hooks->start_ms) / 1000;
-    char line[256];
+    char cluster[96];
+    char line[384];
     snprintf(line, sizeof line,
              "STATUS id=%s uptime=%lld alive=%d suspect=%d dead=%d total=%d"
-             " seed_rejoin_pending=%d\n",
+             " seed_rejoin_pending=%d%s\n",
              hooks->self_id, (long long)uptime,
              member_count_state(&t, MEMBER_ALIVE),
              member_count_state(&t, MEMBER_SUSPECT),
              member_count_state(&t, MEMBER_DEAD), t.count,
-             metrics_seed_rejoin_pending_count(&m));
+             metrics_seed_rejoin_pending_count(&m),
+             format_cluster_margin(cluster, sizeof cluster, hooks,
+                                   &t));
     if (send_all(fd, line) != 0) return;
     send_end(fd, hooks);
 }

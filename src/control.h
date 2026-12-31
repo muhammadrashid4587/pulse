@@ -107,7 +107,14 @@
  *       is kept. See "Live peer-file reload".
  *   STATUS
  *       STATUS id=<self-id> uptime=<seconds> alive=N suspect=N dead=N
- *       total=N seed_rejoin_pending=N, then
+ *       total=N seed_rejoin_pending=N (1.97.0 trails the
+ *       cluster time-at-margin aggregate after the count
+ *       as phi_envelope_headroom_margin_cluster=<members>
+ *       <margin_samples> <samples> <share>, read from the
+ *       same snapshot as the counts, --phi-adaptive only,
+ *       sampled members only, SUSPECT/DEAD frozen until
+ *       GC, self excluded, all-zero while adapting before
+ *       any sample, absent when not adapting), then
  *       END seed_rejoin_pending=N (pending count 1.70.0, read
  *       fresh; 1.96.0 trails the cluster time-at-margin
  *       aggregate after the count, read fresh at reply

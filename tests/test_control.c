@@ -2481,7 +2481,9 @@ int main(void) {
      * with the same canned aggregate after the pending
      * count, read fresh at reply close, exactly once on
      * the END line (the WATCH snapshot END keeps its
-     * single aggregate, 1.90.0, checked below). The plain,
+     * single aggregate, 1.90.0, checked below; STATUS
+     * carries a second copy on its body line since
+     * 1.97.0, checked just below). The plain,
      * not-adapting forms are the END checks just below
      * (absent, never a fabricated zero). */
     {
@@ -2500,11 +2502,41 @@ int main(void) {
                   strcmp(reply + rlen - tlen, tail) == 0);
             const char *once =
                 strstr(reply, " phi_envelope_headroom_margin_cluster=");
-            CHECK(once != NULL &&
-                  strstr(once + 1,
-                         " phi_envelope_headroom_margin_cluster=") ==
-                      NULL);
+            CHECK(once != NULL);
+            if (once != NULL) {
+                const char *twice = strstr(
+                    once + 1,
+                    " phi_envelope_headroom_margin_cluster=");
+                if (i == 2) {
+                    /* STATUS (1.97.0): body copy plus END
+                     * copy, never a third. */
+                    CHECK(twice != NULL &&
+                          strstr(twice + 1,
+                                 " phi_envelope_headroom_"
+                                 "margin_cluster=") == NULL);
+                } else {
+                    CHECK(twice == NULL);
+                }
+            }
         }
+        /* Cluster time at margin on the STATUS body line
+         * (1.97.0): still adaptive with the canned table,
+         * so the first line itself trails the same canned
+         * aggregate after seed_rejoin_pending -- a
+         * first-line-only health-check consumer need not
+         * read to the END terminator, which keeps its own
+         * copy (1.96.0). The plain form is the 1.60.0
+         * STATUS check below (absent, never a fabricated
+         * zero). Uptime is timing-dependent, so the body
+         * is matched by its exact tail. */
+        CHECK(send_cmd(18991, "STATUS\n", reply, sizeof reply) > 0);
+        CHECK(strstr(reply,
+                     " total=4 seed_rejoin_pending=1"
+                     " phi_envelope_headroom_margin_cluster="
+                     "1 1 2 0.5000\n"
+                     "END seed_rejoin_pending=1"
+                     " phi_envelope_headroom_margin_cluster="
+                     "1 1 2 0.5000\n") != NULL);
     }
     g_phi_mode = 0;
     g_phi_adaptive = 0;

@@ -622,6 +622,31 @@ building block, not a production service mesh.
   adaptive vs plain; the other listings share
   `send_end`). See "Per-member envelope-headroom
   history" below.
+- Cluster time-at-margin on the `STATUS` body line
+  (1.97.0): the aggregate trails every one-shot `END`
+  line (1.96.0), but the `STATUS` line itself — the one
+  line a health-check consumer parses, which already
+  carries `seed_rejoin_pending` in its body (1.60.0) —
+  still said nothing about how much of the cluster is
+  judged at its margin, so a first-line-only consumer
+  had to read to the terminator. It now trails the
+  `STATUS` line after `seed_rejoin_pending` as
+  `phi_envelope_headroom_margin_cluster=<members>
+  <margin_samples> <samples> <share>`, read from the
+  same snapshot as the member counts, same gate as the
+  `END` line: `--phi-adaptive` only, sampled members
+  only, frozen for `SUSPECT`/`DEAD` until GC, self
+  excluded, all-zero while adapting before any sample
+  lands, absent (never a fabricated zero) when not
+  adapting, like the pending seed-retry count on that
+  line (1.60.0); the `END` line keeps its own copy
+  (1.96.0), read fresh at reply close. Covered by unit
+  tests in `tests/test_control.c` (canned aggregate on
+  the `STATUS` body and its `END`, exactly twice in
+  the reply, absent on the plain form) and integration
+  in `tests/test_phi_adaptive.sh` (live `STATUS`
+  replies, adaptive vs plain). See "Per-member
+  envelope-headroom history" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -2512,7 +2537,7 @@ Commands:
 | ------- | ----- |
 | `MEMBERS` | One `MEMBER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <phi\|-> <annotations\|->` line per member, then `END seed_rejoin_pending=N` (pending count 1.68.0, read fresh; 1.96.0 trails the cluster time-at-margin aggregate after the count, read fresh at reply close, `--phi-adaptive` only, absent when not adapting). Phi is the peer's current phi (two decimals) when phi-accrual is on and the peer has heartbeat history; `-` otherwise, including self. Annotations are the member's comma-separated `key=value` list, `-` when it carries none. |
 | `PEERS` | One `PEER <id> <incarnation> <ALIVE\|SUSPECT\|DEAD> <last-seen-ms\|-> <seed\|peer-file\|discovered\|self>` line per member, then `END seed_rejoin_pending=N` (pending count 1.68.0, read fresh; 1.96.0 trails the cluster time-at-margin aggregate after the count, read fresh at reply close, `--phi-adaptive` only, absent when not adapting). Last-seen is the ms since this node last heard directly from the peer (`-` for self and for a peer never heard from, e.g. a seed that never answered); the source says where the peer came from — a `--seed` flag, the `--peer-file` roster (or a peer removed from it but kept because it was still ALIVE), or gossip/a JOIN from a peer the node was never told about. A peer named with both `--seed` and `--peer-file` reports as `seed`: the flag outranks the file. See "Peer provenance" below. |
-| `STATUS` | One `STATUS id=<self> uptime=<seconds> alive=N suspect=N dead=N total=N seed_rejoin_pending=N` line (pending count 1.60.0), then `END seed_rejoin_pending=N` (pending count 1.70.0, read fresh; 1.96.0 trails the cluster time-at-margin aggregate after the count, read fresh at reply close, `--phi-adaptive` only, absent when not adapting). |
+| `STATUS` | One `STATUS id=<self> uptime=<seconds> alive=N suspect=N dead=N total=N seed_rejoin_pending=N` line (pending count 1.60.0; 1.97.0 trails the cluster time-at-margin aggregate after the count, read from the same snapshot as the counts, `--phi-adaptive` only, absent when not adapting), then `END seed_rejoin_pending=N` (pending count 1.70.0, read fresh; 1.96.0 trails the cluster time-at-margin aggregate after the count, read fresh at reply close, `--phi-adaptive` only, absent when not adapting). |
 | `META <key=value>` | Set one annotation on this node itself: `OK <key=value> seed_rejoin_pending=N` (pending count 1.67.0, read fresh; 1.94.0 trails the cluster time-at-margin aggregate after the count, read fresh, `--phi-adaptive` only, absent when not adapting). The change is gossiped with the next digest and persisted to the data dir, so it survives a restart. Bad syntax: `ERR invalid meta <arg>`; a ninth distinct key: `ERR meta full (max 8)`; missing argument: `ERR usage: META <key=value>`. |
 | `LEAVE <member-id>` | `OK <id> seed_rejoin_pending=N` (pending count 1.67.0, read fresh; 1.94.0 trails the cluster time-at-margin aggregate after the count, read fresh, `--phi-adaptive` only, absent when not adapting): the member is dropped from the table and a tombstone is recorded, which is gossiped as DEAD so peers mark it DEAD and GC it on their own retention. A live member comes back — direct contact is proof of life, and gossip refutation bumps its incarnation — so `LEAVE` cannot declare a healthy node dead. Unknown member: `ERR unknown member <id>`; self: `ERR cannot leave self`; missing id: `ERR usage: LEAVE <member-id>`. |
 | `RELOAD` | Re-read `--peer-file` and merge it into the seed list — the same reload SIGHUP triggers, for an operator who cannot send the node a signal: `OK peers=N added=A dropped=D kept=K bad=B seed_rejoin_pending=P` (pending count 1.67.0, read fresh; 1.94.0 trails the cluster time-at-margin aggregate after the count, read fresh, `--phi-adaptive` only, absent when not adapting). `peers` is how many peers the file lists; `added`/`dropped`/`kept` are the merge outcome (a still-ALIVE peer removed from the file is kept, never dropped on a file edit alone); `bad` is how many lines were skipped as malformed. No `--peer-file`: `ERR no peer file`. Unreadable file: `ERR cannot read peer file <path>: <reason>`, and the old list is kept. |
@@ -5643,6 +5668,21 @@ pending seed-retry count on those lines
 (1.68.0/1.70.0); the `WATCH` snapshot `END` already
 trails it (1.90.0) through the same formatter and does
 not gain it twice.
+
+Since 1.97.0 the aggregate also trails the `STATUS`
+body line after `seed_rejoin_pending`, read from the
+same snapshot as the member counts — so the one-line
+health check an operator already polls, and any
+first-line-only consumer, learns how much of the
+cluster is judged at its margin without reading to
+the `END` terminator, which keeps its own copy
+(1.96.0) read fresh at reply close. Same gate as the
+header field: `--phi-adaptive` only, sampled members
+only, frozen for `SUSPECT`/`DEAD` until GC, self
+excluded, all-zero while adapting before any sample
+lands, and absent — never a fabricated zero — when
+not adapting, like the pending seed-retry count on
+that line (1.60.0).
 
 ## Cluster RTT-mean histogram
 
@@ -9777,4 +9817,5 @@ Done in 0.50.0.
 - ~~Cluster time-at-margin on the OK LEAVE/META/RELOAD replies: the aggregate now trails every WATCH stream-control line (1.90.0-1.93.0), but the one-shot success replies an operator driving the cluster mid-incident reads -- `OK <id>`, `OK <key=value>`, `OK peers=N ...` -- say nothing about how much of the cluster is judged at its margin; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on all three after `seed_rejoin_pending`, read fresh at reply time, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on those replies (1.67.0).~~ Done in 1.94.0.
 - ~~Cluster time-at-margin on the ERR replies: the aggregate trails the WATCH stream-control lines (1.90.0-1.93.0) and the OK LEAVE/META/RELOAD replies (1.94.0), but every other refusal -- unknown/empty commands, LEAVE/META/RELOAD errors, WATCH pause/resume and filter refusals -- says nothing about how much of the cluster is judged at its margin, and the operator who just mistyped a command mid-incident is exactly who needs it without a second poll; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on all ERR replies after `seed_rejoin_pending`, read fresh at reply time, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on those replies (1.66.0; the ERR gap line already trails it, 1.93.0, and must not gain it twice).~~ Done in 1.95.0.
 - ~~Cluster time-at-margin on the one-shot END lines: the aggregate trails the WATCH stream-control lines (1.90.0-1.93.0), the OK LEAVE/META/RELOAD replies (1.94.0) and every ERR reply (1.95.0), but the one-shot listings still close with a plain `END seed_rejoin_pending=<n>` -- MEMBERS/PEERS (1.68.0) and STATUS/METRICS/JSON/PROMETHEUS (1.70.0) -- so a consumer keying off the terminator rather than the body gets no margin reading at the reply's close, and MEMBERS/PEERS/STATUS carry no aggregate in their bodies at all; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on those END lines after `seed_rejoin_pending`, read fresh at reply close, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on those lines (1.68.0/1.70.0; the WATCH snapshot END already trails it, 1.90.0, and must not gain it twice).~~ Done in 1.96.0.
-- Cluster time-at-margin on the STATUS body line: the aggregate now trails every one-shot END line (1.96.0), but the STATUS line itself -- the one line a health-check consumer parses, which already carries seed_rejoin_pending in its body (1.60.0) -- still says nothing about how much of the cluster is judged at its margin, so a first-line-only consumer must read to the terminator; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on the STATUS line after `seed_rejoin_pending`, read fresh at reply time, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on that line (1.60.0; the END line keeps its own copy, 1.96.0, read at reply close).
+- ~~Cluster time-at-margin on the STATUS body line: the aggregate now trails every one-shot END line (1.96.0), but the STATUS line itself -- the one line a health-check consumer parses, which already carries seed_rejoin_pending in its body (1.60.0) -- still says nothing about how much of the cluster is judged at its margin, so a first-line-only consumer must read to the terminator; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on the STATUS line after `seed_rejoin_pending`, read fresh at reply time, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on that line (1.60.0; the END line keeps its own copy, 1.96.0, read at reply close).~~ Done in 1.97.0.
+- Cluster time-at-margin at the JSON top level: the aggregate now trails the STATUS body line (1.97.0), and the JSON header mirrors the STATUS fields with seed_rejoin_pending at the top level (1.61.0), but the cluster margin still lives only inside the metrics object (1.89.0, always present, all zeros when not adapting), so a header-only consumer must dig into metrics; add `phi_envelope_headroom_margin_cluster` at the top level after `seed_rejoin_pending`, before `members`, mirroring the STATUS reading -- sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, null when not adapting (the metrics-object copy is kept).

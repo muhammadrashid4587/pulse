@@ -770,6 +770,43 @@ else
     echo "A: $END_A / B: $END_B"
 fi
 
+# 4g. Cluster time at margin on the STATUS body line
+# (1.97.0): A1's first line trails the aggregate after
+# seed_rejoin_pending (C1's sampled window is in it, so
+# members >= 1 and the share agrees with the counts), so
+# a first-line-only health-check consumer need not read
+# to the terminator, which keeps its own copy (1.96.0,
+# exactly twice in the reply); B1's STATUS line carries
+# no field (not adapting, absent never a fabricated
+# zero).
+STATUS_A="$(ctl 18331 STATUS)"
+STATUS_B="$(ctl 18333 STATUS)"
+if python3 - "$STATUS_A" "$STATUS_B" <<'STATUSEOF'
+import re, sys
+status_a, status_b = sys.argv[1:3]
+assert status_a.count("phi_envelope_headroom_margin_cluster=") == 2, status_a
+m = re.match(r"STATUS id=\S+ uptime=\d+ alive=\d+ suspect=\d+ "
+             r"dead=\d+ total=\d+ seed_rejoin_pending=\d+ "
+             r"phi_envelope_headroom_margin_cluster="
+             r"(\d+) (\d+) (\d+) ([0-9.]+)$",
+             status_a.splitlines()[0])
+assert m, status_a
+mem, margin, samp, share = (int(m.group(1)), int(m.group(2)),
+                            int(m.group(3)), float(m.group(4)))
+assert mem >= 1 and 1 <= samp and margin <= samp, m.groups()
+assert abs(share - margin / samp) < 0.0001, m.groups()
+assert "phi_envelope_headroom_margin_cluster=" not in status_b, status_b
+assert re.match(r"STATUS id=\S+ uptime=\d+ alive=\d+ suspect=\d+ "
+                r"dead=\d+ total=\d+ seed_rejoin_pending=\d+$",
+                status_b.splitlines()[0]), status_b
+STATUSEOF
+then
+    note ok "adaptive STATUS line trails the cluster time at margin, plain carries none"
+else
+    note fail "adaptive STATUS line trails the cluster time at margin"
+    echo "A: $STATUS_A / B: $STATUS_B"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at
