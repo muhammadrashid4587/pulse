@@ -461,7 +461,7 @@ fi
 # header mirrors STATUS, so the healed 0 rides right
 # after "total", before "members" -- not only inside
 # the metrics object checked in 6g.
-if echo "$json" | grep -qE '"total":[0-9]+,"seed_rejoin_pending":0,"members":\['; then
+if echo "$json" | grep -qE '"total":[0-9]+,"seed_rejoin_pending":0,"phi_envelope_headroom_margin_cluster":null,"members":\['; then
     note ok "JSON top level counts no pending seed retry after healing"
 else
     note fail "JSON top level counts no pending seed retry after healing"
@@ -670,7 +670,7 @@ fi
 # Pending count at the JSON top level (1.61.0): node 3's
 # header carries the same 1 after "total", before
 # "members", agreeing with STATUS and metrics above.
-if echo "$n3json" | grep -qE '"total":[0-9]+,"seed_rejoin_pending":1,"members":\['; then
+if echo "$n3json" | grep -qE '"total":[0-9]+,"seed_rejoin_pending":1,"phi_envelope_headroom_margin_cluster":null,"members":\['; then
     note ok "JSON top level counts the dead seed's pending retry"
 else
     note fail "JSON top level counts the dead seed's pending retry"

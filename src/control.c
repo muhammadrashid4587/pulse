@@ -2706,15 +2706,50 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
      * gate and reading: GC'd seeds included,
      * healed/never-re-joined not counting, 0 always
      * present as a real nothing-pending reading. */
+    /* Cluster time at margin at the top level (1.98.0):
+     * the aggregate trails the STATUS body line (1.97.0)
+     * and the header above mirrors the STATUS fields, but
+     * in JSON it lived only inside the metrics object
+     * (1.89.0), so a header-only consumer had to dig into
+     * metrics. It now rides right after
+     * "seed_rejoin_pending", before "members", as
+     * {"members":N,"margin_samples":N,"samples":N,
+     * "share":X} -- the metrics-object shape -- computed
+     * once here from this snapshot and reused for the
+     * metrics copy below, so the two always agree.
+     * Sampled members only, SUSPECT/DEAD frozen until GC,
+     * self excluded, all-zero while adapting before any
+     * sample lands, null (never a fabricated zero object)
+     * when not adapting; the metrics-object copy stays
+     * always present, all zeros when not adapting. */
+    int cmargin_members = 0, cmargin_samples = 0, cmargin_total = 0;
+    double cmargin_share = 0.0;
+    int cmargin_adapting = phi_on && hooks->phi_adaptive &&
+                           hooks->phi_adaptive(hooks->ctx);
+    if (cmargin_adapting)
+        cmargin_members =
+            member_phi_envelope_headroom_margin_cluster(
+                &t, hooks->self_id, &cmargin_samples,
+                &cmargin_total, &cmargin_share);
+    char cmargin_top[128];
+    if (cmargin_adapting)
+        snprintf(cmargin_top, sizeof cmargin_top,
+                 "{\"members\":%d,\"margin_samples\":%d,"
+                 "\"samples\":%d,\"share\":%.4f}",
+                 cmargin_members, cmargin_samples,
+                 cmargin_total, cmargin_share);
+    else
+        snprintf(cmargin_top, sizeof cmargin_top, "null");
     int w = snprintf(buf + used, sizeof buf - used,
         "{\"id\":\"%s\",\"uptime\":%lld,\"alive\":%d,\"suspect\":%d,"
         "\"dead\":%d,\"total\":%d,\"seed_rejoin_pending\":%d,"
+        "\"phi_envelope_headroom_margin_cluster\":%s,"
         "\"members\":[",
         hooks->self_id, (long long)uptime,
         member_count_state(&t, MEMBER_ALIVE),
         member_count_state(&t, MEMBER_SUSPECT),
         member_count_state(&t, MEMBER_DEAD), t.count,
-        metrics_seed_rejoin_pending_count(&m));
+        metrics_seed_rejoin_pending_count(&m), cmargin_top);
     if (w < 0) return;
     used += (size_t)w;
     for (int i = 0; i < t.count; i++) {
@@ -3835,14 +3870,9 @@ static void handle_json(int fd, const control_hooks_t *hooks) {
      * values METRICS reports as
      * PHIENVELOPEHEADROOMMARGINHIST and PROMETHEUS as
      * pulse_phi_envelope_headroom_margin_* gauges. */
-    int cmargin_members = 0, cmargin_samples = 0, cmargin_total = 0;
-    double cmargin_share = 0.0;
-    if (phi_on && hooks->phi_adaptive &&
-        hooks->phi_adaptive(hooks->ctx))
-        cmargin_members =
-            member_phi_envelope_headroom_margin_cluster(
-                &t, hooks->self_id, &cmargin_samples,
-                &cmargin_total, &cmargin_share);
+    /* (Computed once at the header above, 1.98.0, and
+     * reused here so the top-level and metrics copies
+     * always agree; zeros when not adapting.) */
     /* Cluster probe-rate histogram (1.34.0): the per-member
      * live windowed "probe_rate" values as one distribution in
      * the metrics object -- raw six-bucket counts (<=0.5,

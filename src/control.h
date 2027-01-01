@@ -1034,7 +1034,20 @@
  *       already carries (seed_rejoin_pending trailing
  *       STATUS since 1.60.0), so a header-only consumer
  *       need not dig into the metrics object; same gate,
- *       0 always present.
+ *       0 always present. The cluster time-at-margin
+ *       aggregate also rides at the top level (1.98.0)
+ *       as "phi_envelope_headroom_margin_cluster":
+ *       {"members":N,"margin_samples":N,"samples":N,
+ *       "share":X} right after "seed_rejoin_pending",
+ *       before "members", mirroring the STATUS body
+ *       reading (1.97.0) -- sampled members only,
+ *       SUSPECT/DEAD frozen until GC, self excluded,
+ *       all-zero while adapting before any sample,
+ *       null when not adapting; computed once from the
+ *       reply snapshot and reused for the metrics-object
+ *       copy ("phi_envelope_headroom_margin", 1.89.0,
+ *       kept, always present all zeros when not
+ *       adapting), so the two always agree.
  *       A top-level "peer_file" object carries the --peer-file
  *       state (path, last_reload / last_mtime as unix seconds, and
  *       the counts from the last load), or null when the node runs

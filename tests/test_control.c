@@ -2537,6 +2537,24 @@ int main(void) {
                      "END seed_rejoin_pending=1"
                      " phi_envelope_headroom_margin_cluster="
                      "1 1 2 0.5000\n") != NULL);
+        /* Cluster time at margin at the JSON top level
+         * (1.98.0): still adaptive, so the header carries
+         * the same canned aggregate as an object right
+         * after seed_rejoin_pending, before members --
+         * mirroring STATUS (1.97.0) -- and the
+         * metrics-object copy (1.89.0) agrees with it.
+         * The plain form is null, checked below. */
+        CHECK(send_cmd(18991, "JSON\n", reply, sizeof reply) > 0);
+        CHECK(strstr(reply,
+                     "\"seed_rejoin_pending\":1,"
+                     "\"phi_envelope_headroom_margin_cluster\":"
+                     "{\"members\":1,\"margin_samples\":1,"
+                     "\"samples\":2,\"share\":0.5000},"
+                     "\"members\":[") != NULL);
+        CHECK(strstr(reply,
+                     "\"phi_envelope_headroom_margin\":"
+                     "{\"members\":1,\"margin_samples\":1,"
+                     "\"samples\":2,\"share\":0.5000}") != NULL);
     }
     g_phi_mode = 0;
     g_phi_adaptive = 0;
@@ -3131,6 +3149,7 @@ int main(void) {
      * header-only consumer need not dig into metrics. */
     CHECK(strstr(reply,
                  "\"total\":4,\"seed_rejoin_pending\":0,"
+                 "\"phi_envelope_headroom_margin_cluster\":null,"
                  "\"members\":[") != NULL);
     /* Pending seed retries on STATUS (1.60.0): trailing the
      * member counts, 0 here with canned metrics all zero --
@@ -3797,9 +3816,15 @@ int main(void) {
                  "\"seed_rejoin_pending\":1,"
                  "\"adaptive_fast_cycles\"") != NULL);
     /* Top level (1.61.0): the same canned 1 after "total",
-     * before "members", agreeing with metrics and STATUS. */
+     * before "members", agreeing with metrics and STATUS.
+     * Cluster margin at the top level (1.98.0): not
+     * adapting here, so null between the count and
+     * "members" -- never a fabricated zero object; the
+     * metrics-object copy stays all zeros. */
     CHECK(strstr(reply,
-                 "\"seed_rejoin_pending\":1,\"members\":[")
+                 "\"seed_rejoin_pending\":1,"
+                 "\"phi_envelope_headroom_margin_cluster\":null,"
+                 "\"members\":[")
           != NULL);
     {
         /* 64 KB, not 32 KB: the reply grows a family at a time

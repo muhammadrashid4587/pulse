@@ -807,6 +807,41 @@ else
     echo "A: $STATUS_A / B: $STATUS_B"
 fi
 
+# 4h. Cluster time at margin at the JSON top level
+# (1.98.0): A1's header carries the aggregate as an object
+# after seed_rejoin_pending, before members (C1's sampled
+# window is in it, so members >= 1 and the share agrees
+# with the counts), agreeing with the metrics-object copy
+# (1.89.0), so a header-only consumer need not dig into
+# metrics; B1's top level is null (not adapting, never a
+# fabricated zero object) while its metrics copy stays
+# all zeros.
+JSON_A="$(ctl 18331 JSON)"
+JSON_B="$(ctl 18333 JSON)"
+if python3 - "$JSON_A" "$JSON_B" <<'JSONEOF'
+import json, sys
+raw_a, raw_b = sys.argv[1:3]
+line_a, line_b = raw_a.splitlines()[0], raw_b.splitlines()[0]
+a, b = json.loads(line_a), json.loads(line_b)
+assert line_a.index('"seed_rejoin_pending"') < \
+    line_a.index('"phi_envelope_headroom_margin_cluster"') < \
+    line_a.index('"members"'), line_a[:200]
+top = a["phi_envelope_headroom_margin_cluster"]
+assert top["members"] >= 1 and 1 <= top["samples"], top
+assert top["margin_samples"] <= top["samples"], top
+assert abs(top["share"] - top["margin_samples"] / top["samples"]) < 0.0001, top
+assert top == a["metrics"]["phi_envelope_headroom_margin"], (top, a["metrics"])
+assert b["phi_envelope_headroom_margin_cluster"] is None, b
+assert b["metrics"]["phi_envelope_headroom_margin"] == {
+    "members": 0, "margin_samples": 0, "samples": 0, "share": 0.0}, b["metrics"]
+JSONEOF
+then
+    note ok "adaptive JSON top level carries the cluster time at margin, plain is null"
+else
+    note fail "adaptive JSON top level carries the cluster time at margin"
+    echo "A: $JSON_A / B: $JSON_B"
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at
