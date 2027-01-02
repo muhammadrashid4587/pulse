@@ -842,6 +842,43 @@ else
     echo "A: $JSON_A / B: $JSON_B"
 fi
 
+# 4i. Cluster time at margin on the periodic log STATUS
+# line (1.99.0): A1's own log line -- the one an operator
+# tailing the log without a control connection reads --
+# trails the aggregate after seed_rejoin_pending (C1's
+# sampled window is in it, so members >= 1 and the share
+# agrees with the counts); B1's log STATUS lines carry no
+# field (not adapting, absent never a fabricated zero).
+if python3 - "$TMP/a1.log" "$TMP/b1.log" <<'LOGEOF'
+import re, sys
+def status_lines(path):
+    return [l for l in open(path).read().splitlines()
+            if "] STATUS alive=" in l]
+a_lines, b_lines = status_lines(sys.argv[1]), status_lines(sys.argv[2])
+assert a_lines and b_lines, (a_lines, b_lines)
+m = re.search(r"\] STATUS alive=\d+ suspect=\d+ dead=\d+ total=\d+ "
+              r"seed_rejoin_pending=\d+ "
+              r"phi_envelope_headroom_margin_cluster="
+              r"(\d+) (\d+) (\d+) ([0-9.]+)$", a_lines[-1])
+assert m, a_lines[-1]
+mem, margin, samp, share = (int(m.group(1)), int(m.group(2)),
+                            int(m.group(3)), float(m.group(4)))
+assert mem >= 1 and 1 <= samp and margin <= samp, m.groups()
+assert abs(share - margin / samp) < 0.0001, m.groups()
+assert all("phi_envelope_headroom_margin_cluster=" not in l
+           for l in b_lines), b_lines[-1]
+assert re.search(r"\] STATUS alive=\d+ suspect=\d+ dead=\d+ "
+                 r"total=\d+ seed_rejoin_pending=\d+$",
+                 b_lines[-1]), b_lines[-1]
+LOGEOF
+then
+    note ok "adaptive periodic log STATUS trails the cluster time at margin, plain carries none"
+else
+    note fail "adaptive periodic log STATUS trails the cluster time at margin"
+    grep "] STATUS" "$TMP/a1.log" | tail -2
+    grep "] STATUS" "$TMP/b1.log" | tail -2
+fi
+
 # 5. A real death is still detected by the adaptive node: SIGKILL
 # C1 and A1 must SUSPECT it with a phi, then mark it DEAD, within
 # 10 s — adaptation delays a real suspicion by a cycle or two at

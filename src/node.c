@@ -3656,6 +3656,7 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
     /* 5. Periodic STATUS line. */
     int st_alive = 0, st_suspect = 0, st_dead = 0;
     int st_seed_pending = 0;
+    char st_cluster[96] = "";
     if (cycle % 10 == 0) {
         st_alive = member_count_state(&g_table, MEMBER_ALIVE);
         st_suspect = member_count_state(&g_table, MEMBER_SUSPECT);
@@ -3663,8 +3664,35 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
         /* Pending seed retries (1.60.0): same trailing count
          * the control STATUS carries, so the periodic log line
          * shows a seed still unreachable without a control
-         * poll. Read under g_lock with the table counts. */
+         * poll. Read under g_lock with the table counts.
+         * Cluster time at margin on the periodic log STATUS
+         * line (1.99.0): the aggregate rides the JSON top
+         * level (1.98.0) and trails the control STATUS body
+         * line (1.97.0), but this log line -- the one an
+         * operator tailing the log without a control
+         * connection reads -- still said nothing about how
+         * much of the cluster is judged at its margin; the
+         * same aggregate now trails the pending count here,
+         * read from the same table snapshot as the counts
+         * under g_lock, same adaptive gate as the control
+         * STATUS line (absent, never a fabricated zero, when
+         * not adapting; all-zero while adapting before any
+         * sample lands; sampled members only, SUSPECT/DEAD
+         * frozen until GC, self excluded), like the pending
+         * count on this line. */
         st_seed_pending = metrics_seed_rejoin_pending_count(&g_metrics);
+        if (g_cfg.phi_adaptive && g_cfg.phi_accrual) {
+            int margin_samples = 0, samples = 0;
+            double share = 0.0;
+            int members =
+                member_phi_envelope_headroom_margin_cluster(
+                    &g_table, g_self_id, &margin_samples, &samples,
+                    &share);
+            snprintf(st_cluster, sizeof st_cluster,
+                     " phi_envelope_headroom_margin_cluster="
+                     "%d %d %d %.4f",
+                     members, margin_samples, samples, share);
+        }
     }
     /* 6. Periodic membership save (see PERSIST_EVERY_CYCLES). */
     member_table_t persist_copy;
@@ -3929,9 +3957,9 @@ static void probe_cycle(int cycle, uint32_t *jitter_state) {
     }
     if (cycle % 10 == 0) {
         log_line("STATUS alive=%d suspect=%d dead=%d total=%d"
-                 " seed_rejoin_pending=%d", st_alive,
+                 " seed_rejoin_pending=%d%s", st_alive,
                  st_suspect, st_dead, st_alive + st_suspect + st_dead,
-                 st_seed_pending);
+                 st_seed_pending, st_cluster);
     }
     if (do_persist) {
         pulse_members_save(g_cfg.data_dir, &persist_copy, g_self_id,

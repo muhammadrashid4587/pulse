@@ -671,6 +671,26 @@ building block, not a production service mesh.
   `tests/test_phi_adaptive.sh` (live `JSON` replies,
   adaptive vs plain). See "Per-member
   envelope-headroom history" below.
+- Cluster time-at-margin on the periodic log `STATUS`
+  line (1.99.0): the aggregate rides the `JSON` top
+  level (1.98.0) and trails the control `STATUS` body
+  line (1.97.0), but the node's own periodic log line
+  -- the one an operator tailing the log without a
+  control connection reads, which already trails
+  `seed_rejoin_pending` -- still said nothing about
+  how much of the cluster is judged at its margin. It
+  now trails that log line after `seed_rejoin_pending`
+  as `phi_envelope_headroom_margin_cluster=<members>
+  <margin_samples> <samples> <share>`, read from the
+  same table snapshot as the counts: `--phi-adaptive`
+  only, sampled members only, frozen for
+  `SUSPECT`/`DEAD` until GC, self excluded, all-zero
+  while adapting before any sample lands, absent
+  (never a fabricated zero) when not adapting, like
+  the pending seed-retry count on that line. Covered
+  by integration in `tests/test_phi_adaptive.sh`
+  (live periodic log lines, adaptive vs plain). See
+  "Per-member envelope-headroom history" below.
 - Snapshot counters (1.15.0, RTT/detect 1.16.0,
   phi/probe-rate 1.17.0, per-kind traffic 1.18.0,
   suspect-age/histories 1.19.0, last-gossip age 1.20.0,
@@ -5725,6 +5745,21 @@ sample lands, and null — never a fabricated zero
 object — when not adapting, while the metrics copy
 stays always present, all zeros then.
 
+Since 1.99.0 the aggregate also trails the node's own
+periodic log `STATUS` line after `seed_rejoin_pending`
+-- the line an operator tailing the log without a
+control connection reads, which already trails the
+pending seed-retry count -- so the log alone says how
+much of the cluster is judged at its margin, matching
+the control `STATUS` body line (1.97.0). It is read
+from the same table snapshot as the alive/suspect/dead
+counts. Same gate: `--phi-adaptive` only, sampled
+members only, frozen for `SUSPECT`/`DEAD` until GC,
+self excluded, all-zero while adapting before any
+sample lands, and absent -- never a fabricated zero --
+when not adapting, like the pending seed-retry count
+on that line.
+
 ## Cluster RTT-mean histogram
 
 Since 1.36.0 the per-member mean probe RTTs — `rtt_mean_ms`
@@ -9860,4 +9895,5 @@ Done in 0.50.0.
 - ~~Cluster time-at-margin on the one-shot END lines: the aggregate trails the WATCH stream-control lines (1.90.0-1.93.0), the OK LEAVE/META/RELOAD replies (1.94.0) and every ERR reply (1.95.0), but the one-shot listings still close with a plain `END seed_rejoin_pending=<n>` -- MEMBERS/PEERS (1.68.0) and STATUS/METRICS/JSON/PROMETHEUS (1.70.0) -- so a consumer keying off the terminator rather than the body gets no margin reading at the reply's close, and MEMBERS/PEERS/STATUS carry no aggregate in their bodies at all; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on those END lines after `seed_rejoin_pending`, read fresh at reply close, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on those lines (1.68.0/1.70.0; the WATCH snapshot END already trails it, 1.90.0, and must not gain it twice).~~ Done in 1.96.0.
 - ~~Cluster time-at-margin on the STATUS body line: the aggregate now trails every one-shot END line (1.96.0), but the STATUS line itself -- the one line a health-check consumer parses, which already carries seed_rejoin_pending in its body (1.60.0) -- still says nothing about how much of the cluster is judged at its margin, so a first-line-only consumer must read to the terminator; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on the STATUS line after `seed_rejoin_pending`, read fresh at reply time, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on that line (1.60.0; the END line keeps its own copy, 1.96.0, read at reply close).~~ Done in 1.97.0.
 - ~~Cluster time-at-margin at the JSON top level: the aggregate now trails the STATUS body line (1.97.0), and the JSON header mirrors the STATUS fields with seed_rejoin_pending at the top level (1.61.0), but the cluster margin still lives only inside the metrics object (1.89.0, always present, all zeros when not adapting), so a header-only consumer must dig into metrics; add `phi_envelope_headroom_margin_cluster` at the top level after `seed_rejoin_pending`, before `members`, mirroring the STATUS reading -- sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, null when not adapting (the metrics-object copy is kept).~~ Done in 1.98.0.
-- Cluster time-at-margin on the periodic log STATUS line: the aggregate now rides the JSON top level (1.98.0) and trails the control STATUS body line (1.97.0), but the node's own periodic log line -- the one an operator tailing the log without a control connection reads, which already trails seed_rejoin_pending -- still says nothing about how much of the cluster is judged at its margin; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on that log line after `seed_rejoin_pending`, read from the same snapshot as the counts, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on that line.
+- ~~Cluster time-at-margin on the periodic log STATUS line: the aggregate now rides the JSON top level (1.98.0) and trails the control STATUS body line (1.97.0), but the node's own periodic log line -- the one an operator tailing the log without a control connection reads, which already trails seed_rejoin_pending -- still says nothing about how much of the cluster is judged at its margin; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on that log line after `seed_rejoin_pending`, read from the same snapshot as the counts, under the adaptive gate, sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero while adapting before any sample, absent when not adapting, like the pending seed-retry count on that line.~~ Done in 1.99.0.
+- Cluster time-at-margin on the ADAPTIVE log line: the aggregate now trails the periodic log STATUS line (1.99.0), but the ADAPTIVE line the node logs when its probe interval adapts -- the other log line an operator tailing an adapting node reads -- still says nothing about how much of the cluster is judged at its margin at the moment the interval changed; trail `phi_envelope_headroom_margin_cluster=<members> <margin_samples> <samples> <share>` on that line, read fresh when it fires, under the adaptive gate (the line only fires while adapting), sampled members only, DEAD keeping its frozen window until GC, self excluded, all-zero before any sample.
